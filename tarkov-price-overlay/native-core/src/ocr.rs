@@ -243,7 +243,9 @@ fn tooltip_background(image: &RgbImage, bounds: [[u32; 2]; 4]) -> bool {
 }
 
 fn load_session(path: &Path) -> Result<Session, String> {
-    Session::builder().map_err(|error| error.to_string())?.with_intra_threads(2).map_err(|error| error.to_string())?.with_inter_threads(1).map_err(|error| error.to_string())?.commit_from_file(path).map_err(|error| format!("{}: {error}", path.display()))
+    // Capture sizes vary. Release tensor allocations after each run instead of keeping the largest arena.
+    let cpu = ort::ep::CPU::default().with_arena_allocator(false).build().error_on_failure();
+    Session::builder().map_err(|error| error.to_string())?.with_intra_threads(2).map_err(|error| error.to_string())?.with_inter_threads(1).map_err(|error| error.to_string())?.with_execution_providers([cpu]).map_err(|error| error.to_string())?.with_memory_pattern(false).map_err(|error| error.to_string())?.commit_from_file(path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn rounded_input(dimension: u32, scale: f32) -> u32 {
