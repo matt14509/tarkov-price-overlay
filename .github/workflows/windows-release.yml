@@ -78,7 +78,10 @@ jobs:
           New-Item -ItemType Directory -Force -Path $output | Out-Null
           $installer = "src-tauri/target/release/bundle/nsis/Tarkov Price Overlay_${env:APP_VERSION}_x64-setup.exe"
           $portable = "src-tauri/target/release/portable/Tarkov Price Overlay_${env:APP_VERSION}_portable.zip"
-          Copy-Item -LiteralPath $installer, $portable -Destination $output
+          foreach ($file in @($installer, $portable)) {
+            $assetName = (Split-Path -Leaf $file).Replace(' ', '.')
+            Copy-Item -LiteralPath $file -Destination (Join-Path $output $assetName)
+          }
           $checksums = Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
             "{0}  {1}" -f (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant(), $_.Name
           }
