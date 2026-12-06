@@ -38,9 +38,9 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 
 ## GitHub Actions
 
-The **Windows release** workflow runs for app changes pushed to `dev` and can also be started manually in Actions. The run uploads the x64 NSIS installer, portable ZIP, and SHA-256 checksums in the `windows-release` artifact.
+The **Windows release** workflow runs for app changes pushed to `dev` and can also be started manually in Actions. A successful `dev` build publishes a GitHub prerelease tagged `dev-<run>.<attempt>` with the x64 NSIS installer, portable ZIP, and SHA-256 checksums. The same files are available in the run's `windows-release` artifact.
 
-Push a tag such as `v1.3.8` that matches the version in the tagged commit to create a draft GitHub Release with the same files. CI builds the installer without Tauri updater signatures. The existing signed release script handles the format required by the in-app updater.
+Push a version tag that matches the package version in the tagged commit to create a draft GitHub Release with the same files. CI builds the installer without Tauri updater signatures. The existing signed release script handles the format required by the in-app updater.
 
 ## Rust HTTP development
 
