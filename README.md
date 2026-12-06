@@ -1,3 +1,12 @@
+# Tarkov Price Overlay (Custom Fork based on v1.3.8)
+
+> **Modified Fork Notice (MIT License):**  
+> This repository is an unofficial, modified fork of [pado8/tarkov-price-overlay](https://github.com/pado8/tarkov-price-overlay) (`v1.3.8`).  
+> It adds extended radar loot filters, valuable loose-loot spawns, item loot-source search, player-level flea check, quest-focus arrows, card readability tweaks, auto-screenshot trigger, and Russian `"НЕТ МЕСТА (...)"` tooltip OCR support.  
+> Full changelog (RU): see [`CHANGES.txt`](./CHANGES.txt).
+
+---
+
 <p align="center">🇬🇧 <b><a href="#english">English</a></b> &nbsp;·&nbsp; 🇰🇷 <a href="#korean">한국어</a> &nbsp;·&nbsp; 🇷🇺 <a href="https://tarkov.aquapado.com/ru">Русский</a> &nbsp;|&nbsp; 🌐 <a href="https://tarkov.aquapado.com/en">Official site (EN)</a> / <a href="https://tarkov.aquapado.com">공식 사이트 (KO)</a></p>
 <a id="korean"></a>
 

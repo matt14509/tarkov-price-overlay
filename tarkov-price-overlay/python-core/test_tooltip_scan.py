@@ -61,5 +61,13 @@ slot[170:190, 260:560] = 220
 eq("키 큰 무기 칸은 고르지 않는다", td.find_tooltips(slot, 1440, (400, 300)), [])
 eq("빈 이미지는 빈 목록", td.find_tooltips(None, 1440, (0, 0)), [])
 
+# 빨간 'нет места / NO SPACE' HUD 배너 판정
+red_scene = np.full((275, 516, 3), 45, np.uint8)
+red_scene[157:176, 179:309] = (22, 25, 54)  # 실측 BGR (어두운 빨강)
+red_scene[162:171, 190:298:3] = 220         # 흰 글자 획
+eq("어두운 빨강 НЕТ МЕСТА 배너를 감지한다", td.has_nospace_banner(red_scene), True)
+eq("어두운 빨강 배너는 has_label 도 True", td.has_label(red_scene), True)
+eq("일반 회색 장면은 nospace 배너 False", td.has_nospace_banner(back[:275, :516]), False)
+
 print("\n실패", fails, "건")
 raise SystemExit(1 if fails else 0)

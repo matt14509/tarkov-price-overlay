@@ -91,6 +91,15 @@ eq("레이드 뒤 메뉴 → out", rs_of([200], [(100, "menu"), (300, "started")
 eq("다음 레이드 로딩 → 다시 raid", rs_of([200, 1000], [(100, "menu"), (300, "started"), (900, "menu")]), {"state": "raid", "ts": 1000})
 eq("폴더 없음 → None", radar._LogMaps().raid_state([]), None)
 
+def rsa_of(loads, marks, since=None):
+    L = radar._LogMaps()
+    L._read = lambda folders: [([(t, "preset", "woods") for t in loads], [], list(marks))]
+    return L.raid_started_at([Path("x")], since=since)
+
+eq("raid_started_at: before start -> None", rsa_of([200], [(100, "menu")], since=200), None)
+eq("raid_started_at: after GameStarted -> 310", rsa_of([200], [(100, "menu"), (310, "started")], since=200), 310)
+eq("raid_started_at: after end -> None", rsa_of([200], [(310, "started"), (900, "menu")], since=200), None)
+
 # 12-04 게임을 꺼 버린 레이드(끝 줄 없음) — 게임 프로그램이 사라지면 out
 G = radar._GameAlive()
 state = {"on": True}

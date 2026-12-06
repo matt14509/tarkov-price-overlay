@@ -175,6 +175,8 @@ def is_price_or_status_line(text: str) -> bool:
     in the trade grid a price can sit on the same row as a name, so bbox
     position alone can't separate them."""
     t = (text or "").strip()
+    if unwrap_nospace_item(t):
+        return False
     return any(p.search(t) for p in _PRICE_STATUS_PATTERNS)
 
 
@@ -189,13 +191,21 @@ def is_price_or_status_line(text: str) -> bool:
 # Gated on a known no-space prefix so it can't fire on legitimate parenthesized
 # catalog names (e.g. ammo packs "... ammo pack (50 pcs)"), which have no such
 # prefix. The caller further guards by only using the result if it resolves to
-# a real item. KO is confirmed from a user screenshot; EN/RU cover BSG's
-# standard localizations (best-effort — refine if a client uses other copy).
+# a real item. KO/RU are confirmed from user screenshots; EN/ZH cover BSG's
+# localizations, and _LAT_TO_CYR_PREFIX folds visually identical Latin glyphs
+# ("HET MECTA") that mixed RU/EN OCR frequently emits on all-caps banners.
+_LAT_TO_CYR_PREFIX = str.maketrans({
+    "A": "А", "B": "В", "C": "С", "E": "Е", "H": "Н", "K": "К",
+    "M": "М", "O": "О", "P": "Р", "T": "Т", "X": "Х", "Y": "У",
+    "a": "а", "c": "с", "e": "е", "o": "о", "p": "р", "x": "х", "y": "у",
+})
+
 _NOSPACE_PREFIX = re.compile(
     r"^\s*(?:"
     r"공간\s*[이가]?\s*부족"  # KO (confirmed): "공간 부족" / "공간이 부족"
     r"|not\s*enough\s*(?:free\s*)?space|no\s*(?:free\s*)?space|insufficient\s*space|no\s*room"  # EN
-    r"|недостаточно\s*(?:свободного\s*)?места|нет\s*места|не\s*хватает\s*места"  # RU
+    r"|недостаточно\s*(?:свободного\s*)?места|не\s*хватает\s*места|(?:нет\s*)?места(?=\s*[(\[（{<])|нет\s*места"  # RU
+    r"|空间不足|沒有足夠空間|没有足够空间|空间不够|背包已[满滿]"  # ZH
     r")\s*",
     re.IGNORECASE,
 )
@@ -204,12 +214,14 @@ _NOSPACE_PREFIX = re.compile(
 def unwrap_nospace_item(text: str) -> str | None:
     """If `text` is the inventory-full pickup tooltip '<no-space> (ItemName)',
     return the ItemName, else None. Tolerant of OCR dropping/mangling the
-    brackets around the name."""
+    brackets around the name and Latin/Cyrillic homoglyphs on the prefix."""
     t = (text or "").strip()
-    m = _NOSPACE_PREFIX.match(t)
+    if not t:
+        return None
+    m = _NOSPACE_PREFIX.match(t) or _NOSPACE_PREFIX.match(t.translate(_LAT_TO_CYR_PREFIX))
     if not m:
         return None
-    inner = t[m.end():].strip().strip("()[]{}<>（）ㅁ ").strip()
+    inner = t[m.end():].strip().strip("()[]{}<>（）ㅁ|/\\ ").strip()
     return inner or None
 
 

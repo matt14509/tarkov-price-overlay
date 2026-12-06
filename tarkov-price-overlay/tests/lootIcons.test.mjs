@@ -34,3 +34,123 @@ test("값진 묶음을 나중에 그리고 원본 순서는 건드리지 않는�
   assert.equal(rows[0][3], "v");
   assert.equal(icons.lootInDrawOrder(rows), icons.lootInDrawOrder(rows));
 });
+
+test("buried caches and barrels default on while other loot groups default off", () => {
+  assert.equal(icons.LOOT_DEFAULT.gc, true);
+  assert.equal(icons.LOOT_DEFAULT.bb, true);
+  assert.equal(icons.LOOT_DEFAULT.c, true);
+  for (const g of ["w", "t", "m", "v", "j", "s", "f", "b", "d"]) {
+    assert.equal(icons.LOOT_DEFAULT[g], false);
+  }
+});
+
+test("lootRowVisible filters ground-cache and buried-barrel-cache independently", () => {
+  const ground = [10, 0, 20, "c", "ground-cache"];
+  const barrel = [30, 0, 40, "c", "buried-barrel-cache"];
+  const stash = [50, 0, 60, "c", "shturmans-stash"];
+  const safe = [70, 0, 80, "v", "safe"];
+  assert.equal(icons.lootRowVisible(ground, { gc: true, bb: false, c: false }), true);
+  assert.equal(icons.lootRowVisible(barrel, { gc: true, bb: false, c: false }), false);
+  assert.equal(icons.lootRowVisible(barrel, { gc: false, bb: true, c: false }), true);
+  assert.equal(icons.lootRowVisible(stash, { gc: false, bb: false, c: true }), true);
+  assert.equal(icons.lootRowVisible(safe, { gc: true, bb: true, v: false }), false);
+  assert.equal(icons.lootRowVisible(safe, { gc: false, bb: false, v: true }), true);
+});
+
+test("lootRowColor distinguishes ground-cache and buried-barrel-cache", () => {
+  const colors = { c: "#b39ddb", v: "#ffd54f" };
+  const groundColor = icons.lootRowColor([0, 0, 0, "c", "ground-cache"], colors);
+  const barrelColor = icons.lootRowColor([0, 0, 0, "c", "buried-barrel-cache"], colors);
+  assert.notEqual(groundColor, barrelColor);
+  assert.equal(groundColor, icons.STASH_KIND_COLOR["ground-cache"]);
+  assert.equal(barrelColor, icons.STASH_KIND_COLOR["buried-barrel-cache"]);
+  assert.equal(icons.lootRowColor([0, 0, 0, "v", "safe"], colors), "#ffd54f");
+});
+
+test("countStashKinds counts ground caches, barrels, and other c stashes", () => {
+  const rows = [
+    [0, 0, 0, "c", "ground-cache"],
+    [1, 0, 1, "c", "ground-cache"],
+    [2, 0, 2, "c", "buried-barrel-cache"],
+    [3, 0, 3, "c", "shturmans-stash"],
+    [4, 0, 4, "v", "safe"],
+  ];
+  assert.deepEqual(icons.countStashKinds(rows), { ground: 2, barrel: 1, other: 1 });
+});
+
+test("RICH_CONTAINER_KEYS includes only high-value container kinds and excludes clutter", () => {
+  assert.equal(icons.LOOT_DEFAULT.rich, false);
+  for (const k of [
+    "shturmans-stash",
+    "safe",
+    "technical-supply-crate",
+    "ration-supply-crate",
+    "medical-supply-crate",
+    "plastic-suitcase",
+  ]) {
+    assert.equal(icons.RICH_CONTAINER_KEYS.has(k), true, `${k} should be rich`);
+  }
+  for (const clutter of [
+    "duffle-bag",
+    "weapon-box",
+    "drawer",
+    "jacket",
+    "toolbox",
+    "wooden-crate",
+    "wooden-ammo-box",
+    "cash-register",
+    "dead-scav",
+    "pc-block",
+  ]) {
+    assert.equal(icons.RICH_CONTAINER_KEYS.has(clutter), false, `${clutter} must not clutter rich`);
+  }
+  const safe = [0, 0, 0, "v", "safe"];
+  const duffle = [0, 0, 0, "b", "duffle-bag"];
+  const tech = [0, 0, 0, "t", "technical-supply-crate"];
+  assert.equal(icons.lootRowVisible(safe, { rich: true, v: false }), true);
+  assert.equal(icons.lootRowVisible(tech, { rich: true, t: false }), true);
+  assert.equal(icons.lootRowVisible(duffle, { rich: true, b: false }), false);
+  assert.equal(icons.countRichContainers([safe, duffle, tech]), 2);
+});
+
+test("Rich containers toggle lives in the container chip row rather than xtools", async () => {
+  const radarMap = await readFile(new URL("../src/RadarMap.tsx", import.meta.url), "utf8");
+  const lootRowIdx = radarMap.indexOf('className="radar-layers radar-lootrow"');
+  const richChipIdx = radarMap.indexOf('data-chip="loot-rich"');
+  const looseChipIdx = radarMap.indexOf('data-chip="loot-loose"');
+  const priceSelIdx = radarMap.indexOf('data-tool="loot-rich-price"');
+  assert.ok(lootRowIdx > 0 && richChipIdx > lootRowIdx, "loot-rich chip must render inside radar-lootrow");
+  assert.ok(looseChipIdx > richChipIdx, "dedicated loot-loose toggle must sit right beside loot-rich");
+  assert.ok(priceSelIdx > looseChipIdx, "loot-rich-price selector must render right beside loot-loose");
+  assert.equal(radarMap.includes('data-tool="loot-rich"'), false, "loot-rich should not be placed in radar-xtools");
+  assert.equal(icons.LOOT_DEFAULT.loose, false);
+});
+
+test("filterRichLoose, persistence, price formatting, and styling work accurately", () => {
+  const rows = [
+    [10, 0, 20, 120_000, [["Item100k", 120_000]]],
+    [30, 0, 40, 225_000, [["GPU", 225_000]]],
+    [50, 0, 60, 580_000, [["LEDX", 580_000]]],
+    [70, 0, 80, 1_200_000, [["Marked", 1_200_000]]],
+  ];
+  assert.deepEqual(icons.filterRichLoose(rows, 0), []);
+  assert.equal(icons.filterRichLoose(rows, 100_000).length, 4);
+  assert.equal(icons.filterRichLoose(rows, 200_000).length, 3);
+  assert.equal(icons.filterRichLoose(rows, 300_000).length, 2);
+  assert.equal(icons.filterRichLoose(rows, 500_000).length, 2);
+  assert.equal(icons.filterRichLoose(rows, 1_000_000).length, 1);
+
+  const store = new Map();
+  const mockStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  assert.equal(icons.loadRichLooseMin(mockStorage), icons.DEFAULT_RICH_LOOSE_MIN);
+  icons.saveRichLooseMin(mockStorage, 500_000);
+  assert.equal(icons.loadRichLooseMin(mockStorage), 500_000);
+  store.set(icons.RICH_LOOSE_MIN_KEY, "0");
+  assert.equal(icons.loadRichLooseMin(mockStorage), icons.DEFAULT_RICH_LOOSE_MIN);
+
+  assert.equal(icons.formatLoosePriceShort(580_000, "ru"), "580к");
+  assert.equal(icons.formatLoosePriceShort(1_500_000, "ru"), "1.5М");
+  assert.equal(icons.formatLoosePriceShort(300_000, "en"), "300k");
+  assert.equal(icons.richLooseStyle(225_000).high, false);
+  assert.equal(icons.richLooseStyle(580_000).high, true);
+});

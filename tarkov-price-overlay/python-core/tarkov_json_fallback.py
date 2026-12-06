@@ -538,6 +538,7 @@ def fetch_catalog(lang: str, game_mode: str) -> tuple[list[dict], dict, list[dic
             "high24hPrice": it.get("high24hPrice"),
             "lastLowPrice": it.get("lastLowPrice"),
             "lastOfferCount": it.get("lastOfferCount"),
+            "minLevelForFlea": it.get("minLevelForFlea"),
             "changeLast48hPercent": it.get("changeLast48hPercent"),
             "sellFor": sell_for,
             "buyFor": buy_for,

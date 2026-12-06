@@ -12,6 +12,10 @@ import { Icon } from "./Icon";
 import { type useParty, type Friend, normCode, validCode, defaultPartyName } from "./party";
 import { friendAgo } from "./RadarMap";
 import { stat } from "./statBus";
+import { RADAR_HIDE_BOTTOM_KEY, RADAR_HIDE_SIDE_KEY, calcWideSideReserve, loadPanelCollapsed, savePanelCollapsed } from "./wideLayout";
+import { extractFactionTheme } from "./extractIcon";
+import type { AutoShotStatus } from "./autoShot";
+import { activeArrowFocusSet, loadArrowFocusMap, saveArrowFocusMap, toggleArrowFocusList } from "./questArrowFocus";
 
 type PartyApi = ReturnType<typeof useParty>;
 
@@ -90,12 +94,14 @@ export type RadarState = {
   my_exits?: string[]; // 11-06 이번 레이드 내 탈출구(탈출구 목록 사진 OCR, 영어 원문)
   raid_side?: "pmc" | "scav"; // 11-07 이번 레이드 진영(로그의 레이드 프로필 = 본 프로필이면 PMC)
   raid_ts?: number; // 이번 레이드 맵 로딩 시각 — 레이드가 바뀌었는지 알 때
+  raid_started_ts?: number | null;
   pre_raid?: boolean; // 11-08 새 레이드 로딩 중·첫 스크린샷 전 — 맵은 로그로 알지만 내 위치(shot)는 없다
   loading?: { map: string; ts: number }; // 11-08 마지막 스크린샷 뒤에 시작한 맵 로딩 — 가벼운 응답에도 실려 앱이 지도를 미리 받는다
   raid?: { state: "raid" | "out" | "menu"; ts: number | null }; // 11-28 #67 지금 게임 세션의 레이드 상태(out = 레이드가 끝나 은신처·메뉴)
   story_chapters?: { id: string; name: string }[]; // 스토리 챕터 선택 목록(스토리 순)
   story_auto?: string[]; // '자동' 일 때 로그로 추정한 진행 중 챕터 id 들(없으면 빈 배열)
   story_site_hidden?: number; // 11-10 가이드 사이트에서 체크해 지도에서 뺀 스토리 목표 수(POST /progress/story)
+  auto_shot?: AutoShotStatus | null;
 };
 
 // 지도 높이(px). 사용자가 슬라이더로 바꾸고 App 이 카드 폭을 여기에 맞춘다(창 폭 800 안에서 카드 최대 760).
@@ -147,15 +153,19 @@ const WIDE_SIDE_W = 300 + 12; // 오른쪽 목록 열 기본 폭 + 간격(App.cs
 
 const STALE_SEC = 15 * 60;
 const COLORS: Record<string, string> = {
-  extract: "var(--success)",
-  scav: "#f0f0f0", // RadarMap.SCAV_COLOR 와 같게 — 회색은 묻힌다
+  extract: extractFactionTheme("pmc").text,
+  scav: extractFactionTheme("scav").text,
   transit: "#6fa8dc",
   quest: "var(--gold-bright)",
-  story: "#d6a6ff", // RadarMap 의 스토리 점과 같은 보라
+  story: "#d6a6ff",
 };
 
 const colorOf = (t: RadarTarget) =>
-  t.kind === "extract" ? (t.faction === "scav" ? COLORS.scav : COLORS.extract) : t.kind === "quest" && t.story ? COLORS.story : COLORS[t.kind];
+  t.kind === "extract"
+    ? extractFactionTheme(t.faction ?? "").text
+    : t.kind === "quest" && t.story
+      ? COLORS.story
+      : COLORS[t.kind];
 
 function ago(sec: number, t: Strings): string {
   if (sec < 60) return t.radarAgoNow;
@@ -201,6 +211,8 @@ type Props = {
   dragRegion?: boolean; // 미니맵 옮기기 손잡이를 창 끌기 영역으로(고정 모드면 false)
   onMiniClose?: () => void; // 나란히 보기와 함께 띄운 미니맵 창(MiniWindow.tsx) — '펼치기' 대신 ✕(큰 지도는 이미 옆에 있다)
   party?: PartyApi; // 파티 방(친구 위치 공유) — 없으면 버튼도 없음
+  autoShot?: AutoShotStatus | null;
+  onToggleAutoShot?: () => void;
 };
 
 const BIGME_KEY = "tarkov.radar.bigMe"; // "1" = 내 위치 크게(11-04)
@@ -209,7 +221,7 @@ const FIXED_KEY = "tarkov.radar.fixed"; // "1" = 지도 고정(내 화살표가 
 // 11-07 레이드 진영 자동: 이 레이드(raid_ts)에 칩을 이미 맞췄는가 — 지도를 다시 열면 패널이 새로 만들어지므로 모듈에 둔다
 let sideAppliedFor: string | null = null;
 
-export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onPickMap, onClose, size, onSize, width = 0, onWidth, fill, highlightKey, story, onPickStory, mini, onMini, miniSize = RADAR_MINI_DEFAULT, onMiniSize, mapAlpha = 100, onMapAlpha, textScale = 100, onTextScale, dragRegion, party, onMiniClose }: Props) {
+export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onPickMap, onClose, size, onSize, width = 0, onWidth, fill, highlightKey, story, onPickStory, mini, onMini, miniSize = RADAR_MINI_DEFAULT, onMiniSize, mapAlpha = 100, onMapAlpha, textScale = 100, onTextScale, dragRegion, party, onMiniClose, autoShot, onToggleAutoShot }: Props) {
   const [showParty, setShowParty] = useState(false);
   const [showHelp, setShowHelp] = useState(false); // 지도 사용법 — 나란히에선 파티 창과 같은 자리에 떠서 하나를 열면 다른 하나를 닫는다(12-04)
   // 11-11 파티 창을 열면 그 창이 다 보이게 카드를 필요한 만큼만 스크롤(작은 창·안내 상자가 있으면 아래가 걸쳤다 — 실측 32px).
@@ -280,19 +292,33 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
     }, 400); // 첫 그리기·높이 맞춤이 끝난 뒤
     return () => window.clearTimeout(id);
   }, []);
+  const [hideBottom, setHideBottom] = useState<boolean>(() => loadPanelCollapsed(localStorage, RADAR_HIDE_BOTTOM_KEY));
+  const [hideSide, setHideSide] = useState<boolean>(() => loadPanelCollapsed(localStorage, RADAR_HIDE_SIDE_KEY));
+  const togglePanel = (setter: React.Dispatch<React.SetStateAction<boolean>>, key: string) =>
+    setter((v) => {
+      const n = !v;
+      savePanelCollapsed(localStorage, key, n);
+      return n;
+    });
   const measureFit = () => {
     const el = radarRef.current;
     if (!fill || !el) return;
     const wrap = el.querySelector(".radar-mapwrap") as HTMLElement | null;
     if (!wrap) return;
     const top = el.getBoundingClientRect().top;
-    // 11-17: 지도 아래 줄(도구·칩·상자 묶음·층)·계획/준비 패널·아래 버튼 줄은 왼쪽 열 안에 있다 — 예전엔 el 의 바로 아래 자식만 재서
-    // 열이 넘쳐도(높이가 정해진 줄 상자 밖으로) 모르고, 지도 아래 버튼 줄이 39px(준비 화면을 열면 192px) 패널 밖으로 잘렸다(실측).
-    let bottom = top;
-    const parts = [...Array.from(el.children), ...Array.from(el.querySelectorAll(".radar-leftcol > *, .radar-mapblock > *, .radar-side"))];
-    for (const c of parts) bottom = Math.max(bottom, (c as HTMLElement).getBoundingClientRect().bottom);
-    const extra = bottom - top - wrap.offsetHeight; // 지도 칸을 뺀 나머지 내용 높이
-    // 쓸 수 있는 높이 = 패널 안쪽 아래 끝까지(el 이 패널보다 길게 잡혀도 패널 밖은 안 보인다)
+    let bottom = wrap.getBoundingClientRect().bottom;
+    const parts = [...Array.from(el.children), ...Array.from(el.querySelectorAll(".radar-leftcol > *, .radar-mapblock > *"))];
+    for (const c of parts) {
+      if ((c as HTMLElement).classList?.contains("radar-maprow")) continue;
+      bottom = Math.max(bottom, (c as HTMLElement).getBoundingClientRect().bottom);
+    }
+    const row = el.querySelector(".radar-maprow") as HTMLElement | null;
+    const vertical = row ? getComputedStyle(row).flexDirection === "column" : false;
+    if (vertical && !hideSide) {
+      const sideEl = el.querySelector(".radar-side") as HTMLElement | null;
+      if (sideEl) bottom = Math.max(bottom, sideEl.getBoundingClientRect().bottom);
+    }
+    const extra = Math.max(0, bottom - top - wrap.offsetHeight);
     let avail = el.clientHeight;
     const pane = el.closest(".wide-pane") as HTMLElement | null;
     if (pane) {
@@ -302,11 +328,8 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
     }
     const want = Math.max(160, Math.floor(avail - extra - 2));
     setFitSize((cur) => (cur != null && Math.abs(cur - want) <= 1 ? cur : want));
-    // 지도 가로 최대: 가로 배치면 줄 폭 − 목록 열, 세로 배치(목록이 지도 밑)면 줄 폭 전부
-    const row = el.querySelector(".radar-maprow") as HTMLElement | null;
     if (row) {
-      const vertical = getComputedStyle(row).flexDirection === "column";
-      const wMax = Math.max(WIDE_MAP_CAPW_MIN, Math.floor(row.clientWidth - (vertical ? 0 : WIDE_SIDE_W)));
+      const wMax = Math.max(WIDE_MAP_CAPW_MIN, Math.floor(row.clientWidth - calcWideSideReserve(vertical, hideSide, WIDE_SIDE_W)));
       setFitW((cur) => (cur != null && Math.abs(cur - wMax) <= 1 ? cur : wMax));
     }
   };
@@ -330,7 +353,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
   const [bigMe, setBigMe] = useState<boolean>(() => localStorage.getItem(BIGME_KEY) === "1");
   // 표시 필터(PMC 탈출구·트랜짓·퀘스트 + 스캐브는 showScav) — 지도 칩과 목록이 한 상태를 쓴다
   const [layers, setLayers] = useState<Layers>(() => {
-    const L = loadJson(LAYER_KEY, DEFAULT_LAYERS);
+    const L = { ...DEFAULT_LAYERS, ...loadJson(LAYER_KEY, DEFAULT_LAYERS) };
     // 12-04(1.3.8): 지도 그림에 따로 그려져 있던 지뢰·저격 구역 표시를 숨기고 우리 위험 구역 표시 하나로만 그린다 → 예전에 이 칩이 꺼진 채
     // 저장된 사람은 위험 구역이 아예 안 보이게 되므로 한 번만 켜 준다(그 뒤 직접 끈 것은 그대로).
     try {
@@ -389,6 +412,28 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
     if (!hiddenSet.has(id)) saveHidden([...hiddenQ, { id, name: x.story && x.objective ? `${x.name} · ${x.objective}` : x.name }]);
   };
   const restoreQuest = (id: string) => saveHidden(hiddenQ.filter((h) => h.id !== id));
+  const [arrowFocusMap, setArrowFocusMap] = useState<Record<string, string[]>>(() => loadArrowFocusMap(localStorage));
+  const arrowScopeKey = data?.map?.id ?? "__all__";
+  const arrowFocusIds = arrowFocusMap[arrowScopeKey] ?? [];
+  const toggleArrowFocus = (id: string) => {
+    setArrowFocusMap((prev) => {
+      const nextList = toggleArrowFocusList(prev[arrowScopeKey] ?? [], id);
+      const next = { ...prev };
+      if (nextList.length) next[arrowScopeKey] = nextList;
+      else delete next[arrowScopeKey];
+      saveArrowFocusMap(localStorage, next);
+      return next;
+    });
+  };
+  const clearArrowFocus = () => {
+    setArrowFocusMap((prev) => {
+      if (!(arrowScopeKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[arrowScopeKey];
+      saveArrowFocusMap(localStorage, next);
+      return next;
+    });
+  };
   const pickBigMe = (v: boolean) => {
     setBigMe(v);
     try {
@@ -401,18 +446,18 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
       localStorage.setItem(FIXED_KEY, v ? "1" : "0");
     } catch {}
   };
+  const ageBadge = data?.shot ? (
+    <span className={`radar-age${data.shot.age > STALE_SEC ? " stale" : ""}`}>{ago(data.shot.age, t)}</span>
+  ) : null;
+  const closeBtn = (
+    <button className="settings-btn" onClick={onClose} title={t.radarClose}>
+      <Icon name="back" />
+    </button>
+  );
   const header = (
-    <div className="radar-head">
-      <span className="radar-title">
-        <Icon name="map" /> {data?.map ? data.map.name : t.radarTitle}
-        {data?.map_source === "manual" && <span className="radar-src"> · {t.radarManual}</span>}
-      </span>
-      {data?.shot && (
-        <span className={`radar-age${data.shot.age > STALE_SEC ? " stale" : ""}`}>{ago(data.shot.age, t)}</span>
-      )}
-      <button className="settings-btn" onClick={onClose} title={t.radarClose}>
-        <Icon name="back" />
-      </button>
+    <div className="radar-head radar-head-only">
+      {ageBadge}
+      {closeBtn}
     </div>
   );
 
@@ -425,7 +470,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
     return (
       <div className="radar radar-mini" style={{ width: miniSize }}>
         {ready ? (
-          <RadarMap data={data!} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} hiddenQuests={hiddenSet} size={miniSize} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mini mapAlpha={mapAlpha / 100} friends={friendsHere} />
+          <RadarMap data={data!} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} hiddenQuests={hiddenSet} arrowFocusIds={arrowFocusIds} onToggleArrowFocus={toggleArrowFocus} onClearArrowFocus={clearArrowFocus} size={miniSize} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mini mapAlpha={mapAlpha / 100} friends={friendsHere} />
         ) : (
           <div className="radar-mini-msg" style={{ width: miniSize, height: Math.round(miniSize * 0.5) }}>{msg}</div>
         )}
@@ -498,7 +543,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
   // 목록은 퀘스트 목표만(퀘스트 칩·개별 숨김을 따른다). 11-06 사용자: '탈출구까지 나와 목록이 너무 길어 가려지는 게 많다'
   // → 탈출구·트랜짓은 지도 위 표시로만. 퀘스트가 없을 때 이유는 지도 칩 아래 안내 줄(RadarMap questNote)이 알려 준다.
   const visible = (data.targets ?? []).filter((x) => x.kind === "quest" && !x.alt && layers.quests && !hiddenSet.has(questKey(x)));
-  // 대상 목록(진행 중 퀘스트 목표 요약 — 탈출구·트랜짓은 지도에만) — 카드는 지도 아래, 나란히 패널은 지도 오른쪽 열
+  const activeArrowFocus = activeArrowFocusSet(visible, arrowFocusIds);
   const heading = data.shot?.heading ?? null;
   const stale = (data.shot?.age ?? 0) > STALE_SEC;
   const listMax = fill ? 40 : 8;
@@ -539,6 +584,22 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
                 <Icon name="book" />
               </button>
             )}
+            {x.kind === "quest" && (() => {
+              const qid = questKey(x);
+              const pinnedArrow = activeArrowFocus.has(qid);
+              return (
+                <button
+                  type="button"
+                  className={`radar-qpin${pinnedArrow ? " on" : ""}`}
+                  aria-pressed={pinnedArrow}
+                  onClick={() => toggleArrowFocus(qid)}
+                  title={t.radarArrowPinOn}
+                  aria-label={t.radarArrowPinOn}
+                >
+                  ➤
+                </button>
+              );
+            })()}
             {x.kind === "quest" && (
               <button type="button" className="radar-hide" onClick={() => hideQuest(x)} title={t.radarHideQuest} aria-label={t.radarHideQuest}>
                 <Icon name="x" />
@@ -579,8 +640,15 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
       );
   const emptyHint = null; // 퀘스트가 없을 때 이유는 지도 칩 아래 한 줄(questNote)이 이미 보여 준다 — 같은 말을 두 번 하지 않게
   // 카드: 가까운 8개. 나란히: 목록 열 높이에 들어가는 만큼만(스크롤 없음) — 나머지 먼 대상은 지도에만(11-05 피드백)
+  const arrowFocusBanner = activeArrowFocus.size > 0 && (
+    <div className="radar-arrowbar">
+      <span>{t.radarArrowPickBtn}: {activeArrowFocus.size}</span>
+      <button type="button" className="radar-link" onClick={clearArrowFocus}>{t.radarArrowReset}</button>
+    </div>
+  );
   const targetList = (
     <div className="radar-list">
+      {arrowFocusBanner}
       {emptyHint}
       {rows}
       {hiddenBlock}
@@ -711,9 +779,9 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
       </div>
     );
   }
+  const mapAge = data.shot ? { text: ago(data.shot.age, t), stale: data.shot.age > STALE_SEC } : null;
   return (
     <div className="radar" ref={radarRef}>
-      {header}
       {error(data, t)}
       {stale && <div className="radar-warn">{t.radarStale}</div>}
       {/* 11-08 레이드 로딩 화면에서 맵을 미리 띄운 상태 — 위치·방향은 첫 스크린샷부터 */}
@@ -733,28 +801,46 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
       {fill ? (
         <div className={`radar-maprow${leftW != null ? " capw" : ""}`}>
           <div className="radar-leftcol" style={leftW != null ? { flex: "0 0 auto", width: leftW } : undefined}>
-            <RadarMap data={data} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} hiddenQuests={hiddenSet} size={wideSize} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mapAlpha={mapAlpha / 100} friends={friendsHere}
-              onSize={pickWideCap} sizeRange={[WIDE_MAP_CAP_MIN, fitSize ?? wideSize]} onWidth={pickWideCapW} widthRange={[WIDE_MAP_CAPW_MIN, fitW ?? WIDE_MAP_CAPW_MIN]} onSizeReset={resetWideMap} extraTools={sideBtns} />
-            <div className="radar-under">{controls}</div>
+            <RadarMap data={data} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} hiddenQuests={hiddenSet} arrowFocusIds={arrowFocusIds} onToggleArrowFocus={toggleArrowFocus} onClearArrowFocus={clearArrowFocus} size={wideSize} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mapAlpha={mapAlpha / 100} friends={friendsHere}
+              onSize={pickWideCap} sizeRange={[WIDE_MAP_CAP_MIN, fitSize ?? wideSize]} onWidth={pickWideCapW} widthRange={[WIDE_MAP_CAPW_MIN, fitW ?? WIDE_MAP_CAPW_MIN]} onSizeReset={resetWideMap} extraTools={sideBtns}
+              hideBottom={hideBottom} onToggleBottom={() => togglePanel(setHideBottom, RADAR_HIDE_BOTTOM_KEY)}
+              hideSide={hideSide} onToggleSide={() => togglePanel(setHideSide, RADAR_HIDE_SIDE_KEY)}
+              mapAge={hideSide ? mapAge : null} onMapClose={hideSide ? onClose : undefined}
+              autoShot={autoShot ?? data.auto_shot ?? null} onToggleAutoShot={onToggleAutoShot} />
+            {!hideBottom && <div className="radar-under">{controls}</div>}
           </div>
-          <div className="radar-side">
-            <div className="radar-side-in">
-              {emptyHint}
-              <FitList t={t}>{rows}</FitList>
-              {hiddenBlock}
+          {!hideSide && (
+            <div className="radar-side">
+              <div className="radar-side-in">
+                <div className="radar-side-head">
+                  {ageBadge}
+                  {closeBtn}
+                </div>
+                {arrowFocusBanner}
+                {emptyHint}
+                <FitList t={t}>{rows}</FitList>
+                {hiddenBlock}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       ) : (
         <>
-          <RadarMap data={data} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} hiddenQuests={hiddenSet} size={size} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mapAlpha={mapAlpha / 100} friends={friendsHere}
+          <RadarMap data={data} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} hiddenQuests={hiddenSet} arrowFocusIds={arrowFocusIds} onToggleArrowFocus={toggleArrowFocus} onClearArrowFocus={clearArrowFocus} size={size} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mapAlpha={mapAlpha / 100} friends={friendsHere}
             onSize={(px) => { const v = Math.max(RADAR_SIZE_MIN, Math.min(RADAR_SIZE_MAX, px)); if (v !== size) onSize(v); }} sizeRange={[RADAR_SIZE_MIN, RADAR_SIZE_MAX]}
             width={width || undefined} widthRange={[RADAR_WIDTH_MIN, RADAR_WIDTH_MAX]}
             onWidth={onWidth ? (px) => { const v = Math.max(RADAR_WIDTH_MIN, Math.min(RADAR_WIDTH_MAX, px)); if (v !== width) onWidth(v); } : undefined}
-            onSizeReset={() => { onWidth?.(0); onSize(RADAR_SIZE_DEFAULT); }} extraTools={sideBtns} />
-          {toolbar}
-          {targetList}
-          {moreControls}
+            onSizeReset={() => { onWidth?.(0); onSize(RADAR_SIZE_DEFAULT); }} extraTools={sideBtns}
+            hideBottom={hideBottom} onToggleBottom={() => togglePanel(setHideBottom, RADAR_HIDE_BOTTOM_KEY)}
+            mapAge={mapAge} onMapClose={onClose}
+            autoShot={autoShot ?? data.auto_shot ?? null} onToggleAutoShot={onToggleAutoShot} />
+          {!hideBottom && (
+            <>
+              {toolbar}
+              {targetList}
+              {moreControls}
+            </>
+          )}
         </>
       )}
     </div>

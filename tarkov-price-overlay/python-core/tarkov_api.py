@@ -58,6 +58,7 @@ query ItemByName($name: String!, $lang: LanguageCode, $gameMode: GameMode) {
     high24hPrice
     lastLowPrice
     lastOfferCount
+    minLevelForFlea
     changeLast48hPercent
     sellFor {
       priceRUB
@@ -217,6 +218,7 @@ query AllItems($lang: LanguageCode, $gameMode: GameMode) {
     high24hPrice
     lastLowPrice
     lastOfferCount
+    minLevelForFlea
     changeLast48hPercent
     sellFor {
       priceRUB
@@ -493,7 +495,7 @@ _CANON_TABLE = str.maketrans(
 
 
 def _canon(s: str) -> str:
-    return "".join(s.lower().translate(_CANON_TABLE).split())
+    return "".join(s.translate(_CYR_LOOKALIKE).lower().translate(_CANON_TABLE).split())
 
 
 _TOKKEY_PUNCT = re.compile(r"[()\[\],]")
@@ -991,6 +993,7 @@ def _build_cache_entry(item: dict, hideout_idx: dict[str, list[dict]]) -> dict:
         "flea_high_24h": item.get("high24hPrice"),
         "flea_last_low": item.get("lastLowPrice"),
         "flea_last_offer_count": item.get("lastOfferCount"),
+        "flea_min_level": item.get("minLevelForFlea"),
         "flea_change_48h_pct": item.get("changeLast48hPercent"),
         "trader": trader_entries[0]["price"] if trader_entries else None,
         "sell_for": trader_entries,
@@ -1015,6 +1018,62 @@ def _build_cache_entry(item: dict, hideout_idx: dict[str, list[dict]]) -> dict:
 # 네트워크보다 먼저 올리고(즉시 조회 가능) 둘 다 막힌 패치 당일에도 "N시간 전 시세" 로 버틴다.
 # 시험용: TPO_PRICE_SOURCE=graphql 이면 순서를 뒤집고, TPO_CATALOG_DIR 로 스냅샷 폴더를 바꾼다.
 SNAPSHOT_MAX_AGE_SEC = 7 * 24 * 3600  # 이보다 오래된 스냅샷은 안 올린다(시세로서 의미가 없다)
+
+
+_FLEA_MIN_LOCK = threading.Lock()
+_FLEA_MIN_FALLBACK: dict[str, int] | None = None
+_FLEA_BASE_LEVEL = 15
+
+
+def _load_flea_min_fallback() -> dict[str, int]:
+    global _FLEA_MIN_FALLBACK, _FLEA_BASE_LEVEL
+    if _FLEA_MIN_FALLBACK is not None:
+        return _FLEA_MIN_FALLBACK
+    with _FLEA_MIN_LOCK:
+        if _FLEA_MIN_FALLBACK is not None:
+            return _FLEA_MIN_FALLBACK
+        out: dict[str, int] = {}
+        try:
+            from quest_tracker import _state_dir
+
+            p = _state_dir() / "mapdata" / "regular__items.json.gz"
+            if p.exists():
+                doc = json.loads(gzip.decompress(p.read_bytes()).decode("utf-8"))
+                fm = doc.get("fleaMarket") or {}
+                if isinstance(fm.get("minPlayerLevel"), int) and fm["minPlayerLevel"] > 0:
+                    _FLEA_BASE_LEVEL = int(fm["minPlayerLevel"])
+                raw_items = doc.get("items") or []
+                it_iter = raw_items.values() if isinstance(raw_items, dict) else raw_items
+                for it in it_iter:
+                    iid = it.get("id")
+                    lv = it.get("minLevelForFlea")
+                    if iid and isinstance(lv, int):
+                        out[iid] = lv
+        except Exception:
+            pass
+        _FLEA_MIN_FALLBACK = out
+        return _FLEA_MIN_FALLBACK
+
+
+def resolve_flea_min_level(
+    item_id: str | None,
+    raw_level: int | None,
+    no_flea: bool | None = False,
+    base_level: int | None = None,
+) -> int | None:
+    if no_flea:
+        return None
+    lv = raw_level
+    if lv is None and item_id:
+        lv = _load_flea_min_fallback().get(item_id)
+    if lv is None:
+        return None
+    lv = int(lv)
+    if lv >= 99:
+        return None
+    if lv <= 0:
+        return int(base_level if base_level is not None else _FLEA_BASE_LEVEL)
+    return lv
 
 
 def _source_order() -> list[str]:

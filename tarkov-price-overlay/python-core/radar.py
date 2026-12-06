@@ -386,29 +386,69 @@ def read_exfil_lines(path: Path, lang: str = "en") -> list[str]:
         crop = im.crop((x0, y1, w, min(h, y1 + int(h * 0.45))))
     else:
         crop = im.crop((int(w * 0.55), 0, w, int(h * 0.5)))
-    langs = ("ko", "en") if lang == "ko" else ("en",)  # ko+en 은 앱 시작 때 이미 올라와 있다(main.py)
+    langs = ("ko", "en") if lang == "ko" else ("ru", "en") if lang == "ru" else ("en",)
     res = ocr._get_reader(langs).readtext(np.asarray(crop), detail=1, paragraph=False)
     return _join_rows(res)
 
 
-def match_exfils(lines: list[str], names: list[str]) -> set[str]:
+_EXFIL_TRANSIT_RE = re.compile(r"^\s*(?:переход\s*[0-9оoзб]+|transit\s*[0-9]+|지역이동\s*[0-9]+)\b", re.IGNORECASE)
+_EXFIL_PREFIX_RE = re.compile(r"^\s*(?:выход\s*(?:[0-9оoзб]{2,3}|\d+)|exfil\s*\d*|extract\s*\d*|탈출지점\s*\d*|게임종료\s*\d*)\s+", re.IGNORECASE)
+_EXFIL_TIMER_RE = re.compile(r"(?:\d|\?){1,2}\s*[:.]\s*(?:\d|\?){2}(?:\s*[:.]\s*(?:\d|\?){2})?|\?+")
+_CYR_FOLD = str.maketrans("abcehkmoptxy", "авсенкмортху")
+
+
+def match_exfils(lines: list[str], names: list) -> set[str]:
     """OCR 줄 → 맞는 탈출구 영어 이름들. 줄 앞의 번호('게임종료01' → 숫자 찌꺼기)는 무시하고 이름이 들어 있으면 맞춤,
     아니면 비슷한 이름(0.8 이상). 11-08: 끝 괄호를 뺀 이름도 열쇠로 — 원문 'Klimov Street (Flare)' 가 한국어 게임 화면엔
     'Klimov Street (조명탄 탈출구)'. 괄호를 빼면 다른 탈출구와 같아지는 이름은 빼지 않는다."""
     import difflib
 
     def norm(s: str) -> str:
-        return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
+        s = _EXFIL_TIMER_RE.sub(" ", s or "")
+        return re.sub(r"[^a-z0-9а-я]+", " ", s.lower().replace("ё", "е")).strip()
 
-    keys = {norm(n): n for n in names if n and len(norm(n)) >= 4}
-    bare: dict[str, list[str]] = {}
-    for n in names:
-        b = norm(re.sub(r"\s*\([^)]*\)\s*$", "", n or ""))
-        if len(b) >= 4 and b != norm(n):
-            bare.setdefault(b, []).append(n)
-    for b, ns in bare.items():
-        if len(ns) == 1 and b not in keys:
-            keys[b] = ns[0]
+    pairs: list[tuple[str, str]] = []
+    for item in names:
+        if isinstance(item, tuple):
+            cand, canon = item
+            if cand and canon:
+                pairs.append((cand, canon))
+        elif item:
+            pairs.append((item, item))
+
+    short_keys: dict[str, str] = {}
+    short_fold: dict[str, str] = {}
+    keys: dict[str, str] = {}
+    keys_fold: dict[str, str] = {}
+    bare: dict[str, list[tuple[str, str]]] = {}
+    for cand, canon in pairs:
+        nk = norm(cand)
+        if not nk:
+            continue
+        has_cyr = any("а" <= ch <= "я" for ch in nk)
+        if len(nk) < 4:
+            if len(nk) >= 2:
+                short_keys.setdefault(nk, canon)
+                if has_cyr:
+                    short_fold.setdefault(nk.translate(_CYR_FOLD), canon)
+            continue
+        keys.setdefault(nk, canon)
+        if has_cyr:
+            keys_fold.setdefault(nk.translate(_CYR_FOLD), canon)
+        b = norm(re.sub(r"\s*\([^)]*\)\s*$", "", cand))
+        if len(b) >= 4 and b != nk:
+            bare.setdefault(b, []).append((canon, cand))
+    for b, items in bare.items():
+        if len({c for c, _ in items}) == 1 and b not in keys:
+            canon = items[0][0]
+            keys[b] = canon
+            if any("а" <= ch <= "я" for ch in b):
+                keys_fold.setdefault(b.translate(_CYR_FOLD), canon)
+
+    def digits_ok(k: str, tail: str) -> bool:
+        kd = re.findall(r"\d+", k)
+        return not kd or set(kd) <= set(re.findall(r"\d+", tail))
+
     def words_in(key: str, line_words: list[str]) -> bool:
         """이름의 3자 이상 단어가 줄에 순서 상관없이 다 있다(한 글자 틀림 정도는 0.8 유사도로 허용)."""
         kw = [w for w in key.split() if len(w) >= 3]
@@ -416,12 +456,14 @@ def match_exfils(lines: list[str], names: list[str]) -> set[str]:
             return False
         return all(any(w == lw or difflib.SequenceMatcher(None, w, lw).ratio() >= 0.8 for lw in line_words) for w in kw)
 
-    def jumbled(line_words: list[str]) -> list[str]:
+    def jumbled(line_words: list[str], tbl: dict[str, str], tail: str) -> list[tuple[str, str]]:
         """단어 순서가 바뀌고 글자도 틀린 긴 이름(12-04 실측 리저브: 'Maentaing Hale in the Wall by the' = 'Hole in the Wall by the
         Mountains'). 단어 수가 같고 짝지은 단어의 평균 닮음 0.85 이상·가장 나쁜 짝 0.55 이상, 그중 가장 닮은 이름 하나."""
         lw = [w for w in line_words if not w.isdigit()]
-        best = (0.0, "")
-        for k, n in keys.items():
+        best = (0.0, "", "")
+        for k, n in tbl.items():
+            if not digits_ok(k, tail):
+                continue
             kw = k.split()
             if len(kw) < 3 or len(kw) != len(lw):
                 continue
@@ -431,35 +473,81 @@ def match_exfils(lines: list[str], names: list[str]) -> set[str]:
                 left.remove(g)
                 rs.append(r)
             if min(rs) >= 0.55 and sum(rs) / len(rs) >= 0.85 and sum(rs) / len(rs) > best[0]:
-                best = (sum(rs) / len(rs), n)
-        return [best[1]] if best[1] else []
+                best = (sum(rs) / len(rs), k, n)
+        return [(best[1], best[2])] if best[2] else []
 
+    def match_line(raw_line: str, single: bool) -> list[tuple[str, str]]:
+        cleaned = _EXFIL_PREFIX_RE.sub("", raw_line) if single else raw_line
+        l_full = norm(raw_line)
+        l_clean = norm(cleaned)
+        tail = re.sub(r"^[0-9 ]+", "", l_clean)
+        l_fold = l_full.translate(_CYR_FOLD)
+        tail_fold = tail.translate(_CYR_FOLD)
+
+        if single and tail:
+            if tail in keys:
+                return [(tail, keys[tail])]
+            if tail_fold in keys_fold:
+                return [(tail_fold, keys_fold[tail_fold])]
+            if tail in short_keys:
+                return [(tail, short_keys[tail])]
+            if tail_fold in short_fold:
+                return [(tail_fold, short_fold[tail_fold])]
+
+        hits: list[tuple[str, str]] = []
+        for tbl, f_str, t_str in ((keys, l_full, tail), (keys_fold, l_fold, tail_fold)):
+            hits.extend((k, n) for k, n in tbl.items() if k in f_str)
+            if single and t_str:
+                m = difflib.get_close_matches(t_str, [k for k in tbl if digits_ok(k, t_str)], n=1, cutoff=0.8)
+                if m:
+                    hits.append((m[0], tbl[m[0]]))
+                lw = t_str.split()
+                hits.extend((k, n) for k, n in tbl.items() if digits_ok(k, t_str) and words_in(k, lw))
+                hits.extend(jumbled(lw, tbl, t_str))
+
+        if not hits:
+            return []
+        matched_keys = {k for k, _ in hits}
+        return [(k, n) for k, n in hits if not any(ok != k and k in ok for ok in matched_keys)]
+
+    _ROW_START_RE = re.compile(
+        r"^\s*(?:выход\s*[0-9оoзб]{1,3}|exfil\s*\d+|extract\s*\d+|탈출지점\s*\d+|게임종료\s*\d+|\d+\s+)",
+        re.IGNORECASE,
+    )
+    singles = [ln for ln in lines if not _EXFIL_TRANSIT_RE.match(ln or "")]
     out: set[str] = set()
-    singles = list(lines)
-    # 두 줄로 접힌 긴 이름('Cardinal Apartment Complex' / 'Parking')도 맞게 이웃 줄을 이어 붙인 것도 본다
-    for i, ln in enumerate(singles + [a + " " + b for a, b in zip(lines, lines[1:])]):
-        l = norm(ln)
-        hit = [n for k, n in keys.items() if k in l]
-        if not hit:
-            tail = re.sub(r"^[0-9 ]+", "", l)
-            m = difflib.get_close_matches(tail, list(keys), n=1, cutoff=0.8)
-            hit = [keys[m[0]]] if m else []
-        if not hit and i < len(singles):
-            # 실측(16:24 시내): 줄 번호가 두 줄 가운데라 OCR 이 '게임종료03 rarking' 으로 묶어 'rarking Cardinal Apartment Complex'
-            # 처럼 단어 순서가 바뀐다 → 한 줄 안에서만 단어 단위로(이웃 줄을 이은 것엔 안 씀 — 다른 탈출구 단어가 섞일 수 있다)
-            lw = l.split()
-            hit = [n for k, n in keys.items() if words_in(k, lw)] or jumbled(lw)
-        out.update(hit)
+    single_hits: list[bool] = []
+    for ln in singles:
+        matched = match_line(ln, True)
+        single_hits.append(bool(matched))
+        for _k, canon in matched:
+            out.add(canon)
+    for idx in range(len(singles) - 1):
+        if _ROW_START_RE.match(singles[idx + 1] or "") or (single_hits[idx] and single_hits[idx + 1]):
+            continue
+        for _k, canon in match_line(singles[idx] + " " + singles[idx + 1], False):
+            out.add(canon)
     return out
 
 
-def exfil_names(slug: str) -> list[str]:
+def exfil_names(slug: str, lang: str = "en") -> list:
     """이 맵 탈출구의 영어 원문 이름(지도 문서 extracts[].en 과 같은 값)."""
     maps_doc = (_doc("regular/maps") or {}).get("maps") or {}
     loc_en = _doc("regular/maps_en") or {}
+    loc_ru = (_doc("regular/maps_ru") or {}) if lang == "ru" else {}
     for m in maps_doc.values():
         if m.get("normalizedName") == slug:
-            return [_loc(loc_en, ex.get("name"), ex.get("name")) for ex in m.get("extracts") or []]
+            if lang != "ru":
+                return [_loc(loc_en, ex.get("name"), ex.get("name")) for ex in m.get("extracts") or []]
+            out: list[tuple[str, str]] = []
+            for ex in m.get("extracts") or []:
+                en = _loc(loc_en, ex.get("name"), ex.get("name"))
+                ru = _loc(loc_ru, ex.get("name"), None)
+                if en:
+                    out.append((en, en))
+                    if ru and ru != en:
+                        out.append((ru, en))
+            return out
     return []
 
 
@@ -574,6 +662,30 @@ class _LogMaps:
             elif k == "menu" and state == "raid":
                 state, ts = "out", t
         return {"state": state, "ts": ts}
+
+    def raid_started_at(self, folders: list[Path], since: Optional[float] = None) -> Optional[float]:
+        if not folders:
+            return None
+        rows = self._read(folders[-1:])
+        seq = sorted([(t, "load") for evs, _, _ in rows for (t, _p, _m) in evs] +
+                     [(t, k) for _, _, mk in rows for (t, k) in mk])
+        anchor = since
+        if anchor is None:
+            loads = [t for t, k in seq if k == "load"]
+            anchor = loads[-1] if loads else None
+        if anchor is None:
+            return None
+        started: Optional[float] = None
+        for t, k in seq:
+            if t < anchor:
+                continue
+            if t > anchor and k in ("load", "end"):
+                break
+            if k == "started" and started is None:
+                started = t
+            elif k == "menu" and started is not None:
+                return None
+        return started
 
 
 class _GameAlive:
@@ -746,6 +858,7 @@ def _loc(table: dict, key, fallback=None):
 
 
 _HANGUL = re.compile(r"[가-힣]")
+_LOCALIZED = re.compile(r"[가-힣а-яА-ЯёЁ]")
 
 
 def _disp_name(loc_maps: dict, loc_en: Optional[dict], key, lang: str = "") -> str:
@@ -755,7 +868,7 @@ def _disp_name(loc_maps: dict, loc_en: Optional[dict], key, lang: str = "") -> s
     lang 은 받기만 한다(다른 호출부가 넘김)."""
     ko = _loc(loc_maps, key, None)
     en = _loc(loc_en, key, None) if loc_en else None
-    if ko and (_HANGUL.search(ko) or not en):
+    if ko and (_LOCALIZED.search(ko) or not en):
         return ko
     return en or ko or (key or "")
 
@@ -1738,7 +1851,102 @@ def spawn_groups(m: dict) -> list:
     return out
 
 
-def compact_map_features(m: dict, loc_maps: dict, loc_en: Optional[dict] = None, lang: str = "") -> dict:
+def _loose_item_price(it: dict) -> int:
+    if not isinstance(it, dict):
+        return 0
+    avg = it.get("avg24hPrice") or 0
+    low24 = it.get("low24hPrice") or 0
+    last_low = it.get("lastLowPrice") or 0
+    base_p = it.get("basePrice") or 0
+    flea = avg or low24 or last_low
+    if "noFlea" in (it.get("types") or []):
+        return int(max(flea, base_p))
+    return int(flea or base_p or 0)
+
+
+def _loose_item_name(iid: str, it: dict, loc: dict, loc_en: dict) -> str:
+    sk = it.get("shortName")
+    nk = it.get("name")
+    return (
+        _loc(loc, f"{iid} ShortName")
+        or _loc(loc, sk)
+        or _loc(loc_en, f"{iid} ShortName")
+        or _loc(loc_en, sk)
+        or _loc(loc, f"{iid} Name")
+        or _loc(loc, nk)
+        or _loc(loc_en, f"{iid} Name")
+        or _loc(loc_en, nk)
+        or (sk if isinstance(sk, str) and sk and not sk.endswith(" ShortName") else None)
+        or (nk if isinstance(nk, str) and nk and not nk.endswith(" Name") else None)
+        or iid
+    )
+
+
+def loose_valuable_spots(m: dict, lang: str = "ko", mode: str = "regular", min_price: int = 100_000, merge_m: float = 1.5) -> list:
+    raw_slots = m.get("lootLoose") or []
+    if not raw_slots:
+        return []
+    jmode = "pve" if mode == "pve" else "regular"
+    items_raw = ((_doc(f"{jmode}/items") if jmode == "pve" else None) or _doc("regular/items") or {}).get("items") or {}
+    if isinstance(items_raw, list):
+        items = {x.get("id"): x for x in items_raw if isinstance(x, dict) and x.get("id")}
+    elif isinstance(items_raw, dict):
+        items = items_raw
+    else:
+        return []
+    if not items:
+        return []
+    loc = _doc(f"regular/items_{lang}") or {}
+    loc_en = loc if lang == "en" else (_doc("regular/items_en") or {})
+    clusters: list[dict] = []
+    for slot in raw_slots:
+        if not isinstance(slot, dict):
+            continue
+        pos = slot.get("position")
+        if not isinstance(pos, dict) or pos.get("x") is None or pos.get("z") is None:
+            continue
+        x = round(float(pos["x"]), 1)
+        y = round(float(pos.get("y") or 0), 1)
+        z = round(float(pos["z"]), 1)
+        found: dict[str, tuple[str, int]] = {}
+        for entry in slot.get("items") or []:
+            iid = entry.get("id") if isinstance(entry, dict) else entry
+            if not isinstance(iid, str) or not iid:
+                continue
+            it = items.get(iid)
+            if not isinstance(it, dict):
+                continue
+            price = _loose_item_price(it)
+            if price < min_price:
+                continue
+            nm = _loose_item_name(iid, it, loc, loc_en)
+            cur = found.get(iid)
+            if cur is None or price > cur[1]:
+                found[iid] = (nm, price)
+        if not found:
+            continue
+        merged = False
+        if merge_m > 0:
+            for cl in clusters:
+                if abs(cl["y"] - y) <= merge_m and math.hypot(cl["x"] - x, cl["z"] - z) <= merge_m:
+                    for iid, pair in found.items():
+                        prev = cl["items"].get(iid)
+                        if prev is None or pair[1] > prev[1]:
+                            cl["items"][iid] = pair
+                    merged = True
+                    break
+        if not merged:
+            clusters.append({"x": x, "y": y, "z": z, "items": found})
+    out = []
+    for cl in clusters:
+        top = sorted(cl["items"].values(), key=lambda p: (-p[1], p[0]))[:4]
+        best = top[0][1]
+        out.append([cl["x"], cl["y"], cl["z"], best, [[nm, pr] for nm, pr in top]])
+    out.sort(key=lambda r: r[3])
+    return out
+
+
+def compact_map_features(m: dict, loc_maps: dict, loc_en: Optional[dict] = None, lang: str = "", mode: str = "regular") -> dict:
     """맵 문서 하나 → 전체 지도(2단계)가 그릴 좌표만 추린 작은 문서.
     SVG 지도(CC BY-NC-SA·치트 금지 조항)는 쓰지 않고 tarkov.dev API 좌표(데이터 라이선스 명시 없음)로만 그린다.
     점이 많은 것(상자·스폰)은 [x, y, z(, 종류)] 배열로 줄여 보낸다."""
@@ -1846,7 +2054,7 @@ def compact_map_features(m: dict, loc_maps: dict, loc_en: Optional[dict] = None,
             continue
         cats = [str(c).lower() for c in (s.get("categories") or [])]
         sides = [str(c).lower() for c in (s.get("sides") or [])]
-        code = "b" if "boss" in cats else "n" if "sniper" in cats else "p" if "pmc" in sides else "s" if "scav" in sides else "o"
+        code = "b" if "boss" in cats else "n" if "sniper" in cats else "p" if ("pmc" in sides or ("player" in cats and "all" in sides and "bot" not in cats and "botpmc" not in cats and "all" not in cats)) else "s" if "scav" in sides else "o"
         spawns.append(note(pt(s["position"])) + [code])
     weapons = [note(pt(w["position"])) for w in m.get("stationaryWeapons") or [] if ok(w.get("position"))]
     switches = [{"id": i, "p": p} for i, p in sw_pos.items()]
@@ -1858,7 +2066,8 @@ def compact_map_features(m: dict, loc_maps: dict, loc_en: Optional[dict] = None,
     return {"slug": m.get("normalizedName"), "name": _loc(loc_maps, m.get("name"), m.get("normalizedName")),
             "rot": m.get("coordinateToCardinalRotation"), "bounds": bounds, "img": img,
             "extracts": extracts, "transits": transits, "hazards": hazards, "locks": locks,
-            "containers": containers, "loot": loot, "spawn_groups": spawn_groups(m), "raid_min": m.get("raidDuration"), "spawns": spawns, "weapons": weapons, "switches": switches, "btr": btr,
+            "containers": containers, "loot": loot, "loose": loose_valuable_spots(m, lang, mode),
+            "spawn_groups": spawn_groups(m), "raid_min": m.get("raidDuration"), "spawns": spawns, "weapons": weapons, "switches": switches, "btr": btr,
             "bosses": boss_zones(m, loc_maps, loc_en), "cultists": boss_zones(m, loc_maps, loc_en, cult=True)}
 
 
@@ -2844,7 +3053,7 @@ def map_features(slug: str, lang: str = "ko", mode: str = "regular") -> Optional
     if not m:
         return None
     loc_maps = _doc(f"regular/maps_{lang}") or _doc("regular/maps_en") or {}
-    doc = compact_map_features(m, loc_maps, _doc("regular/maps_en") or {}, lang)  # 탈출구 이름은 게임 표기(영어) 그대로(12-02) · 사용자 고침 이름은 그 뒤 apply_map_user 가 덮음
+    doc = compact_map_features(m, loc_maps, _doc("regular/maps_en") or {}, lang, mode="pve" if pve else "regular")  # 탈출구 이름은 게임 표기(영어) 그대로(12-02) · 사용자 고침 이름은 그 뒤 apply_map_user 가 덮음
     if pve:
         m_pve = next((x for x in ((_doc("pve/maps") or {}).get("maps") or {}).values() if x.get("normalizedName") == slug), None)
         if m_pve and m_pve.get("bosses"):
@@ -2963,7 +3172,7 @@ class RadarService:
                 try:
                     if not hinted_ and not exfil_banner(path_):
                         continue
-                    got = match_exfils(read_exfil_lines(path_, lang_), exfil_names(slug_))
+                    got = match_exfils(read_exfil_lines(path_, lang_), exfil_names(slug_, lang_))
                     log.info(f"[radar] 탈출구 목록 사진 {path_.name}{' (O 키 뒤)' if hinted_ else ''}: {slug_} 맞춤 {sorted(got)}")
                     if len(got) < 2:
                         continue  # 탈출구 안 '머무르십시오' 띠(하나만 보임) 등 — 목록으로 안 봄
@@ -3167,6 +3376,10 @@ class RadarService:
                 log.warning(f"[radar] 로그 맵 판정 실패: {e}")
             if slug in EVENT_MAPS:  # 이벤트 변형은 데이터가 비어 있어 일반 맵으로(이름·대상·지도 전부)
                 slug = EVENT_MAPS[slug]
+            if raid_ts is not None and folders:
+                started = self._logs.raid_started_at(folders, since=raid_ts)
+                if started is not None:
+                    res["raid_started_ts"] = started
             if shot and slug and folder:
                 # 11-19 O(탈출구 목록)를 누르고 15초 안에 찍은 사진은 띠 판정 없이 목록으로
                 hinted = bool(o_at) and -1.0 <= shot["ts"] - float(o_at) <= 15.0

@@ -79,5 +79,69 @@ if shots:
 else:
     print("   (11-08 실제 사진 없음 — 건너뜀)")
 
+RU_SHORE = [
+    ("Road to North V-Ex", "Road to North V-Ex"),
+    ("А-Выход дорога на север", "Road to North V-Ex"),
+    ("Tunnel", "Tunnel"),
+    ("Тоннель", "Tunnel"),
+    ("Lighthouse", "Lighthouse"),
+    ("Маяк", "Lighthouse"),
+    ("Path to Lighthouse", "Path to Lighthouse"),
+    ("Переход на Маяк", "Path to Lighthouse"),
+    ("Smugglers' Path (Co-op)", "Smugglers' Path (Co-op)"),
+    ("Путь контрабандиста (Совм.)", "Smugglers' Path (Co-op)"),
+    ("Pier Boat", "Pier Boat"),
+    ("Лодка на причале", "Pier Boat"),
+    ("Climber's Trail", "Climber's Trail"),
+    ("Тропа альпиниста", "Climber's Trail"),
+    ("Road to Customs", "Road to Customs"),
+    ("Дорога на Таможню", "Road to Customs"),
+    ("Railway Bridge", "Railway Bridge"),
+    ("ЖД-мост", "Railway Bridge"),
+]
+eq(
+    "RU Shoreline OCR (typographic errors + timer + transit suppression)",
+    radar.match_exfils(
+        [
+            "ВЫХОД01 А-Выход дорога на север",
+            "ВЫХОД02 Тоннель",
+            "ВЫХОД0З Перехад на Маяк",
+            "ВЫХОД04 Путь контрабандиста (Совм:)",
+            "ВЫХОД05 Лодка на причале ?2.?2:??",
+            "ВЫХОД0Б Тропа альпиниста",
+            "ПЕРЕХОД01 Переход на Маяк",
+        ],
+        RU_SHORE,
+    ),
+    {"Road to North V-Ex", "Tunnel", "Path to Lighthouse", "Smugglers' Path (Co-op)", "Pier Boat", "Climber's Trail"},
+)
+eq(
+    "RU Streets OCR (mixed Cyrillic+Latin + dropped preposition + transit skip)",
+    radar.match_exfils(
+        [
+            "ВЫХОД01 Вход катакомбы",
+            "ВЫХОД02 Вентиляционная шахта",
+            "ВЫХОДОЗ Канализация",
+            "ВЫХОД04 Подвал в Pinewood (Совм:)",
+            "ПЕРЕХОД01 Переход на Эпицентр",
+        ],
+        [
+            ("Вход в катакомбы", "Entrance to Catacombs"),
+            ("Вентиляционная шахта", "Ventilation Shaft"),
+            ("Канализация", "Sewer Manhole"),
+            ("Подвал в Pinewood (Совм.)", "Pinewood Basement (Co-Op)"),
+        ],
+    ),
+    {"Entrance to Catacombs", "Ventilation Shaft", "Sewer Manhole", "Pinewood Basement (Co-Op)"},
+)
+eq(
+    "RU Reserve D-2 and homoglyph Road to Customs",
+    radar.match_exfils(
+        ["ВЫХОД02 Дорога Ha ТаможнЮ", "ВЫХОД03 Д-2", "ВЫХОД01 Ворота 2"],
+        [("Дорога на Таможню", "Road to Customs"), ("Д-2", "D-2"), ("Ворота 2", "Gate 2"), ("Ворота 3", "Gate 3")],
+    ),
+    {"Road to Customs", "D-2", "Gate 2"},
+)
+
 print("\n" + ("전부 통과" if not fails else f"실패 {fails}"))
 raise SystemExit(1 if fails else 0)

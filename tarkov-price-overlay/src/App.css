@@ -14,10 +14,10 @@
      varied/bright game UI AND the user can drop the whole card to 20%
      opacity. Each tier needs to survive both the transparent backdrop
      and the opacity multiplier. */
-  --text-primary: #f0f0f0;
-  --text-secondary: #d0d0d0;
-  --text-muted: #b0b0b0;
-  --text-disabled: #888;
+  --text-primary: #ffffff;
+  --text-secondary: #ffffff;
+  --text-muted: #ffffff;
+  --text-disabled: #ffffff;
 
   /* Gold accent (Tarkov brand) — three border opacities + two solid tones. */
   --gold-text: #c8aa64;
@@ -94,10 +94,10 @@ html, body, #root {
 
 /* ── Font size tiers (derived from --card-fs set via inline style) ── */
 .card {
-  --card-fs: 13px;
-  --card-fs-sm:  calc(var(--card-fs) * 0.85);  /* ≈11px at default */
-  --card-fs-xs:  calc(var(--card-fs) * 0.77);  /* ≈10px at default */
-  --card-fs-xxs: calc(var(--card-fs) * 0.69);  /* ≈9px  at default */
+  --card-fs: 15px;
+  --card-fs-sm:  calc(var(--card-fs) * 0.96);
+  --card-fs-xs:  calc(var(--card-fs) * 0.92);
+  --card-fs-xxs: calc(var(--card-fs) * 0.86);
   font-size: var(--card-fs);
   /* --card-bg-alpha is set inline from the bgOpacity setting (0-1).
      Background-only transparency: text/icons keep full opacity. */
@@ -282,7 +282,7 @@ html, body, #root {
   color: var(--text-muted);
   cursor: pointer;
   line-height: 1;
-  opacity: 0.7;
+  opacity: 1;
 }
 .guide-link-btn:hover {
   color: var(--gold-light);
@@ -368,13 +368,13 @@ html, body, #root {
   border: none;
   padding: 0;
   margin-left: 4px;
-  color: var(--text-secondary, #aaa);
+  color: var(--text-secondary, #ffffff);
   text-decoration: underline;
   font-size: inherit;
   cursor: pointer;
 }
 .error .status-link:hover {
-  color: var(--text-primary, #eee);
+  color: var(--text-primary, #ffffff);
 }
 
 .item-name {
@@ -387,6 +387,11 @@ html, body, #root {
   font-size: var(--card-fs);
   cursor: help;
 }
+.item-name.price-junk { color: #9aa0a6; }
+.item-name.price-common { color: #8be28b; }
+.item-name.price-good { color: #4fc3f7; }
+.item-name.price-rare { color: #d580ff; }
+.item-name.price-jackpot { color: #ffd43b; }
 
 .prices {
   display: flex;
@@ -412,7 +417,6 @@ html, body, #root {
 
 .sub-price {
   font-size: var(--card-fs-sm);
-  opacity: 0.75;
   margin-left: 8px;
 }
 .sub-value {
@@ -432,6 +436,58 @@ html, body, #root {
   font-size: var(--card-fs-xs);
   font-weight: 400;
   margin-left: 4px;
+}
+.flea-lvl-btn {
+  background: none;
+  border: none;
+  border-bottom: 1px dotted rgba(255, 255, 255, 0.35);
+  padding: 0 1px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.flea-lvl-btn:hover {
+  border-bottom-color: var(--gold-bright);
+}
+.flea-lvl-btn.flea-lvl-open {
+  color: var(--success);
+  font-weight: 600;
+  border-bottom-color: rgba(111, 191, 115, 0.5);
+}
+.flea-lvl-btn.flea-lvl-locked {
+  color: var(--danger);
+  font-weight: 600;
+  border-bottom-color: rgba(255, 112, 96, 0.5);
+}
+.player-level-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  font-size: var(--card-fs-xs);
+  color: var(--text-muted);
+}
+.player-level-inline.card-lvl-edit {
+  margin: 2px 0 3px 8px;
+}
+.player-level-input {
+  width: 52px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-family: "Consolas", monospace;
+  font-size: var(--card-fs-xs);
+  padding: 1px 4px;
+  text-align: center;
+}
+.player-level-ok {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  color: var(--gold-bright);
+  font-size: var(--card-fs-xs);
+  padding: 1px 6px;
+  cursor: pointer;
 }
 
 .slot-price {
@@ -620,9 +676,9 @@ html, body, #root {
   color: var(--text-secondary);
   cursor: pointer;
   padding: 2px 6px;
-  font-size: calc(var(--card-fs) * 0.9);
+  font-size: calc(var(--card-fs) * 0.94);
   line-height: 1.2;
-  opacity: 0.65;
+  opacity: 0.9;
   transition: opacity 0.15s ease, border-color 0.15s ease;
 }
 .wiki-btn:hover {
@@ -1857,6 +1913,8 @@ html, body, #root {
 }
 .radar { display: flex; flex-direction: column; gap: var(--sp-2); }
 .radar-head { display: flex; align-items: center; gap: var(--sp-2); }
+.radar-head-only { justify-content: flex-end; }
+.radar-side-head { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-2); flex: none; }
 .radar-title { font-weight: 700; color: var(--gold-text); flex: 1; min-width: 4em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* 최소 폭: 작은 크기·긴 언어에서도 맵 이름 일부는 보이게 */
 .radar-age { max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
 .radar-src { font-weight: 400; color: var(--text-muted); font-size: var(--card-fs-xs); }
@@ -1892,10 +1950,16 @@ html, body, #root {
 .radar-help > summary:hover { color: var(--gold-text); }
 
 /* ── 전체 지도(RadarMap.tsx) ── */
-.radar-mapwrap { position: relative; width: 100%; background: rgba(14, 15, 18, var(--map-alpha, 1)); border: 1px solid var(--border-default); border-radius: 6px; overflow: hidden; touch-action: none; cursor: grab; user-select: none; }
+.radar-mapwrap { position: relative; width: 100%; box-sizing: border-box; background: rgba(14, 15, 18, var(--map-alpha, 1)); border: 1px solid var(--border-default); border-radius: 6px; overflow: hidden; touch-action: none; cursor: grab; user-select: none; }
 .radar-mapwrap.drag { cursor: grabbing; }
 .radar-mapsvg { width: 100%; height: 100%; display: block; }
-.radar-maptools { position: absolute; top: 4px; right: 4px; display: flex; gap: 3px; }
+.radar-maptools { position: absolute; top: 4px; right: 4px; display: flex; align-items: center; gap: 3px; z-index: 6; }
+.radar-maptools .radar-age { background: rgba(0, 0, 0, 0.55); padding: 2px 6px; border-radius: 4px; }
+.radar-edge-btn { position: absolute; z-index: 6; display: flex; align-items: center; justify-content: center; background: rgba(14, 15, 18, 0.8); color: var(--text-secondary); border: 1px solid var(--border-default); cursor: pointer; font-size: 11px; line-height: 1; padding: 0; }
+.radar-edge-btn:hover { border-color: var(--gold-bright); color: var(--gold-bright); background: rgba(60, 48, 10, 0.85); }
+.radar-edge-btn.bottom { left: 50%; bottom: 0; transform: translateX(-50%); width: 42px; height: 14px; border-bottom: 0; border-radius: 6px 6px 0 0; }
+.radar-edge-btn.right { right: 0; top: 50%; transform: translateY(-50%); width: 14px; height: 42px; border-right: 0; border-radius: 6px 0 0 6px; }
+.radar-mapsel.floating { position: absolute; left: 6px; bottom: 20px; z-index: 6; max-width: calc(100% - 28px); background: rgba(14, 15, 18, 0.85); border: 1px solid var(--border-default); border-radius: 5px; padding: 2px 7px; }
 /* 11-17 지도 크기 편집 — 점선 테두리 + 손잡이(오른쪽·아래·모서리) + 왼쪽 위 '가로 × 세로' 표시. 평소엔 손잡이가 없다(잘못 누름 방지) */
 .radar-mapwrap.editing { outline: 2px dashed var(--gold-bright); outline-offset: -2px; }
 .radar-sizeedit { position: absolute; top: 4px; left: 4px; z-index: 8; max-width: calc(100% - 8px); box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 3px 6px 3px 8px; background: rgba(0, 0, 0, 0.82); border: 1px solid var(--gold-bright); border-radius: 6px; font-size: var(--card-fs-xs); color: var(--text-primary); cursor: default; }
@@ -1910,7 +1974,7 @@ html, body, #root {
 .radar-rh:hover { background: var(--gold-light, #ffe08a); }
 /* 나란히 보기에서 지도 가로를 줄이면 목록 열이 그만큼 넓어진다 */
 .radar-maprow.capw .radar-side { flex: 1 1 300px; }
-.radar-maptools button { font-size: var(--card-fs-xs); padding: 2px 7px; background: rgba(0, 0, 0, 0.65); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: 4px; cursor: pointer; }
+.radar-maptools button { display: inline-flex; align-items: center; gap: 3px; font-size: var(--card-fs-xs); padding: 2px 7px; background: rgba(0, 0, 0, 0.65); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: 4px; cursor: pointer; }
 .radar-maptools button:hover { border-color: var(--gold-bright); }
 .radar-maptools button.on { border-color: var(--gold-bright); color: var(--gold-bright); background: rgba(60, 48, 10, 0.85); }
 .radar-mapscale { position: absolute; left: 6px; bottom: 4px; font-size: var(--card-fs-xxs); color: var(--text-muted); pointer-events: none; }
@@ -1934,7 +1998,7 @@ html, body, #root {
 .rst-chip.on { border: 1px solid var(--gold-bright); background: rgba(212, 175, 55, 0.18); color: var(--text-primary); font-weight: 700; }
 .rst-chip:hover { border-color: var(--gold-bright); }
 .radar-chip { display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: var(--card-fs-xs); padding: 1px 7px; border: 1px solid var(--border-default); border-radius: 999px; background: rgba(0, 0, 0, 0.35); color: var(--text-primary); cursor: pointer; }
-.radar-chip:not(.on) { color: var(--text-disabled); border-color: var(--border-subtle); } /* 꺼짐 = 흐리게만(취소선은 글자를 읽기 어렵게 했다) */
+.radar-chip:not(.on) { color: var(--text-disabled); border-color: var(--border-subtle); opacity: 0.45; } /* 꺼짐 = 흐리게만(취소선은 글자를 읽기 어렵게 했다) */
 .radar-chip:not(.on) .radar-sw { opacity: 0.35; }
 .radar-chip:hover { border-color: var(--gold-bright); }
 /* 크기 슬라이더(지도 높이) */
@@ -1952,22 +2016,79 @@ html, body, #root {
 .radar-pick-list { max-height: 220px; overflow-y: auto; margin-top: 4px; padding: 4px 6px; background: rgba(0, 0, 0, 0.25); border-radius: 6px; }
 .radar-pick-row { display: flex; align-items: center; gap: 6px; font-size: var(--card-fs-sm); padding: 2px 0; cursor: pointer; }
 .radar-pick-row input:disabled + span { opacity: 0.7; }
-.radar-maplabel { font-size: calc(9px * var(--map-ts, 1)); fill: var(--text-secondary); paint-order: stroke; stroke: rgba(0, 0, 0, 0.85); stroke-width: 2.5px; pointer-events: none; }
+.radar-maplabel { font-size: calc(10px * var(--map-ts, 1)); fill: var(--text-secondary); paint-order: stroke; stroke: rgba(0, 0, 0, 0.85); stroke-width: 2.5px; pointer-events: none; }
+.radar-maplabel.ex-pmc,
+.radar-maplabel.ex-scav,
+.radar-maplabel.ex-shared { font-size: calc(11px * var(--map-ts, 1)); font-weight: 800; stroke: rgba(0, 0, 0, 0.95); stroke-width: 3px; stroke-linejoin: round; }
+.radar-mapwrap.mini .radar-maplabel.ex-pmc,
+.radar-mapwrap.mini .radar-maplabel.ex-scav,
+.radar-mapwrap.mini .radar-maplabel.ex-shared { font-size: calc(9.5px * var(--map-ts, 1)); }
+.radar-maplabel.ex-pmc { fill: #15e63b; }
+.radar-maplabel.ex-scav { fill: #e89c0c; }
+.radar-maplabel.ex-shared { fill: #29b6f6; }
+.radar-exicon { pointer-events: none; overflow: visible; }
 /* 지도 이름표(탈출구·퀘스트 이름)도 지도 불투명도를 따른다 — 11-05 '지도 그림만 투명해지고 글씨는 그대로' 피드백. 점·화살표 표식은 그대로 */
 .radar-mapwrap .radar-maplabel { opacity: var(--map-alpha, 1); }
 .radar-mapsel { font-size: var(--card-fs-sm); color: var(--text-primary); }
 .radar-mapsel b { color: var(--gold-light); }
 .radar-mapmsg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-muted); font-size: var(--card-fs-sm); pointer-events: none; }
 .radar-sw { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
-.radar-sw.pmc { background: #6fbf73; }
-.radar-sw.scav { background: #f0f0f0; }
-.radar-sw.mine { background: #6fbf73; box-shadow: 0 0 0 2px #fff inset; } /* 11-06 내 탈출구만 */
+.radar-sw.pmc { background: #05e299; }
+.radar-sw.scav { background: #e89c0c; }
+.radar-sw.mine { background: #05e299; box-shadow: 0 0 0 2px #fff inset; } /* 11-06 내 탈출구만 */
 .radar-sw.transit { background: #6fa8dc; }
 .radar-sw.btr { background: #d9a86c; }
 .radar-mapsvg .radar-btrname { fill: #f0cf9c; font-weight: 600; }
 .radar-sw.quest { background: #f0c040; }
+.radar-sw.qarrow { background: linear-gradient(135deg, #f0c040 50%, #d6a6ff 50%); }
+.radar-qarrow { cursor: pointer; }
 .radar-sw.hazard { background: #ff9f1c; }
 .radar-sw.spawn { background: #ff4d4d; }
+.radar-sw.pmcspn { background: #ff477e; box-shadow: 0 0 0 1px #fff; }
+.radar-pmcspn { cursor: pointer; }
+.radar-sw.pmcthreat { background: #ff5252; box-shadow: 0 0 0 1px #ffb3b3; }
+.radar-threat-label { font-size: calc(9.5px * var(--map-ts, 1)); font-weight: 700; fill: #ff9c9c; paint-order: stroke; stroke: rgba(0, 0, 0, 0.9); stroke-width: 2.5px; pointer-events: none; }
+.radar-threat-label.now { fill: #ff4d4d; }
+.radar-findloot { margin-top: 6px; padding: 6px 8px; border: 1px solid rgba(0, 229, 255, 0.35); border-radius: 6px; background: rgba(6, 22, 28, 0.72); font-size: var(--card-fs-xs); }
+.radar-findloot-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.radar-findloot-bar input { flex: 1 1 140px; min-width: 0; background: rgba(0, 0, 0, 0.45); color: var(--text-primary); border: 1px solid rgba(0, 229, 255, 0.4); border-radius: 4px; padding: 3px 7px; font-size: var(--card-fs-xs); }
+.radar-findloot-clear,
+.radar-findloot-caches,
+.radar-findloot-minpct { background: rgba(255, 255, 255, 0.08); color: var(--text-secondary); border: 1px solid var(--border-default); border-radius: 4px; padding: 3px 7px; font-size: var(--card-fs-xs); cursor: pointer; white-space: nowrap; }
+.radar-findloot-minpct { background: rgba(0, 0, 0, 0.55); font-family: inherit; }
+.radar-findloot-minpct option { background: #14161b; color: #ffffff; }
+.radar-findloot-clear:hover,
+.radar-findloot-caches:hover,
+.radar-findloot-minpct:hover { color: var(--gold-bright); border-color: var(--gold-bright); }
+.radar-findloot-caches.on,
+.radar-findloot-minpct.on { background: rgba(255, 176, 96, 0.2); border-color: rgba(255, 176, 96, 0.75); color: #ffd6a6; }
+.radar-rich-chip { border-color: rgba(255, 212, 59, 0.55); color: #ffe58f; opacity: 0.9 !important; }
+.radar-rich-chip.on { background: rgba(255, 212, 59, 0.22); border-color: #ffd43b; color: #fff2b2; opacity: 1 !important; }
+.radar-loose-chip { border-color: rgba(255, 146, 43, 0.55); color: #ffc078; opacity: 0.9 !important; }
+.radar-loose-chip.on { background: rgba(255, 146, 43, 0.22); border-color: #ff922b; color: #ffe8cc; opacity: 1 !important; }
+.radar-rich-price { font: inherit; font-size: var(--card-fs-xxs); padding: 1px 6px; border: 1px solid rgba(255, 146, 43, 0.45); border-radius: 999px; background: rgba(0, 0, 0, 0.55); color: #ffc078; cursor: pointer; }
+.radar-rich-price.on { background: rgba(255, 146, 43, 0.2); border-color: #ff922b; color: #ffe8cc; }
+.radar-rich-price option { background: #14161b; color: #ffffff; }
+.radar-qpin { flex: none; background: none; border: 0; color: var(--text-muted); font-size: var(--card-fs-xs); line-height: 1; padding: 0 3px; cursor: pointer; opacity: 0.75; }
+.radar-qpin:hover { opacity: 1; color: var(--gold-bright); }
+.radar-qpin.on { opacity: 1; color: var(--gold-bright); }
+.radar-arrowbar { display: flex; align-items: center; gap: 6px; font-size: var(--card-fs-xs); color: var(--gold-bright); margin-bottom: 2px; }
+.radar-arrowpick { margin-top: 6px; padding: 6px 8px; border: 1px solid rgba(240, 192, 64, 0.45); border-radius: 6px; background: rgba(24, 20, 8, 0.78); font-size: var(--card-fs-xs); }
+.radar-arrowpick-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: #ffe58f; margin-bottom: 4px; }
+.radar-arrowpick-list { display: flex; flex-wrap: wrap; gap: 4px 10px; max-height: 140px; overflow-y: auto; }
+.radar-arrowpick-opt { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; color: var(--text-primary); }
+.radar-arrowpick-opt.on { color: var(--gold-bright); font-weight: 600; }
+.radar-findloot-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 5px; }
+.radar-findloot-summary { margin-top: 5px; font-size: var(--card-fs-xs); color: #bdf7ff; line-height: 1.35; }
+.radar-findloot-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 4px; background: rgba(0, 229, 255, 0.16); color: #8ff4ff; border: 1px solid rgba(0, 229, 255, 0.45); font-size: var(--card-fs-xs); cursor: pointer; }
+.radar-findloot-chip img { width: 14px; height: 14px; object-fit: contain; }
+.radar-findloot-chip:hover { background: rgba(255, 82, 82, 0.22); border-color: rgba(255, 82, 82, 0.65); color: #ffd4d4; }
+.radar-findloot-list { margin-top: 5px; max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.radar-findloot-opt { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; text-align: left; background: rgba(0, 0, 0, 0.35); color: var(--text-primary); border: 1px solid transparent; border-radius: 4px; padding: 4px 6px; cursor: pointer; font-size: var(--card-fs-xs); }
+.radar-findloot-opt:hover, .radar-findloot-opt.on { border-color: rgba(0, 229, 255, 0.5); background: rgba(0, 229, 255, 0.12); }
+.radar-findloot-opt img { width: 18px; height: 18px; object-fit: contain; flex: none; }
+.radar-findloot-meta { flex: 1 1 100%; font-size: var(--card-fs-xs); color: #bdf7ff; line-height: 1.3; padding-left: 24px; }
+.radar-loot-hit-ring { pointer-events: none; }
 .radar-sw.cult { background: #a97cf0; }
 .radar-sw.lock { background: #c08cff; }
 .radar-sw.loot { background: #ffd54f; }
@@ -1978,62 +2099,72 @@ html, body, #root {
 .radar-xtools button { align-self: center; font-size: var(--card-fs-xs); padding: 3px 9px; background: rgba(0, 0, 0, 0.35); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: 4px; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
 .radar-xtools button:hover { border-color: var(--gold-bright); color: var(--gold-bright); }
 .radar-xtools button.on { border-color: var(--gold-bright); color: var(--gold-bright); }
-.setup-check { margin: 6px 0; font-size: 12px; }
+.radar-autoshot { display: inline-flex; align-items: center; gap: 5px; font-size: var(--card-fs-xs); padding: 3px 9px; background: rgba(0, 0, 0, 0.35); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: 4px; cursor: pointer; white-space: nowrap; }
+.radar-autoshot:hover { border-color: var(--gold-bright); color: var(--gold-bright); }
+.radar-shot-dot { width: 7px; height: 7px; border-radius: 50%; background: #777; flex: none; }
+.radar-autoshot.on { border-color: #15e63b; color: #7dff9a; background: rgba(21, 230, 59, 0.14); }
+.radar-autoshot.on .radar-shot-dot { background: #15e63b; animation: radar-shot-pulse 1s ease-in-out infinite; }
+.radar-autoshot.wait { border-color: #e89c0c; color: #ffd180; background: rgba(232, 156, 12, 0.14); }
+.radar-autoshot.wait .radar-shot-dot { background: #e89c0c; }
+.radar-autoshot.err { border-color: var(--danger); color: var(--danger); background: rgba(255, 112, 96, 0.14); }
+.radar-autoshot.err .radar-shot-dot { background: var(--danger); }
+@keyframes radar-shot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+.setup-check { margin: 6px 0; font-size: var(--card-fs-xs); }
 .setup-check ul { list-style: none; margin: 6px 0 0; padding: 0; }
 .setup-check li { margin: 4px 0; }
 .setup-check .mk { display: inline-block; width: 16px; font-weight: 700; }
 .setup-check li.ok .mk { color: #7dff9a; }
 .setup-check li.bad .mk, .setup-check li.bad .nm { color: #ffb74d; }
-.setup-check li.unk .mk { color: #9aa4ae; }
-.setup-check .fx { margin: 2px 0 0 16px; opacity: 0.85; }
-.safety-note { margin: 6px 0; font-size: 12px; line-height: 1.6; }
-.safety-note .dim { opacity: 0.7; margin-top: 4px; }
-.radar-zonename { font-size: calc(10px * var(--map-ts, 1)); font-weight: 700; fill: rgba(232, 226, 208, 0.82); paint-order: stroke; stroke: rgba(0, 0, 0, 0.8); stroke-width: 2.6px; letter-spacing: 0.5px; pointer-events: none; }
+.setup-check li.unk .mk { color: #ffffff; }
+.setup-check .fx { margin: 2px 0 0 16px; }
+.safety-note { margin: 6px 0; font-size: var(--card-fs-xs); line-height: 1.6; }
+.safety-note .dim { margin-top: 4px; }
+.radar-zonename { font-size: calc(10.5px * var(--map-ts, 1)); font-weight: 700; fill: rgba(232, 226, 208, 0.88); paint-order: stroke; stroke: rgba(0, 0, 0, 0.8); stroke-width: 2.6px; letter-spacing: 0.5px; pointer-events: none; }
 .radar-zonename.mine { fill: #ffe082; pointer-events: auto; cursor: pointer; }
 .radar-mapwrap .radar-zonename { opacity: var(--map-alpha, 1); }
-.radar-labelrow { display: flex; gap: 6px; align-items: center; margin-top: 6px; font-size: 12px; color: #ffe082; }
-.radar-labelrow input { flex: 1 1 140px; min-width: 0; background: rgba(0, 0, 0, 0.35); color: inherit; border: 1px solid rgba(255, 224, 130, 0.45); border-radius: 5px; padding: 3px 6px; font-size: 12px; }
-.radar-labelrow button { background: rgba(255, 224, 130, 0.14); color: #ffe082; border: 1px solid rgba(255, 224, 130, 0.45); border-radius: 5px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+.radar-labelrow { display: flex; gap: 6px; align-items: center; margin-top: 6px; font-size: var(--card-fs-xs); color: #ffe082; }
+.radar-labelrow input { flex: 1 1 140px; min-width: 0; background: rgba(0, 0, 0, 0.35); color: inherit; border: 1px solid rgba(255, 224, 130, 0.45); border-radius: 5px; padding: 3px 6px; font-size: var(--card-fs-xs); }
+.radar-labelrow button { background: rgba(255, 224, 130, 0.14); color: #ffe082; border: 1px solid rgba(255, 224, 130, 0.45); border-radius: 5px; padding: 2px 8px; font-size: var(--card-fs-xs); cursor: pointer; }
 .radar-labelrow button:disabled { opacity: 0.35; cursor: default; }
-.radar-raidleft { position: absolute; left: 8px; top: 8px; padding: 2px 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.55); color: #ffe082; font-size: 12px; font-weight: 700; pointer-events: none; }
+.radar-raidleft { position: absolute; left: 8px; top: 8px; padding: 2px 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.55); color: #ffe082; font-size: var(--card-fs-xs); font-weight: 700; pointer-events: none; }
 .radar-lootrow { margin-top: 4px; }
-.radar-planpanel { margin-top: 6px; padding: 8px; border: 1px solid rgba(64, 224, 208, 0.35); border-radius: 8px; background: rgba(8, 26, 26, 0.6); font-size: 12px; }
+.radar-planpanel { margin-top: 6px; padding: 8px; border: 1px solid rgba(64, 224, 208, 0.35); border-radius: 8px; background: rgba(8, 26, 26, 0.6); font-size: var(--card-fs-xs); }
 .radar-planrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }
-.radar-planrow select, .radar-planrow input { flex: 1 1 120px; min-width: 0; background: rgba(0, 0, 0, 0.35); color: inherit; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 5px; padding: 3px 6px; font-size: 12px; }
-.radar-planpanel button, .radar-planadd { background: rgba(64, 224, 208, 0.14); color: #bff5ee; border: 1px solid rgba(64, 224, 208, 0.45); border-radius: 5px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+.radar-planrow select, .radar-planrow input { flex: 1 1 120px; min-width: 0; background: rgba(0, 0, 0, 0.35); color: inherit; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 5px; padding: 3px 6px; font-size: var(--card-fs-xs); }
+.radar-planpanel button, .radar-planadd { background: rgba(64, 224, 208, 0.14); color: #bff5ee; border: 1px solid rgba(64, 224, 208, 0.45); border-radius: 5px; padding: 2px 8px; font-size: var(--card-fs-xs); cursor: pointer; }
 .radar-planpanel button:disabled { opacity: 0.35; cursor: default; }
 .radar-planadd { margin-left: 8px; }
-.radar-planspawn span { opacity: 0.8; }
-.radar-planhint { opacity: 0.7; margin: 4px 0; }
+.radar-planspawn span { }
+.radar-planhint { margin: 4px 0; }
 .radar-planstops { margin: 4px 0; padding-left: 22px; max-height: 180px; overflow-y: auto; }
 .radar-planstops li { margin: 2px 0; }
 .radar-planstops li > * { vertical-align: middle; }
 .radar-planstops .nm { display: inline-block; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 6px; }
-.radar-planstops .d { opacity: 0.7; margin-right: 6px; }
+.radar-planstops .d { margin-right: 6px; }
 .radar-planstops li.done { opacity: 0.4; text-decoration: line-through; }
 .radar-planstops li.next .nm { color: #40e0d0; font-weight: 700; }
 .radar-planstops li.late .nm { color: #ffb74d; }
 .radar-planexit { margin: 4px 0; color: #7dff9a; }
 .radar-planwarn { margin: 2px 0; color: #ff8a80; }
 .radar-plankeys { margin: 4px 0; color: #d7c3ff; }
-.radar-prep { margin-top: 6px; padding: 8px 10px; border: 1px solid rgba(255, 213, 79, 0.35); border-radius: 8px; background: rgba(30, 24, 8, 0.6); font-size: 12px; }
+.radar-prep { margin-top: 6px; padding: 8px 10px; border: 1px solid rgba(255, 213, 79, 0.35); border-radius: 8px; background: rgba(30, 24, 8, 0.6); font-size: var(--card-fs-xs); }
 .radar-prep-h { margin-bottom: 4px; }
 .radar-prep section { margin-top: 6px; }
-.radar-prep h4 { margin: 0 0 2px; font-size: 12px; color: #ffd54f; font-weight: 700; }
-.radar-prep h4 i { font-style: normal; opacity: 0.7; font-weight: 400; }
+.radar-prep h4 { margin: 0 0 2px; font-size: var(--card-fs-sm); color: #ffd54f; font-weight: 700; }
+.radar-prep h4 i { font-style: normal; font-weight: 400; }
 .radar-prep p { margin: 2px 0; }
 .radar-prep ul { margin: 2px 0; padding-left: 18px; }
-.radar-prep .dim { opacity: 0.6; }
+.radar-prep .dim { }
 .radar-prep .key { color: #d7c3ff; }
 .radar-prep .cond { color: #ffb74d; }
 .radar-prep-plans { display: flex; flex-wrap: wrap; gap: 6px; }
-.radar-prep-plans button { background: rgba(64, 224, 208, 0.14); color: #bff5ee; border: 1px solid rgba(64, 224, 208, 0.45); border-radius: 5px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+.radar-prep-plans button { background: rgba(64, 224, 208, 0.14); color: #bff5ee; border: 1px solid rgba(64, 224, 208, 0.45); border-radius: 5px; padding: 2px 8px; font-size: var(--card-fs-xs); cursor: pointer; }
 .radar-prep-plans button.on { background: #40e0d0; color: #062020; }
 .radar-plankeys .own { color: #7dff9a; }
 .radar-sw.mykeys { background: #7dff9a; }
 .radar-planrow input.mins { flex: 0 0 110px; }
 .radar-planstops button { padding: 0 5px; margin-left: 2px; }
-.radar-lootrow .radar-chip { font-size: 11px; }
+.radar-lootrow .radar-chip { font-size: var(--card-fs-xxs); }
 .radar-lootbadge { flex: none; vertical-align: -3px; }
 .radar-chip:not(.on) .radar-lootbadge { opacity: 0.35; }
 .radar-lootmark { cursor: pointer; }
@@ -2091,7 +2222,7 @@ html, body, #root {
 .overlay.wide.portrait .radar-side { flex: 0 0 auto; height: var(--side-h, 28vh); max-height: var(--side-h, 28vh); }
 
 /* 대상 목록: 퀘스트 개별 숨김(✕)과 '숨긴 퀘스트 n개' 복원 줄 */
-.radar-hide { flex: none; background: none; border: 0; color: var(--text-muted); font-size: var(--card-fs-xs); line-height: 1; padding: 0 4px; cursor: pointer; opacity: 0.55; }
+.radar-hide { flex: none; background: none; border: 0; color: var(--text-muted); font-size: var(--card-fs-xs); line-height: 1; padding: 0 4px; cursor: pointer; opacity: 0.85; }
 .radar-row:hover .radar-hide, .radar-hide:focus-visible { opacity: 1; }
 .radar-hide:hover { color: var(--danger); }
 .radar-hidden { margin-top: 4px; font-size: var(--card-fs-xs); color: var(--text-muted); }
@@ -2099,7 +2230,7 @@ html, body, #root {
 .radar-link:hover { color: var(--text-primary); }
 .radar-hidden-row { display: flex; align-items: center; gap: 6px; padding: 1px 0 1px 8px; }
 .radar-hidden-row .radar-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.radar-guide { opacity: 0.75; font-size: var(--card-fs-xs); }
+.radar-guide { font-size: var(--card-fs-xs); }
 .radar-guide:hover { color: var(--text-primary); }
 .radar-flag.radar-key { color: var(--gold-bright); white-space: normal; display: inline; overflow: visible; }
 /* 시세로 조회한 열쇠가 여는 문: 지도 강조(깜빡이는 금색 고리) + 카드 한 줄 */
@@ -2226,7 +2357,7 @@ html, body, #root {
 .feedback-diag-note { font-size: var(--card-fs-xs); color: var(--text-muted); line-height: 1.35; margin: 0 0 6px; }
 /* 1.3.1 처음 사용자에게만 상단 아이콘 이름(시작 카드와 같은 수명) */
 .header-labels .settings-btn { flex-direction: column; height: auto; min-height: 28px; padding-top: 3px; padding-bottom: 2px; }
-.hdr-lbl { display: block; font-size: 9px; line-height: 1.1; margin-top: 1px; white-space: nowrap; color: var(--text-muted); }
+.hdr-lbl { display: block; font-size: 10.5px; line-height: 1.1; margin-top: 1px; white-space: nowrap; color: var(--text-muted); }
 /* 1.3.1 꼭 만지는 설정 7줄의 설명 한 줄 */
 .settings-sub { font-size: var(--card-fs-xs); color: var(--text-muted); line-height: 1.35; margin: -1px 0 5px; }
 

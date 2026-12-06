@@ -71,10 +71,13 @@ import faction  # 11-06 PMC 진영(BEAR/USEC) — 진영 전용 퀘스트 표·�
 from tarkov_api import catalog_age as _catalog_age
 from tarkov_api import market_age as _market_age
 from radar import get_service as get_radar
+import auto_shot
+import loot_sources
 from tarkov_api import (
     get_item_price,
     get_station_list,
     has_price_cache,
+    resolve_flea_min_level,
     start_background_refresher,
 )
 
@@ -89,8 +92,10 @@ async def lifespan(_app: FastAPI):
     get_tracker().start()
     gunsmith.start_background_refresh()  # 건스미스 부품 표(가이드 사이트 JSON) — 실패해도 조회엔 영향 없음
     guide_index.start_background_refresh()  # 11-04 카드 '가이드에서 보기' 대상(가이드 item-pages.json)
+    auto_shot.get_controller().start()
     print("[startup] warmup complete")
     yield
+    auto_shot.get_controller().stop()
 
 
 # 자동 문서(/docs·/redoc·/openapi.json)는 끈다 — /docs 는 외부 CDN 스크립트를 이 서버 출처에서 실행한다.
@@ -432,6 +437,7 @@ class LookupResponse(BaseModel):
     flea_high_24h: int | None = None
     flea_last_low: int | None = None
     flea_last_offer_count: int | None = None
+    flea_min_level: int | None = None
     flea_change_48h_pct: float | None = None
     trader_price: int | None
     sell_for: list[TraderPrice] = []  # all traders, sorted high to low (RUB)
@@ -587,6 +593,7 @@ def _build_response(
         flea_high_24h=price.get("flea_high_24h"),
         flea_last_low=price.get("flea_last_low"),
         flea_last_offer_count=price.get("flea_last_offer_count"),
+        flea_min_level=resolve_flea_min_level(price.get("id"), price.get("flea_min_level"), price.get("no_flea")),
         flea_change_48h_pct=price.get("flea_change_48h_pct"),
         trader_price=price.get("trader"),
         sell_for=[
@@ -1067,7 +1074,7 @@ def _wait_for_tooltip(attempts: list, client_seq) -> str:
     if os.environ.get("TPO_TOOLTIP_WAIT") == "0":
         return "skip"
     try:
-        from tooltip_detect import has_label, has_tooltip
+        from tooltip_detect import has_label, has_nospace_banner, has_tooltip
     except Exception as e:  # noqa: BLE001
         print(f"[tooltip] detector unavailable: {e!r}")
         return "skip"
@@ -1088,6 +1095,8 @@ def _wait_for_tooltip(attempts: list, client_seq) -> str:
         if tooltip_now():
             return "present"
         if "ground" in boxes and has_label(capture_region(*boxes["ground"])):
+            return "label"
+        if "center" in boxes and has_nospace_banner(capture_region(*boxes["center"])):
             return "label"
         deadline = time.perf_counter() + TOOLTIP_WAIT_MAX_SEC
         while time.perf_counter() < deadline:
@@ -1110,6 +1119,17 @@ def _tm_add(key: str, v: float) -> None:
     d = getattr(_tm, "d", None)
     if d is not None:
         d[key] = d.get(key, 0.0) + v
+
+
+def _nospace_ru_variants(inner: str) -> list[str]:
+    """Conservative 1-char digit->Cyrillic OCR repairs for short all-caps RU nospace items like '3СЛ' -> 'ЭСЛ'."""
+    out: list[str] = []
+    for src_ch, dst_ch in (("3", "Э"), ("3", "З"), ("4", "Ч"), ("6", "Б")):
+        if src_ch in inner:
+            cand = inner.replace(src_ch, dst_ch)
+            if cand != inner and cand not in out:
+                out.append(cand)
+    return out
 
 
 def _capture_and_lookup(
@@ -1142,7 +1162,7 @@ def _capture_and_lookup(
     # (English client names are Latin and read fine with the ko+en reader).
     ocr_langs = ("ru", "en") if lang == "ru" else ("ko", "en")
     fragments = recognize_text_fragments(
-        image, langs=ocr_langs, skip_bg_filter=(label == "ground"), mag_ratio=mag
+        image, langs=ocr_langs, skip_bg_filter=(label in ("ground", "center")), mag_ratio=mag
     )
     # Trade-menu noise: drop price labels ("98,000₽", "#####₽") and trader
     # status lines before joining, so they neither sink the fuzzy match nor
@@ -1203,6 +1223,15 @@ def _capture_and_lookup(
                 inner, lang=lang, game_mode=game_mode, corrections=corrections,
                 allow_cold=False,
             )
+            if inner_price.get("name") is None and lang == "ru" and len(inner) >= 2:
+                for variant in _nospace_ru_variants(inner):
+                    vp = get_item_price(
+                        variant, lang=lang, game_mode=game_mode, corrections=corrections,
+                        allow_cold=False,
+                    )
+                    if vp.get("name"):
+                        inner, inner_price = variant, vp
+                        break
             if inner_price.get("name"):
                 print(
                     f"[lookup] OCR({label}) unwrapped inventory-full tooltip "
@@ -1717,7 +1746,7 @@ def _lookup_impl(req: CaptureRequest) -> LookupResponse:
     # wrapper read here. Sized generously (a wide line, tolerant of the text
     # sitting a bit above/below true center) — tune with in-game data if needed.
     if can_clamp:
-        cbox = _monitor_center_box(cursor_x, cursor_y, 720, 160)
+        cbox = _monitor_center_box(cursor_x, cursor_y, 720, 200)
         if cbox is not None:
             attempts.append(("center", *cbox))
 
@@ -1767,9 +1796,20 @@ def _lookup_impl(req: CaptureRequest) -> LookupResponse:
     # 같게. 바닥 상자를 남기는 이유: 바닥 이름표 판정(has_label)도 작은 UI 에선 놓칠 수 있어, 빼면 레이드 중 바닥 아이템 조회가 사라진다.
     shared_lite = False
     if req.shared and tip_state in ("waited_none", "off"):
+        keep_center = False
+        try:
+            from tooltip_detect import has_nospace_banner
+            keep_center = any(
+                has_nospace_banner(capture_region(*a[1:]))
+                for a in attempts
+                if a[0] in ("center", "ground")
+            )
+        except Exception:
+            pass
         shared_lite = True
-        attempts = [a for a in attempts if a[0] in ("primary", "mirror", "ground")]
-        print(f"[lookup] shared key + {tip_state} - inventory/ground boxes only, no rescue")
+        keep_labels = ("primary", "mirror", "ground", "center") if keep_center else ("primary", "mirror", "ground")
+        attempts = [a for a in attempts if a[0] in keep_labels]
+        print(f"[lookup] shared key + {tip_state} - inventory/ground boxes only, keep_center={keep_center}, no rescue")
     # 11-09 자동 조회: 툴팁 판정(peek)이 primary·mirror 만 보고 불렀다 → 같은 둘만 읽는다(헛조회·오탐 때 OCR 5~6번 → 2번, 레이드 중 프레임 보호)
     if req.auto:
         shared_lite = True
@@ -1931,8 +1971,18 @@ def radar_state(lang: str = "ko", game_mode: str = "regular", map: str | None = 
     앱이 1초마다 부르므로 지도 데이터는 스크린샷이 새로울 때나 사용자가 직접 열 때(full)만 받는다."""
     out = get_radar().state(lang=lang, game_mode=game_mode, map_override=map or None, full=full, story=story or None,
                             game_lang=glang or None, o_at=oat)  # oat = 게임에서 O 를 누른 시각(11-19, 탈출구 목록 사진 판정)
+    out = {**out, "auto_shot": auto_shot.get_controller().status()}
     sc = _take_site_counts(request)
     return {**out, "site": sc} if sc else out
+
+
+class AutoShotRequest(BaseModel):
+    enabled: bool | None = None
+
+
+@app.post("/radar/auto_shot", dependencies=[Depends(_reject_foreign_origin)])
+def radar_auto_shot(req: AutoShotRequest | None = None) -> dict:
+    return auto_shot.get_controller().set_enabled(None if req is None else req.enabled)
 
 
 @app.get("/radar/keylocks")
@@ -1950,6 +2000,13 @@ def radar_map(map: str, lang: str = "ko", game_mode: str = "regular") -> dict:
     if doc is None:
         raise HTTPException(status_code=404, detail="unknown_map")
     return doc
+
+
+@app.get("/loot/search")
+def loot_search(q: str = "", ids: str = "", map: str | None = None, lang: str = "ru") -> dict:
+    if ids.strip():
+        return {"items": loot_sources.containers_for_ids(ids.split(","), lang=lang, map_slug=map or None)}
+    return {"items": loot_sources.search_items(q, lang=lang, map_slug=map or None)}
 
 
 @app.get("/radar/mapimg")

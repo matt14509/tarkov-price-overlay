@@ -178,8 +178,33 @@ def has_tooltip(image: np.ndarray | None) -> bool:
     return find_panel(image, need_border=True) is not None
 
 
+def has_nospace_banner(image: np.ndarray | None) -> bool:
+    """인벤토리가 가득 찬 상태에서 바닥 아이템을 볼 때 화면 가운데 뜨는 어두운 빨강 'нет места / 공간 부족 (아이템)' 배너."""
+    if image is None or cv2 is None or getattr(image, "size", 0) == 0 or image.ndim < 3:
+        return False
+    b = image[:, :, 0].astype(np.int16)
+    gr = image[:, :, 1].astype(np.int16)
+    r = image[:, :, 2].astype(np.int16)
+    red = ((r - gr >= 12) & (r - b >= 12) & (r >= 32) & (r <= 170)).astype(np.uint8)
+    n, _lab, st, _ = cv2.connectedComponentsWithStats(red, 8)
+    g = _gray(image)
+    H, W = g.shape[:2]
+    min_w = max(36, int(W * 0.05))
+    max_h = max(64, int(H * 0.45))
+    for i in range(1, n):
+        x, y, w, h, area = (int(v) for v in st[i])
+        if h < 9 or h > max_h or w < min_w or w < 1.8 * h:
+            continue
+        if area / float(w * h) < 0.5:
+            continue
+        bright = float((g[y:y + h, x:x + w] > 110).mean())
+        if 0.03 <= bright <= 0.45:
+            return True
+    return False
+
+
 def has_label(image: np.ndarray | None) -> bool:
-    """레이드 바닥 아이템 이름표(검은 상자 + 흰 글자)가 캡처에 있나. 판정 불가는 True."""
+    """레이드 바닥 아이템 이름표(검은 상자 + 흰 글자 또는 빨간 '공간 부족' 배너)가 캡처에 있나. 판정 불가는 True."""
     if image is None or cv2 is None or getattr(image, "size", 0) == 0:
         return True
-    return find_panel(image, need_border=False) is not None
+    return find_panel(image, need_border=False) is not None or has_nospace_banner(image)

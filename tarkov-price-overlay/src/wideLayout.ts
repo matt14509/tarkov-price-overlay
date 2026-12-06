@@ -71,3 +71,31 @@ export function fitWideRect(r: Rect, mons: MonitorArea[], minW = 200, minH = 150
   const y = Math.max(m.y, Math.min(r.y, m.y + m.h - h));
   return { x, y, w, h };
 }
+
+export const RADAR_HIDE_BOTTOM_KEY = "tarkov.radar.hideBottom";
+export const RADAR_HIDE_SIDE_KEY = "tarkov.radar.hideSide";
+
+export function loadPanelCollapsed(storage: Pick<Storage, "getItem">, key: string): boolean {
+  try {
+    return storage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function savePanelCollapsed(
+  storage: Pick<Storage, "setItem">,
+  key: string,
+  collapsed: boolean,
+): boolean {
+  try {
+    storage.setItem(key, collapsed ? "1" : "0");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function calcWideSideReserve(vertical: boolean, hideSide: boolean, sideWidth: number): number {
+  return vertical || hideSide ? 0 : sideWidth;
+}

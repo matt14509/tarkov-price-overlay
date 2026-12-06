@@ -8,7 +8,20 @@ const source = await readFile(new URL("../src/wideLayout.ts", import.meta.url), 
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2020 },
 });
-const { fitWideRect, loadWideMapSide, saveWideMapSide, wideMapOnTop, wideSideCode, wideStacked, WIDE_MAP_SIDE_KEY } = await import(
+const {
+  fitWideRect,
+  loadWideMapSide,
+  saveWideMapSide,
+  wideMapOnTop,
+  wideSideCode,
+  wideStacked,
+  WIDE_MAP_SIDE_KEY,
+  RADAR_HIDE_BOTTOM_KEY,
+  RADAR_HIDE_SIDE_KEY,
+  loadPanelCollapsed,
+  savePanelCollapsed,
+  calcWideSideReserve,
+} = await import(
   `data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`
 );
 
@@ -94,4 +107,23 @@ test("fitWideRect: 가운데가 모니터 밖이면 가장 많이 겹치는 모�
   assert.deepEqual(fitWideRect({ x: 2300, y: -200, w: 420, h: 300 }, MONS), { x: 2140, y: 0, w: 420, h: 300 });
   assert.equal(fitWideRect({ x: 9000, y: 9000, w: 400, h: 300 }, MONS), null);
   assert.equal(fitWideRect({ x: 0, y: 0, w: 400, h: 300 }, []), null);
+});
+
+test("panel collapse state defaults false and persists across storage", () => {
+  const storage = memoryStorage();
+  assert.equal(loadPanelCollapsed(storage, RADAR_HIDE_BOTTOM_KEY), false);
+  assert.equal(loadPanelCollapsed(storage, RADAR_HIDE_SIDE_KEY), false);
+  assert.equal(savePanelCollapsed(storage, RADAR_HIDE_BOTTOM_KEY, true), true);
+  assert.equal(loadPanelCollapsed(storage, RADAR_HIDE_BOTTOM_KEY), true);
+  assert.equal(savePanelCollapsed(storage, RADAR_HIDE_BOTTOM_KEY, false), true);
+  assert.equal(loadPanelCollapsed(storage, RADAR_HIDE_BOTTOM_KEY), false);
+  assert.equal(loadPanelCollapsed({ getItem() { throw new Error("blocked"); } }, RADAR_HIDE_SIDE_KEY), false);
+  assert.equal(savePanelCollapsed({ setItem() { throw new Error("full"); } }, RADAR_HIDE_SIDE_KEY, true), false);
+});
+
+test("calcWideSideReserve frees side width when collapsed or stacked vertically", () => {
+  assert.equal(calcWideSideReserve(false, false, 312), 312);
+  assert.equal(calcWideSideReserve(false, true, 312), 0);
+  assert.equal(calcWideSideReserve(true, false, 312), 0);
+  assert.equal(calcWideSideReserve(true, true, 312), 0);
 });

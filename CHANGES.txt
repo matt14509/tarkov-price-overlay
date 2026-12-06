@@ -1,0 +1,171 @@
+Tarkov Price Overlay — Список изменений форка (на базе upstream v1.3.8)
+======================================================================
+
+Основа: pado8/tarkov-price-overlay v1.3.8 (лицензия MIT).
+Ветка разработки dev с доработками поверх оригинального тега v1.3.8 (коммит 54a1ef9).
+
+Ниже перечислены все добавленные и изменённые возможности.
+
+
+1. КАРТА И РАДАР
+----------------
+
+1.1. Тайники и «Жирные» контейнеры
+- Разделены закопанные ящики (`ground-cache`, цвет #e6b87d) и бочки (`buried-barrel-cache`,
+  цвет #b39ddb) на отдельные фильтры «Земля» и «Бочки» (`src/lootIcons.ts`).
+- Добавлен отдельный фильтр «Жирные» ящики (`data-chip="loot-rich"`, `RICH_CONTAINER_KEYS`):
+  тайник Штурмана (`shturmans-stash`), сейф (`safe`), ящик с инструментами/припасами
+  (`technical-supply-crate`), ящик с провизией (`ration-supply-crate`), медсумка/ящик
+  (`medical-supply-crate`), пластиковый чемодан (`plastic-suitcase`).
+
+1.2. Спавны дорогого лута на полу («Редк. пол») и фильтр цены
+- Добавлена отдельная компактная кнопка-чип `data-chip="loot-loose"` (`LOOT_DEFAULT.loose`)
+  рядом с «Жирными» ящиками и переключатель порога минимальной цены:
+  100к, 200к, 300к (по умолчанию), 500к, 1М ₽ (`src/Radar.tsx`, `src/RadarMap.tsx`).
+- В `python-core/radar.py` (`loose_valuable_spots`, `_loose_item_price`) добавлена выборка
+  ценных спавнов с земли из данных `lootLoose` API `tarkov.dev`, фильтрация аномально
+  завышенных значений `lastLowPrice` и объединение близких точек в радиусе 1.5 м.
+- На карте маркеры отображаются ромбами: золотые (< 500к ₽) и янтарные с ореолом (>= 500к ₽);
+  по клику открывается список возможных предметов и их цены.
+
+1.3. Поиск источников лута («Где искать»)
+- Добавлен модуль `python-core/loot_sources.py`, сжатый индекс контейнеров
+  `python-core/data/item_containers.json.gz`, серверный маршрут `/loot/search` (`python-core/main.py`)
+  и клиентский модуль `src/lootFind.ts`.
+- Поддерживается выбор до 12 целевых предметов (`MAX_FIND_LOOT`), подсветка подходящих
+  контейнеров на карте без пульсации, кнопка «Без тайников» (`CACHE_CONTAINER_KEYS`) и
+  фильтр минимального шанса спавна (0, 0.1, 0.2, 0.3, 0.5, 1, 2%).
+
+1.4. Спавны ЧВК и быстрое затухание угрозы старта рейда
+- Кластеризация спавнов ЧВК на карте (`src/pmcSpawns.ts`, пороги 14 м по горизонтали и
+  3.5 м по высоте, цвет #ff477e).
+- Ускорено исчезновение колец/секторов угрозы от спавнов ЧВК (`src/pmcThreat.ts`):
+  ограничение окна угрозы `PMC_THREAT_MAX_WINDOW_SEC = 75` сек, расчёт по скорости бега
+  `sprintMps = 6.8` м/с, исключение собственного спавна в радиусе 35 м, отображение
+  до 3 ближайших направлений угрозы в пределах 450 м.
+
+1.5. Стрелки квестов вокруг игрока и фокус на выбранных квестах
+- Веерное разнесение стрелок квестов вокруг игрока (`src/questArrows.ts`: сектор `CONE_DEG = 14`,
+  шаг колец `RING_STEP_PX = 8`, до 3 стрелок в одном направлении).
+- Добавлен выбор одного или нескольких конкретных квестов на текущей локации, чтобы
+  вокруг игрока отображались стрелки только на выбранные задачи (`src/questArrowFocus.ts`,
+  хранение в `localStorage` под ключом `tarkov.radar.arrowFocusQuests`).
+
+1.6. Выходы (ЧВК / Дикие / Общие) и русский OCR названий
+- Разделены цвета выходов (`src/extractIcon.ts`): ЧВК (#05e299 / #15e63b),
+  Дикие (#e89c0c), общие выходы `shared` (#1aa8e0 / #29b6f6 — отображаются, если включён
+  фильтр ЧВК или Диких).
+- Улучшено сопоставление русских названий выходов и фильтрация переходов между локациями
+  в `python-core/radar.py` (`match_exfils`).
+
+1.7. Компактный интерфейс карты и автоскриншот
+- Убран верхний заголовок карты; добавлено сворачивание/скрытие нижней (`tarkov.radar.hideBottom`)
+  и правой (`tarkov.radar.hideSide`) панелей (`src/wideLayout.ts`, `src/Radar.tsx`).
+- Добавлен режим автоскриншота по клавише `Pause` раз в 3 секунды (`python-core/auto_shot.py`:
+  `interval_sec = 3.0`, маршрут `/radar/auto_shot`, `src/autoShot.ts`).
+
+
+2. КАРТОЧКА ПРЕДМЕТА И ЧИТАЕМОСТЬ
+---------------------------------
+
+2.1. Цвет названия предмета по цене за слот
+- Добавлена цветовая градация названия предмета в `src/priceColor.ts` и `src/App.css`:
+  < 10к ₽ (`#9aa0a6`), 10к+ (`#8be28b`), 25к+ (`#4fc3f7`), 50к+ (`#d580ff`), >= 100к ₽ (`#ffd43b`).
+
+2.2. Уровень открытия на барахолке и проверка уровня игрока
+- На бэкенде (`python-core/tarkov_api.py`: `resolve_flea_min_level`, `flea_min_level`;
+  `python-core/tarkov_json_fallback.py`) из данных предмета извлекается минимальный уровень
+  доступа на барахолку (`Lv{N}`).
+- Добавлено сохраняемое поле уровня игрока 1–79 (`src/fleaLevel.ts`, `PLAYER_LEVEL_KEY = "tarkov.playerLevel"`):
+  если предмет уже открыт (`playerLevel >= itemFleaLevel`), уровень подсвечивается зелёным
+  (`.flea-lvl-open`), если закрыт — красным (`.flea-lvl-locked`).
+
+2.3. Белый контрастный текст и увеличенный шрифт карточки
+- В `src/App.css` все семантические переменные текста (`--text-primary`, `--text-secondary`,
+  `--text-muted`, `--text-disabled`) переведены на чистый белый `#ffffff`, убрана
+  полупрозрачность `.sub-price` (`opacity: 0.75`), увеличены пропорции подстрок
+  (`--card-fs-sm: 0.96`, `--card-fs-xs: 0.92`, `--card-fs-xxs: 0.86`).
+- В `src/cardFont.ts` базовый размер шрифта карточки увеличен с 13 до 15 px
+  (`CARD_FONT_DEFAULT = 15`, диапазон 12–24 px) с однократной авто-миграцией старого
+  значения по умолчанию (`tarkov.cardFontBump.v1`).
+
+
+3. РАСПОЗНАВАНИЕ (OCR) ПРИ НАДПИСИ «НЕТ МЕСТА (...)»
+----------------------------------------------------
+
+- `python-core/tooltip_detect.py`: добавлен детектор тёмно-красной плашки `has_nospace_banner`
+  для случаев, когда инвентарь переполнен и при наведении на предмет поверх экрана выводится
+  красная полоса вида `НЕТ МЕСТА (ЭСЛ)` вместо обычной тёмной всплывающей подсказки.
+- `python-core/main.py`: плашка учитывается в том числе в режиме `shared`, пропуск фильтра
+  серого фона в центральной зоне `center`, расширена область захвата `center` до 720x200 px.
+- `python-core/ocr.py`: снятие префикса `НЕТ МЕСТА` с учётом смешанной латиницы/кириллицы
+  (например, `HET MECTA`) и скобок вокруг короткого имени.
+- `python-core/tarkov_api.py`: нормализация визуально похожих латинских и кириллических букв
+  в `_canon` (например, `ЭCЛ` -> `ЭСЛ`) и односимвольные подстановки типичных ошибок OCR
+  с цифрами (`3 -> Э/З`, `4 -> Ч`, `6 -> Б` в `_nospace_ru_variants`).
+
+
+4. ТЕСТЫ И СПИСОК ФАЙЛОВ ОТНОСИТЕЛЬНО v1.3.8
+--------------------------------------------
+
+Добавлены файлы (28 шт. + CHANGES.txt):
+  tarkov-price-overlay/python-core/auto_shot.py
+  tarkov-price-overlay/python-core/data/item_containers.json.gz
+  tarkov-price-overlay/python-core/loot_sources.py
+  tarkov-price-overlay/python-core/test_auto_shot.py
+  tarkov-price-overlay/python-core/test_flea_level.py
+  tarkov-price-overlay/python-core/test_loot_sources.py
+  tarkov-price-overlay/python-core/test_nospace_ocr.py
+  tarkov-price-overlay/src/autoShot.ts
+  tarkov-price-overlay/src/cardFont.ts
+  tarkov-price-overlay/src/extractIcon.ts
+  tarkov-price-overlay/src/fleaLevel.ts
+  tarkov-price-overlay/src/lootFind.ts
+  tarkov-price-overlay/src/pmcSpawns.ts
+  tarkov-price-overlay/src/pmcThreat.ts
+  tarkov-price-overlay/src/priceColor.ts
+  tarkov-price-overlay/src/questArrowFocus.ts
+  tarkov-price-overlay/src/questArrows.ts
+  tarkov-price-overlay/tests/autoShot.test.mjs
+  tarkov-price-overlay/tests/cardFont.test.mjs
+  tarkov-price-overlay/tests/extractIcon.test.mjs
+  tarkov-price-overlay/tests/fleaLevel.test.mjs
+  tarkov-price-overlay/tests/greyTextStyle.test.mjs
+  tarkov-price-overlay/tests/lootFind.test.mjs
+  tarkov-price-overlay/tests/pmcSpawns.test.mjs
+  tarkov-price-overlay/tests/pmcThreat.test.mjs
+  tarkov-price-overlay/tests/priceColor.test.mjs
+  tarkov-price-overlay/tests/questArrowFocus.test.mjs
+  tarkov-price-overlay/tests/questArrows.test.mjs
+  CHANGES.txt
+
+Изменены файлы (21 шт., включая README.md):
+  README.md
+  tarkov-price-overlay/python-core/main.py
+  tarkov-price-overlay/python-core/ocr.py
+  tarkov-price-overlay/python-core/radar.py
+  tarkov-price-overlay/python-core/tarkov_api.py
+  tarkov-price-overlay/python-core/tarkov_json_fallback.py
+  tarkov-price-overlay/python-core/test_exfil_read.py
+  tarkov-price-overlay/python-core/test_junk_match.py
+  tarkov-price-overlay/python-core/test_radar.py
+  tarkov-price-overlay/python-core/test_raid_window.py
+  tarkov-price-overlay/python-core/test_tooltip_scan.py
+  tarkov-price-overlay/python-core/tooltip_detect.py
+  tarkov-price-overlay/src/App.css
+  tarkov-price-overlay/src/App.tsx
+  tarkov-price-overlay/src/Radar.tsx
+  tarkov-price-overlay/src/RadarMap.tsx
+  tarkov-price-overlay/src/i18n.ts
+  tarkov-price-overlay/src/lootIcons.ts
+  tarkov-price-overlay/src/wideLayout.ts
+  tarkov-price-overlay/tests/lootIcons.test.mjs
+  tarkov-price-overlay/tests/wideLayout.test.mjs
+
+
+5. СБОРКА И РАБОТА В ВЕТКЕ dev
+-------------------------------
+
+- Полный diff форка относительно оригинала: `git diff v1.3.8..dev` (или `git diff master..dev`).
+- Инструкция по сборке (`node_modules`, PyInstaller-сервер и Tauri `.exe`) находится в
+  `tarkov-price-overlay/BUILD.md`.

@@ -60,5 +60,13 @@ for text, want in (("L1", "l1"), ("AP", "ap"), ("RUB", "rub"), ("PM", "pm"), ("U
 for text, want in (("M4Al", "m4"), ("1FAK", "ifak"), ("Bolte", "bolts")):
     check(f"오독 구제 {text!r} → {want}", hit(text) == want)
 
+# кириллица + латинские гомоглифы в коротких RU именах (напр. ЭCЛ -> ЭСЛ)
+ru_items = [item("esl", "Энергосберегающая лампа", "ЭСЛ")]
+ta._json_fetch_catalog = lambda lang, mode: (ru_items, {}, [])
+ta._graphql_fetch_items = lambda lang, mode: ru_items
+ta._refresh_one("ru", "regular")
+check("RU точное совпадение ЭСЛ -> esl", (ta._cache_lookup("ЭСЛ", "ru", "regular", None) or {}).get("id") == "esl")
+check("RU латинская С в ЭCЛ -> esl", (ta._cache_lookup("ЭCЛ", "ru", "regular", None) or {}).get("id") == "esl")
+
 print("전부 통과" if FAILS == 0 else f"{FAILS}건 실패")
 sys.exit(1 if FAILS else 0)

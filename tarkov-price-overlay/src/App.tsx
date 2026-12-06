@@ -25,6 +25,10 @@ import { Icon } from "./Icon";
 import { viewAfterLookup, shotAction, nomatchCategory, pressView, isUnexaminedText } from "./lookupOutcome";
 import { chooseHelpMode, captureScale, boxMismatch, refitBox, refitStreak, defaultScaleOf, nextScanStreak, scanFitBox, resetGeo, SCAN_STREAK_N, SCAN_STREAK_USER, type HelpMode, type PrimaryBox, type ScanStreak } from "./captureHelp";
 import { fitWideRect, loadWideMapSide, saveWideMapSide, wideMapOnTop, wideSideCode, wideStacked, type WideMapSide } from "./wideLayout";
+import { CARD_FONT_BUMP_KEY, CARD_FONT_DEFAULT, cardFontOptions, resolveCardFontSize } from "./cardFont";
+import { PLAYER_LEVEL_MAX, PLAYER_LEVEL_MIN, isFleaUnlocked, loadPlayerLevel, parsePlayerLevelInput, savePlayerLevel } from "./fleaLevel";
+import { itemPriceColorTier } from "./priceColor";
+import { autoShotView, sameAutoShot, type AutoShotStatus } from "./autoShot";
 import { snapToWorkArea } from "./miniSnap";
 import { cmpVersion } from "./version";
 import { MINI_LABEL, type MiniPayload } from "./MiniWindow";
@@ -1111,6 +1115,7 @@ type LookupResult = {
   flea_high_24h: number | null;
   flea_last_low: number | null;
   flea_last_offer_count: number | null;
+  flea_min_level?: number | null;
   flea_change_48h_pct: number | null;
   trader_price: number | null;
   sell_for: TraderPrice[];
@@ -1325,7 +1330,7 @@ const DEFAULT_REGION: Region = {
   completedQuestDisplay: "dim",
   faction: "auto",
   detailsOpenDefault: true,
-  fontSize: 13,
+  fontSize: CARD_FONT_DEFAULT,
   opacity: 100,
   bgOpacity: 85,
   showLootTier: true,
@@ -1546,8 +1551,15 @@ function loadRegion(): Region {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const merged: Region = { ...DEFAULT_REGION, ...JSON.parse(raw) };
-      // Clamp fontSize to the supported select range (12-20).
-      merged.fontSize = Math.max(12, Math.min(20, merged.fontSize));
+      const bumpedBefore = localStorage.getItem(CARD_FONT_BUMP_KEY) === "1";
+      const resolved = resolveCardFontSize(merged.fontSize, bumpedBefore);
+      merged.fontSize = resolved.fontSize;
+      if (resolved.migrated) {
+        try {
+          localStorage.setItem(CARD_FONT_BUMP_KEY, "1");
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+        } catch {}
+      }
       // Clamp opacity to safe range (20-100). 0% would hide the card with
       // no way for the user to bring it back via the settings panel.
       merged.opacity = Math.max(20, Math.min(100, merged.opacity ?? 100));
@@ -1570,6 +1582,7 @@ function loadRegion(): Region {
       return merged;
     }
   } catch {}
+  try { localStorage.setItem(CARD_FONT_BUMP_KEY, "1"); } catch {}
   return DEFAULT_REGION;
 }
 
@@ -2271,6 +2284,24 @@ function App() {
   const [pinned, setPinned] = useState<boolean>(
     () => localStorage.getItem(PIN_KEY) === "true"
   );
+  const [playerLevel, setPlayerLevel] = useState<number | null>(() => loadPlayerLevel(localStorage));
+  const [playerLevelDraft, setPlayerLevelDraft] = useState<string>(() => {
+    const lvl = loadPlayerLevel(localStorage);
+    return lvl == null ? "" : String(lvl);
+  });
+  const [levelEditOpen, setLevelEditOpen] = useState(false);
+  const updatePlayerLevelInput = (raw: string) => {
+    setPlayerLevelDraft(raw);
+    const parsed = parsePlayerLevelInput(raw);
+    setPlayerLevel(parsed);
+    savePlayerLevel(localStorage, parsed);
+  };
+  const commitPlayerLevelBlur = () => {
+    const parsed = parsePlayerLevelInput(playerLevelDraft);
+    setPlayerLevel(parsed);
+    savePlayerLevel(localStorage, parsed);
+    setPlayerLevelDraft(parsed == null ? "" : String(parsed));
+  };
   useEffect(() => {
     localStorage.setItem(PIN_KEY, String(pinned));
   }, [pinned]);
@@ -2340,6 +2371,9 @@ function App() {
     sendShotRef.current(false);
   }, [radarData?.shot?.id, radarData?.map?.id]);
   const [radarLoading, setRadarLoading] = useState(false);
+  const [autoShot, setAutoShot] = useState<AutoShotStatus | null>(null);
+  const autoShotRef = useRef<AutoShotStatus | null>(null);
+  autoShotRef.current = autoShot;
   // ── 파티 방(친구 위치 공유, 11-05) — 스크린샷을 찍을 때마다 내 위치를 방으로(party.ts, ops/party-worker) ──
   const sendShotRef = useRef<(force: boolean) => void>(() => {});
   const party = useParty({ onCount: (k) => dailyAdd(k), onHello: () => sendShotRef.current(true) });
@@ -3847,6 +3881,16 @@ function App() {
       log(`radar: prune set failed ${e instanceof Error ? e.message : String(e)}`);
     }
   };
+  const toggleAutoShot = async () => {
+    try {
+      const res = await fetch(`${PYTHON_API}/radar/auto_shot`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (res.ok) setAutoShot((await res.json()) as AutoShotStatus);
+    } catch {}
+  };
   const pickRadarFolder = async () => {
     try {
       const picked = await openFolderDialog({ directory: true, multiple: false, defaultPath: radarFolder?.folder ?? undefined, title: t.radarFolderPick });
@@ -4352,6 +4396,9 @@ function App() {
         const res = await fetch(radarUrl(false));
         if (!res.ok) return;
         const d = (await res.json()) as RadarState;
+        if (d.auto_shot !== undefined && !sameAutoShot(autoShotRef.current, d.auto_shot)) {
+          setAutoShot(d.auto_shot);
+        }
         takeSiteCounts(d.site);
         // 지도 나란히 모드로 켜진 채 시작하면 사이드카가 뜨기 전에 첫 loadRadar 가 실패한다 → 응답이 오기 시작하면 한 번 받아 둔다
         if (wideModeRef.current && !radarDataRef.current && !radarLoading) void loadRadar();
@@ -4443,25 +4490,30 @@ function App() {
             if (radarMapRef.current) radarManualFallbackRef.current = radarMapRef.current;
             radarMapRef.current = null; // 새 레이드일 수 있으니 수동 선택은 풀고 로그로 다시 감지(못 찾으면 loadRadar 가 되돌린다)
             log(`radar: new screenshot ${id}`);
-            const act = shotAction({
-              wideMode: wideModeRef.current,
-              passthrough: hotkeyPassthroughRef.current,
-              lookupInFlight: lookupInFlightRef.current,
-              msSincePress: performance.now() - sharedPressAtRef.current,
-              msSinceToggle: performance.now() - toggleAtRef.current,
-            });
-            if (act === "quiet") {
-              // 방금 Shift+F2 로 숨기거나 띄운 누름이 만든 스크린샷 — 화면은 그대로, 지도 데이터만
-              void loadRadar();
-            } else if (act === "refresh") {
-              // 나란히 모드(지도가 오른쪽에 늘 있음) 또는 같은 키로 방금 누른 스크린샷(조회 결과가 화면을 정함) — 데이터만 갱신
-              if (wideAutoHiddenRef.current && wideModeRef.current) void wideAutoShow("screenshot"); // 11-29 로딩을 놓쳤어도 첫 스크린샷에
-              companionAutoShow("screenshot");
+            if (d.auto_shot?.enabled && (wideModeRef.current || radarActiveRef.current || pipActiveRef.current)) {
               if (wideModeRef.current) showCard();
-              dailyAdd("rsh"); // 11-19 이벤트 radar_shot 대신 하루 요약
               void loadRadar();
             } else {
-              void openRadar(true);
+              const act = shotAction({
+                wideMode: wideModeRef.current,
+                passthrough: hotkeyPassthroughRef.current,
+                lookupInFlight: lookupInFlightRef.current,
+                msSincePress: performance.now() - sharedPressAtRef.current,
+                msSinceToggle: performance.now() - toggleAtRef.current,
+              });
+              if (act === "quiet") {
+                // 방금 Shift+F2 로 숨기거나 띄운 누름이 만든 스크린샷 — 화면은 그대로, 지도 데이터만
+                void loadRadar();
+              } else if (act === "refresh") {
+                // 나란히 모드(지도가 오른쪽에 늘 있음) 또는 같은 키로 방금 누른 스크린샷(조회 결과가 화면을 정함) — 데이터만 갱신
+                if (wideAutoHiddenRef.current && wideModeRef.current) void wideAutoShow("screenshot"); // 11-29 로딩을 놓쳤어도 첫 스크린샷에
+                companionAutoShow("screenshot");
+                if (wideModeRef.current) showCard();
+                dailyAdd("rsh"); // 11-19 이벤트 radar_shot 대신 하루 요약
+                void loadRadar();
+              } else {
+                void openRadar(true);
+              }
             }
           }
         }
@@ -7410,6 +7462,20 @@ function App() {
                 <option value="pvp-season">{t.gameModeSeason}</option>
               </select>
             </div>
+            <div className="settings-row" title={t.playerLevelHint}>
+              <label htmlFor="player-level-input">{t.playerLevel}</label>
+              <input
+                id="player-level-input"
+                className="player-level-input"
+                type="number"
+                min={PLAYER_LEVEL_MIN}
+                max={PLAYER_LEVEL_MAX}
+                placeholder="1–79"
+                value={playerLevelDraft}
+                onChange={(e) => updatePlayerLevelInput(e.target.value)}
+                onBlur={commitPlayerLevelBlur}
+              />
+            </div>
             <div className="settings-row">
               <label>{t.sound}</label>
               <input
@@ -7750,6 +7816,26 @@ function App() {
               </select>
             </div>
             <div className="settings-hint">{t.radarPruneHint}</div>
+            {(() => {
+              const sv = autoShotView(autoShot, t);
+              return (
+                <>
+                  <div className="settings-row" title={sv.title}>
+                    <label>{t.radarAutoShotLabel}</label>
+                    <button
+                      type="button"
+                      className={`radar-autoshot ${sv.state}`}
+                      aria-pressed={sv.active}
+                      onClick={() => void toggleAutoShot()}
+                    >
+                      <span className="radar-shot-dot" aria-hidden="true" />
+                      {sv.label}
+                    </button>
+                  </div>
+                  <div className="settings-hint">{t.radarAutoShotHint}</div>
+                </>
+              );
+            })()}
             <MapShareSettings
               t={t}
               on={mapShareOn}
@@ -7778,7 +7864,7 @@ function App() {
                 }}
                 className="font-size-select"
               >
-                {Array.from({ length: 9 }, (_, i) => i + 12).map((s) => (
+                {cardFontOptions().map((s) => (
                   <option key={s} value={s}>{s}px</option>
                 ))}
               </select>
@@ -8651,9 +8737,29 @@ function App() {
                 localStorage.setItem(RADAR_WIDTH_KEY, String(px));
               } catch {}
             }}
+            autoShot={autoShot}
+            onToggleAutoShot={toggleAutoShot}
           />
         )}
-        {!showSettings && !radarActive && tourStep === null && status === "idle" && !startCard && <div className="hint">{t.hintIdle}</div>}
+        {!showSettings && !radarActive && tourStep === null && status === "idle" && !startCard && (
+          <>
+            <div className="hint">{t.hintIdle}</div>
+            <div className="player-level-inline">
+              <label htmlFor="player-level-idle" title={t.playerLevelHint}>{t.playerLevelShort}:</label>
+              <input
+                id="player-level-idle"
+                className="player-level-input"
+                type="number"
+                min={PLAYER_LEVEL_MIN}
+                max={PLAYER_LEVEL_MAX}
+                placeholder="1–79"
+                value={playerLevelDraft}
+                onChange={(e) => updatePlayerLevelInput(e.target.value)}
+                onBlur={commitPlayerLevelBlur}
+              />
+            </div>
+          </>
+        )}
         {!showSettings && !radarActive && tourStep === null && status === "idle" && startCard && (
           <div className="start-card">
             <div className="start-title">{t.startTitle}</div>
@@ -8719,12 +8825,22 @@ function App() {
                   }}
                 />
               )}
-              <div className="item-name" data-fullname={result.item_name ?? undefined}>
-                {result.item_name ??
-                  (result.raw_text.trim()
-                    ? `(${t.noMatch}) "${result.raw_text}"`
-                    : `(${t.noMatch})`)}
-              </div>
+              {(() => {
+                const tier = result.item_name
+                  ? itemPriceColorTier(result.flea_price, result.trader_price, result.width, result.height)
+                  : null;
+                return (
+                  <div
+                    className={`item-name${tier ? ` price-${tier}` : ""}`}
+                    data-fullname={result.item_name ?? undefined}
+                  >
+                    {result.item_name ??
+                      (result.raw_text.trim()
+                        ? `(${t.noMatch}) "${result.raw_text}"`
+                        : `(${t.noMatch})`)}
+                  </div>
+                );
+              })()}
               {/* Wiki shortcut (asked for twice via in-app feedback). Opens in
                   the default browser — never inside the overlay, which is a
                   transparent always-on-top window. Only rendered when the
@@ -9197,6 +9313,26 @@ function App() {
                   <div className="price">
                     <span className="label">
                       {t.flea}
+                      {result.flea_min_level != null && !result.no_flea && (() => {
+                        const unlocked = isFleaUnlocked(playerLevel, result.flea_min_level);
+                        const cls = unlocked === true ? " flea-lvl-open" : unlocked === false ? " flea-lvl-locked" : "";
+                        const lvlTitle =
+                          unlocked === true
+                            ? t.fleaUnlockedHint.replace("{me}", String(playerLevel))
+                            : unlocked === false
+                              ? t.fleaLockedHint.replace("{me}", String(playerLevel)).replace("{req}", String(result.flea_min_level))
+                              : t.fleaLevelClickHint;
+                        return (
+                          <button
+                            type="button"
+                            className={`vendor-name flea-lvl-btn${cls}`}
+                            title={lvlTitle}
+                            onClick={() => setLevelEditOpen((o) => !o)}
+                          >
+                            Lv{result.flea_min_level}
+                          </button>
+                        );
+                      })()}
                       {trend && (
                         <span
                           className="trend"
@@ -9216,6 +9352,33 @@ function App() {
                     </span>
                     <span className="value">{fmt(result.flea_price)}</span>
                   </div>
+                  {levelEditOpen && !result.no_flea && result.flea_min_level != null && (
+                    <div className="player-level-inline card-lvl-edit">
+                      <label htmlFor="player-level-card" title={t.playerLevelHint}>{t.playerLevelShort}:</label>
+                      <input
+                        id="player-level-card"
+                        className="player-level-input"
+                        type="number"
+                        min={PLAYER_LEVEL_MIN}
+                        max={PLAYER_LEVEL_MAX}
+                        placeholder="1–79"
+                        autoFocus
+                        value={playerLevelDraft}
+                        onChange={(e) => updatePlayerLevelInput(e.target.value)}
+                        onBlur={commitPlayerLevelBlur}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === "Escape") setLevelEditOpen(false);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="player-level-ok"
+                        onClick={() => setLevelEditOpen(false)}
+                      >
+                        ✓
+                      </button>
+                    </div>
+                  )}
                   {sellAdv?.fleaNet != null && (
                     <div
                       className="price sub-price"
@@ -10035,6 +10198,8 @@ ${t.fleaFeeHint}`}
             highlightKey={keyLocks ? result?.item_id ?? null : null}
             onSize={() => {}}
             fill
+            autoShot={autoShot}
+            onToggleAutoShot={toggleAutoShot}
           />
         </div>
       )}

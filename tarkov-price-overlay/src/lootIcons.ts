@@ -1,5 +1,7 @@
 // 지도 루팅 상자 아이콘(11-18). 그림은 이 앱에서 직접 그린 24×24 도형이다 — 게임·다른 지도 사이트의 그림을 쓰지 않는다.
 export type LootRow = [number, number, number, string, string?]; // x, y, z, 묶음, 종류
+export type LooseLootItem = [string, number]; // [shortName, priceRUB]
+export type LooseLootRow = [number, number, number, number, LooseLootItem[]]; // x, y, z, maxPrice, topItems
 
 export const LOOT_ICON_PATH: Record<string, string> = {
   weapon: "M2 10h13l1-2h2v2h4v3h-6l-1 1h-3l-1 4H7l1-5H2z",
@@ -55,4 +57,112 @@ export function lootInDrawOrder(rows: LootRow[]): LootRow[] {
     drawOrder.set(rows, sorted);
   }
   return sorted;
+}
+
+export const STASH_KIND_COLOR: Record<string, string> = {
+  "ground-cache": "#e6b87d",
+  "buried-barrel-cache": "#b39ddb",
+};
+
+export const RICH_CONTAINER_KEYS: ReadonlySet<string> = new Set([
+  "shturmans-stash",
+  "safe",
+  "technical-supply-crate",
+  "ration-supply-crate",
+  "medical-supply-crate",
+  "plastic-suitcase",
+]);
+
+export const isRichLootContainer = (row: LootRow): boolean =>
+  Boolean(row[4] && RICH_CONTAINER_KEYS.has(row[4]));
+
+export const LOOT_DEFAULT: Record<string, boolean> = {
+  w: false,
+  t: false,
+  m: false,
+  v: false,
+  j: false,
+  s: false,
+  f: false,
+  c: true,
+  b: false,
+  d: false,
+  gc: true,
+  bb: true,
+  rich: false,
+  loose: false,
+};
+
+export const lootRowVisible = (row: LootRow, active: Record<string, boolean>): boolean =>
+  (Boolean(active.rich) && isRichLootContainer(row)) ||
+  (row[4] === "ground-cache" ? !!active.gc : row[4] === "buried-barrel-cache" ? !!active.bb : !!active[row[3]]);
+
+export const lootRowColor = (row: LootRow, groupColor: Record<string, string>): string =>
+  (row[4] && STASH_KIND_COLOR[row[4]]) || groupColor[row[3]] || "#bbb";
+
+export function countStashKinds(rows: LootRow[]): { ground: number; barrel: number; other: number } {
+  let ground = 0;
+  let barrel = 0;
+  let other = 0;
+  for (const row of rows) {
+    if (row[4] === "ground-cache") ground++;
+    else if (row[4] === "buried-barrel-cache") barrel++;
+    else if (row[3] === "c") other++;
+  }
+  return { ground, barrel, other };
+}
+
+export function countRichContainers(rows: LootRow[]): number {
+  let n = 0;
+  for (const row of rows) {
+    if (isRichLootContainer(row)) n++;
+  }
+  return n;
+}
+
+export const RICH_LOOSE_MIN_KEY = "tarkov.radar.richLooseMin";
+export const RICH_LOOSE_PRICE_OPTIONS: readonly number[] = [100_000, 200_000, 300_000, 500_000, 1_000_000];
+export const DEFAULT_RICH_LOOSE_MIN = 300_000;
+
+export function loadRichLooseMin(storage: Pick<Storage, "getItem">): number {
+  try {
+    const raw = storage.getItem(RICH_LOOSE_MIN_KEY);
+    if (raw == null || raw === "") return DEFAULT_RICH_LOOSE_MIN;
+    const n = Number(raw);
+    return Number.isFinite(n) && RICH_LOOSE_PRICE_OPTIONS.includes(n) ? n : DEFAULT_RICH_LOOSE_MIN;
+  } catch {
+    return DEFAULT_RICH_LOOSE_MIN;
+  }
+}
+
+export function saveRichLooseMin(storage: Pick<Storage, "setItem">, minPrice: number): void {
+  try {
+    const valid = RICH_LOOSE_PRICE_OPTIONS.includes(minPrice) ? minPrice : DEFAULT_RICH_LOOSE_MIN;
+    storage.setItem(RICH_LOOSE_MIN_KEY, String(valid));
+  } catch {}
+}
+
+export function filterRichLoose(rows: LooseLootRow[] | undefined, minPrice: number): LooseLootRow[] {
+  if (!rows?.length || minPrice <= 0) return [];
+  return rows.filter((row) => row[3] >= minPrice);
+}
+
+export function formatLoosePriceShort(price: number, lang: string): string {
+  const ru = lang === "ru";
+  if (price >= 1_000_000) {
+    const m = price / 1_000_000;
+    const s = Number.isInteger(m) ? String(m) : m.toFixed(1).replace(/\.0$/, "");
+    return `${s}${ru ? "М" : "M"}`;
+  }
+  if (price >= 1000) {
+    return `${Math.round(price / 1000)}${ru ? "к" : "k"}`;
+  }
+  return String(Math.round(price));
+}
+
+export function richLooseStyle(maxPrice: number): { fill: string; stroke: string; glow: string; high: boolean } {
+  if (maxPrice >= 500_000) {
+    return { fill: "#ff922b", stroke: "#fff3bf", glow: "rgba(255, 146, 43, 0.28)", high: true };
+  }
+  return { fill: "#ffd43b", stroke: "#1c1400", glow: "rgba(255, 212, 59, 0.22)", high: false };
 }

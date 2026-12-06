@@ -173,13 +173,17 @@ try:
             "lootContainers": [{"position": {"x": 1.26, "y": 0.5, "z": 2.74}}, {"position": {"x": 2, "y": 0, "z": 2}}],
             "spawns": [{"position": {"x": 7, "y": 0, "z": 7}, "sides": ["pmc"], "categories": ["player"]},
                    {"position": {"x": 8, "y": 0, "z": 8}, "sides": ["scav"], "categories": ["boss"]},
-                   {"position": {"x": 9, "y": 0, "z": 9}, "sides": ["scav"], "categories": ["bot"]}],
+                   {"position": {"x": 9, "y": 0, "z": 9}, "sides": ["scav"], "categories": ["bot"]},
+                   {"position": {"x": 5, "y": 0, "z": 5}, "sides": ["all"], "categories": ["player"]},
+                   {"position": {"x": 6, "y": 0, "z": 6}, "sides": ["all"], "categories": ["botpmc", "player"]}],
             "stationaryWeapons": [{"position": {"x": 4, "y": 0, "z": 4}}], "switches": []}
     d = r.compact_map_features(fake, {"ex_a": "탈출 A", "tr_a": "트랜짓 A", "Customs": "세관"})
     eq("맵 이름 번역", d["name"], "세관")
     eq("탈출구: 위치 없는 것 제외·번역·스위치·윤곽", (len(d["extracts"]), d["extracts"][0]["name"], d["extracts"][0]["switch"], d["extracts"][0]["outline"]), (1, "탈출 A", False, [[9, 19], [11, 19], [11, 21]]))
+    eq("RU extract localization keeps Cyrillic", r._disp_name({"ex_a": "Лодка на причале"}, {"ex_a": "Pier Boat"}, "ex_a"), "Лодка на причале")
+    eq("ASCII fallback keeps loc_en", r._disp_name({"ex_b": "Warehouse 17"}, {"ex_b": "New Depot"}, "ex_b"), "New Depot")
     eq("좌표 소수 1자리로 압축", d["containers"][0], [1.3, 0.5, 2.7])
-    eq("스폰 종류 코드 p/b/s", [s[3] for s in d["spawns"]], ["p", "b", "s"])
+    eq("스폰 종류 코드 p/b/s", [s[3] for s in d["spawns"]], ["p", "b", "s", "p", "o"])
     eq("위험 구역 윤곽", len(d["hazards"][0]["outline"]), 3)
     eq("경계 상자", d["bounds"], {"minx": -5, "maxx": 10, "minz": 0, "maxz": 20})
     eq("회전값 전달", d["rot"], 180)
@@ -615,6 +619,34 @@ eq("스토리 챕터 이름 키 채움", _chap in _ko, True)
 eq("번역표에 있는 값은 덮지 않음", r.with_story_loc({_mark: "원래 값"}, "ko")[_mark], "원래 값")
 eq("영어는 그대로(같은 dict)", r.with_story_loc({"a": "b"}, "en"), {"a": "b"})
 eq("러시아어도 채움", _mark in r.with_story_loc({}, "ru"), True)
+
+# дорогой лут на земле (lootLoose): фильтр по цене, anti-spike для lastLowPrice, noFlea -> basePrice, объединение рядом стоящих точек и локализация
+_real_doc2 = r._doc
+_loose_items = {
+    "ledx": {"id": "ledx", "name": "ledx Name", "shortName": "ledx ShortName", "avg24hPrice": 580000, "lastLowPrice": 590000, "basePrice": 970000, "types": ["barter"]},
+    "btc": {"id": "btc", "name": "btc Name", "shortName": "btc ShortName", "avg24hPrice": None, "lastLowPrice": None, "basePrice": 694000, "types": ["barter", "noFlea"]},
+    "poster": {"id": "poster", "name": "poster Name", "shortName": "poster ShortName", "avg24hPrice": 85000, "lastLowPrice": 1200000, "basePrice": 100000, "types": ["poster"]},
+    "gpu": {"id": "gpu", "name": "gpu Name", "shortName": "gpu ShortName", "avg24hPrice": 225000, "basePrice": 198000, "types": ["barter"]},
+}
+_loose_fake = {
+    "regular/items": {"items": _loose_items},
+    "regular/items_ru": {"ledx ShortName": "LEDX", "btc ShortName": "0.2BTC", "gpu ShortName": "GPU", "poster ShortName": "Плакат"},
+    "regular/items_en": {"ledx ShortName": "LEDX", "btc ShortName": "0.2BTC", "gpu ShortName": "GPU", "poster ShortName": "Poster"},
+}
+r._doc = lambda p: _loose_fake.get(p)
+_loose_doc = r.compact_map_features({
+    "normalizedName": "x",
+    "lootLoose": [
+        {"position": {"x": 10.0, "y": 2.0, "z": 20.0}, "items": ["ledx", "poster"]},
+        {"position": {"x": 10.5, "y": 2.1, "z": 20.4}, "items": ["btc"]},
+        {"position": {"x": 50.0, "y": 2.0, "z": 50.0}, "items": ["gpu"]},
+        {"position": {"x": 80.0, "y": 2.0, "z": 80.0}, "items": ["poster"]},
+    ],
+}, {}, {}, "ru")
+r._doc = _real_doc2
+eq("lootLoose: дешёвый постер с дутым lastLowPrice отсеян, остальные отсортированы по цене вверх", len(_loose_doc["loose"]), 2)
+eq("lootLoose: точка 1 = GPU (225k)", (_loose_doc["loose"][0][3], _loose_doc["loose"][0][4]), (225000, [["GPU", 225000]]))
+eq("lootLoose: точка 2 = склеенные BTC+LEDX (694k)", (_loose_doc["loose"][1][3], _loose_doc["loose"][1][4]), (694000, [["0.2BTC", 694000], ["LEDX", 580000]]))
 
 print(f"\n{'전부 통과' if not fails else str(fails) + '건 실패'}")
 import sys as _sys
