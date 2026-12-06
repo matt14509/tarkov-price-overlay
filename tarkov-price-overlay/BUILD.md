@@ -36,6 +36,12 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 
 산출물: `src-tauri/target/release/bundle/nsis/Tarkov Price Overlay_<version>_x64-setup.exe`
 
+## GitHub Actions
+
+The **Windows release** workflow runs for app changes pushed to `dev` and can also be started manually in Actions. The run uploads the x64 NSIS installer, portable ZIP, and SHA-256 checksums in the `windows-release` artifact.
+
+Push a tag such as `v1.3.8` that matches the version in the tagged commit to create a draft GitHub Release with the same files. CI builds the installer without Tauri updater signatures. The existing signed release script handles the format required by the in-app updater.
+
 ## Rust HTTP development
 
 The standalone Rust server is available through the Cargo `server` feature on port `18766`. It supports catalog, manual and OCR price lookup, price alarms, hideout stations, ammo stats, and trader reset times. The desktop app still uses the Python HTTP sidecar for the remaining routes.
