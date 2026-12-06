@@ -22,7 +22,8 @@ dist-ssr/
 
 # Tauri
 src-tauri/target/
-src-tauri/Cargo.lock
+native-core/target/
+native-core/models/
 
 # IDE
 .vscode/*

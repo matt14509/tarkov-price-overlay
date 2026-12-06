@@ -25,186 +25,42 @@ from __future__ import annotations
 
 import numpy as np
 
-try:
-    import cv2
-except Exception:  # noqa: BLE001 — cv2 가 없으면 판정 불가 → 호출부가 '있다'로 취급
-    cv2 = None
-
-DARK_MAX = 32  # 덩어리로 묶을 어두운 픽셀 상한
-PURE_MED_MAX = 6  # 툴팁 바탕 = 순검정(어두운 픽셀 중앙값, 실측 0)
-LABEL_MED_MAX = 10  # 바닥 이름표 바탕(실측 7)
-BRIGHT_MIN = 150  # 글자 픽셀 하한(바닥 이름표)
-BRIGHT_FRAC_MIN = 0.01
-TIP_BRIGHT_MIN = 110  # 툴팁 글자 픽셀 하한 — 작은 UI 의 가는 획은 150 을 못 넘는다(11-09)
-TIP_BRIGHT_FRAC_MIN = 0.015
-BORDER_LO, BORDER_HI = 55, 110  # 툴팁 테두리(1440p 에서 87) 허용 범위 — 다른 화면 높이에선 배경과 섞여 50~70대·100 안팎(11-09, 전 76~98)
-SQUARE_SIDES_MIN = 3  # 정사각형에 가까운 상자는 테두리 3면 이상일 때만 툴팁(짧은 이름 — 12-04)
-BORDER_TOL = 18  # 테두리 선은 '고른 회색': 선의 70% 이상이 중앙값 ±이 안
+from native_core import detect_tooltip
 
 
-def _gray(image: np.ndarray) -> np.ndarray:
-    if image.ndim == 2:
-        return image
-    if image.shape[-1] == 4:
-        return cv2.cvtColor(image, cv2.COLOR_BGRA2GRAY)
-    return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-
-
-def _border_sides(g: np.ndarray, x: int, y: int, w: int, h: int) -> int:
-    """덩어리 바로 바깥 1px 선 중 '87 테두리'인 면의 수(이미지 가장자리에 잘린 면은 세지 않는다)."""
-    H, W = g.shape[:2]
-    sides = []
-    if y - 1 >= 0:
-        sides.append(g[y - 1, x:x + w])
-    if y + h < H:
-        sides.append(g[y + h, x:x + w])
-    if x - 1 >= 0:
-        sides.append(g[y:y + h, x - 1])
-    if x + w < W:
-        sides.append(g[y:y + h, x + w])
-    n = 0
-    for s in sides:
-        if not s.size:
-            continue
-        med = float(np.median(s))
-        if BORDER_LO <= med <= BORDER_HI and float((np.abs(s.astype(np.int16) - med) <= BORDER_TOL).mean()) >= 0.7:
-            n += 1
-    return n
+# Operation codes of dact_tooltip in native-core/src/lib.rs.
+_PANEL = 0
+_LABEL_PANEL = 1
+_NEAR_CURSOR = 2
+_NOSPACE_BANNER = 3
+_ANY_LABEL = 4
 
 
 def find_panel(image: np.ndarray | None, need_border: bool = True) -> dict | None:
-    """툴팁 패널(need_border=True) 또는 바닥 이름표(False)처럼 보이는 덩어리. 없으면 None.
-
-    image: mss 캡처(BGRA) 또는 BGR·회색. 크기 기준은 상자 높이 대비 비율이라 해상도·UI 배율과 무관하다.
-    """
-    if image is None or cv2 is None or image.size == 0:
+    if image is None or image.size == 0:
         return None
-    g = _gray(image)
-    H, W = g.shape[:2]
-    dark = (g < DARK_MAX).astype(np.uint8)
-    n, _lab, st, _ = cv2.connectedComponentsWithStats(dark, 8)
-    min_h = max(10, int(H * 0.14))
-    min_w = max(28, int(W * 0.07))
-    best = None
-    for i in range(1, n):
-        x, y, w, h, area = (int(v) for v in st[i])
-        if h < min_h or w < min_w:
-            continue
-        if area / float(w * h) < 0.55:
-            continue
-        touches = x <= 0 or y <= 0 or x + w >= W or y + h >= H
-        # 12-04: 이름이 짧은 아이템(달러·유로 — 두 글자)은 툴팁이 정사각형에 가까워(81x58) 가로 1.6배 조건에 걸렸다 → 자동 조회가 안 뜸.
-        # 테두리가 3면 이상 확인되면 비율을 따지지 않는다(아래 SQUARE_SIDES_MIN).
-        squarish = not touches and w < 1.6 * h
-        if squarish and (not need_border or w < 0.9 * h):
-            continue
-        inner = g[y:y + h, x:x + w]
-        darkpx = inner[inner < DARK_MAX]
-        if darkpx.size == 0 or float(np.median(darkpx)) > (PURE_MED_MAX if need_border else LABEL_MED_MAX):
-            continue  # 순검정이 아니다(장비 칸·빈 칸·거래 패널)
-        bright = float((inner > (TIP_BRIGHT_MIN if need_border else BRIGHT_MIN)).mean())
-        if bright < (TIP_BRIGHT_FRAC_MIN if need_border else BRIGHT_FRAC_MIN) or bright > 0.45:
-            continue
-        sides = _border_sides(g, x, y, w, h)
-        if need_border and sides < (SQUARE_SIDES_MIN if squarish else 1):
-            continue
-        cand = {"x": x, "y": y, "w": w, "h": h, "bright": round(bright, 3), "touches": touches, "border": sides}
-        if best is None or w * h > best["w"] * best["h"]:
-            best = cand
-    return best
-
-
-# 11-19 넓은 범위에서 툴팁 찾기(main.py _scan_for_tooltip): 상자가 전부 빗나간 조회에서 커서 주변을 넓게 찍어 툴팁 패널을 직접 찾는다.
-# 넓게 보면 무기 칸·안내 패널도 어둡게 잡히므로 find_panel 보다 조건이 빡빡하다 — 네 면 중 3면 이상 테두리, 툴팁 높이, 커서 근처.
-# 크기는 모두 1440p 기준 값 × (화면 높이 / 1440). 확대·축소로 1px 테두리가 뭉개져도 잡히게 패널 바깥 1~3px 를 본다.
-SCAN_H_MIN, SCAN_H_MAX = 24, 130  # 패널 높이(1440p 한 줄 58, 두 줄 79 · 무기 칸은 167 이라 걸러진다)
-SCAN_W_MIN, SCAN_W_MAX = 60, 1400
-SCAN_NEAR = 220  # 커서에서 패널까지 최단 거리 상한 — 툴팁은 커서 바로 옆에 뜬다
-SCAN_SIDES_MIN = 3
-
-
-def _scan_line_ok(s: np.ndarray) -> bool:
-    if s.size < 8:
-        return False
-    med = float(np.median(s))
-    return 40 <= med <= 125 and float((np.abs(s.astype(np.int16) - med) <= 22).mean()) >= 0.7
-
-
-def _scan_sides(g: np.ndarray, x: int, y: int, w: int, h: int) -> int:
-    """패널 바깥 1~3px 안에 고른 회색 선이 있는 면의 수."""
-    H, W = g.shape[:2]
-    n = int(any(y - d >= 0 and _scan_line_ok(g[y - d, x:x + w]) for d in (1, 2, 3)))
-    n += any(y + h - 1 + d < H and _scan_line_ok(g[y + h - 1 + d, x:x + w]) for d in (1, 2, 3))
-    n += any(x - d >= 0 and _scan_line_ok(g[y:y + h, x - d]) for d in (1, 2, 3))
-    n += any(x + w - 1 + d < W and _scan_line_ok(g[y:y + h, x + w - 1 + d]) for d in (1, 2, 3))
-    return n
+    return detect_tooltip(image, _PANEL if need_border else _LABEL_PANEL)
 
 
 def find_tooltips(image: np.ndarray | None, screen_h: int, cursor: tuple[int, int]) -> list[dict]:
-    """넓은 캡처에서 툴팁 패널 후보를 커서에 가까운 순서로. cursor 는 이미지 안 좌표, screen_h 는 게임 모니터 세로."""
-    if image is None or cv2 is None or image.size == 0 or screen_h <= 0:
+    if image is None or image.size == 0 or screen_h <= 0:
         return []
-    s = screen_h / 1440
-    g = _gray(image)
-    H, W = g.shape[:2]
-    n, _lab, st, _ = cv2.connectedComponentsWithStats((g < DARK_MAX).astype(np.uint8), 8)
-    found = []
-    for i in range(1, n):
-        x, y, w, h, area = (int(v) for v in st[i])
-        if not (SCAN_H_MIN * s <= h <= SCAN_H_MAX * s and SCAN_W_MIN * s <= w <= SCAN_W_MAX * s) or w < 1.6 * h:
-            continue
-        if x <= 0 or y <= 0 or x + w >= W or y + h >= H or area / float(w * h) < 0.55:
-            continue
-        gap_x = max(x - cursor[0], cursor[0] - (x + w), 0)
-        gap_y = max(y - cursor[1], cursor[1] - (y + h), 0)
-        dist = float(np.hypot(gap_x, gap_y))
-        if dist > SCAN_NEAR * s:
-            continue
-        inner = g[y:y + h, x:x + w]
-        darkpx = inner[inner < DARK_MAX]
-        if darkpx.size == 0 or float(np.median(darkpx)) > PURE_MED_MAX:
-            continue
-        if not TIP_BRIGHT_FRAC_MIN <= float((inner > TIP_BRIGHT_MIN).mean()) <= 0.45:
-            continue
-        if _scan_sides(g, x, y, w, h) >= SCAN_SIDES_MIN:
-            found.append({"x": x, "y": y, "w": w, "h": h, "dist": dist})
-    return sorted(found, key=lambda p: p["dist"])
+    return detect_tooltip(image, _NEAR_CURSOR, screen_h, cursor)
 
 
 def has_tooltip(image: np.ndarray | None) -> bool:
-    """인벤토리 툴팁이 캡처에 있나. 판정 불가(cv2 없음·빈 이미지)는 True — 기다리지 않고 지금처럼 읽게."""
-    if image is None or cv2 is None or getattr(image, "size", 0) == 0:
+    if image is None or getattr(image, "size", 0) == 0:
         return True
     return find_panel(image, need_border=True) is not None
 
 
 def has_nospace_banner(image: np.ndarray | None) -> bool:
-    """인벤토리가 가득 찬 상태에서 바닥 아이템을 볼 때 화면 가운데 뜨는 어두운 빨강 'нет места / 공간 부족 (아이템)' 배너."""
-    if image is None or cv2 is None or getattr(image, "size", 0) == 0 or image.ndim < 3:
+    if image is None or getattr(image, "size", 0) == 0 or image.ndim < 3:
         return False
-    b = image[:, :, 0].astype(np.int16)
-    gr = image[:, :, 1].astype(np.int16)
-    r = image[:, :, 2].astype(np.int16)
-    red = ((r - gr >= 12) & (r - b >= 12) & (r >= 32) & (r <= 170)).astype(np.uint8)
-    n, _lab, st, _ = cv2.connectedComponentsWithStats(red, 8)
-    g = _gray(image)
-    H, W = g.shape[:2]
-    min_w = max(36, int(W * 0.05))
-    max_h = max(64, int(H * 0.45))
-    for i in range(1, n):
-        x, y, w, h, area = (int(v) for v in st[i])
-        if h < 9 or h > max_h or w < min_w or w < 1.8 * h:
-            continue
-        if area / float(w * h) < 0.5:
-            continue
-        bright = float((g[y:y + h, x:x + w] > 110).mean())
-        if 0.03 <= bright <= 0.45:
-            return True
-    return False
+    return detect_tooltip(image, _NOSPACE_BANNER)
 
 
 def has_label(image: np.ndarray | None) -> bool:
-    """레이드 바닥 아이템 이름표(검은 상자 + 흰 글자 또는 빨간 '공간 부족' 배너)가 캡처에 있나. 판정 불가는 True."""
-    if image is None or cv2 is None or getattr(image, "size", 0) == 0:
+    if image is None or getattr(image, "size", 0) == 0:
         return True
-    return find_panel(image, need_border=False) is not None or has_nospace_banner(image)
+    return detect_tooltip(image, _ANY_LABEL)

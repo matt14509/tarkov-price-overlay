@@ -1,12 +1,13 @@
 # python-core
 
-Tarkov 가격 오버레이의 Python 코어 (화면 캡처 + OCR + tarkov.dev API).
+Tarkov 가격 오버레이의 HTTP 사이드카 (Rust 화면 캡처·OCR + tarkov.dev API).
 
 ## 설치
 
 ```bash
+powershell -ExecutionPolicy Bypass -File scripts\prepare-native.ps1
 cd python-core
-python -m venv .venv
+py -3.11 -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 ```

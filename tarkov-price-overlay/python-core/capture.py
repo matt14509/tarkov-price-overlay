@@ -1,9 +1,12 @@
 import os
+import sys
 from datetime import datetime
 
 import mss
 import numpy as np
 from PIL import Image
+
+from native_core import capture_bgra
 
 DEBUG_DIR = os.path.join(os.path.dirname(__file__), "_debug_captures")
 # Set TARKOV_DEBUG_CAPTURE=1 to write each capture to disk (slows lookup).
@@ -12,9 +15,11 @@ DEBUG_SAVE = os.environ.get("TARKOV_DEBUG_CAPTURE", "0") == "1"
 
 def capture_region(x: int, y: int, width: int, height: int) -> np.ndarray:
     region = {"left": x, "top": y, "width": width, "height": height}
-    with mss.mss() as sct:
-        shot = sct.grab(region)
-        arr = np.array(shot)
+    if sys.platform == "win32":
+        arr = capture_bgra(x, y, width, height)
+    else:
+        with mss.mss() as sct:
+            arr = np.array(sct.grab(region))
 
     if DEBUG_SAVE:
         os.makedirs(DEBUG_DIR, exist_ok=True)

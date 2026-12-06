@@ -25,6 +25,7 @@ from typing import Optional
 import extract_conditions
 import map_labels
 import extract_current
+from native_core import latest_shot, parse_shot_name
 import quest_ko
 import json
 import sys
@@ -32,24 +33,7 @@ import sys
 log = logging.getLogger("radar")
 
 # ── 스크린샷 파일명 ───────────────────────────────────────────────
-_NUM = r"-?\d+(?:\.\d+)?"
-SHOT_RE = re.compile(
-    rf"^(?P<date>\d{{4}}-\d{{2}}-\d{{2}})\[(?P<h>\d{{1,2}})-(?P<m>\d{{2}})\]_"
-    rf"(?P<x>{_NUM}), (?P<y>{_NUM}), (?P<z>{_NUM})_"
-    rf"(?P<qx>{_NUM}), (?P<qy>{_NUM}), (?P<qz>{_NUM}), (?P<qw>{_NUM})"
-)
 SHOT_EXT = (".png", ".jpg", ".jpeg", ".bmp")
-
-
-def parse_shot_name(name: str) -> Optional[dict]:
-    """파일명 → {x, y, z, qx, qy, qz, qw}. 좌표가 없는 스크린샷(메뉴 등)은 None."""
-    m = SHOT_RE.match(name)
-    if not m:
-        return None
-    try:
-        return {k: float(m.group(k)) for k in ("x", "y", "z", "qx", "qy", "qz", "qw")}
-    except ValueError:
-        return None
 
 
 def heading_deg(qx: float, qy: float, qz: float, qw: float) -> Optional[float]:
@@ -369,14 +353,12 @@ def _join_rows(res: list, tol: Optional[float] = None) -> list[str]:
     return [" ".join(t for _, t in sorted(r[1])) for r in rows]
 
 
-def read_exfil_lines(path: Path, lang: str = "en") -> list[str]:
-    """탈출구 목록 사진 → 줄 글자들. 11-08: 화면 오른쪽 위를 통째로 영어로 읽던 것(시내 6개 중 4개) → 초록 띠 아래 목록 열만,
-    한국어 게임이면 한국어+영어로('탈출지점05 Klimov Street (조명탄 탈출구)' 처럼 한글이 섞인 줄을 영어 전용은 버렸다),
-    같은 높이 조각은 한 줄로. 띠를 못 찾으면 예전 영역."""
+def read_exfil_lines(path: Path) -> list[str]:
+    """Read Cyrillic and Latin text below the exit banner, with the old crop as a fallback."""
     import numpy as np
     from PIL import Image
 
-    import ocr
+    from native_core import read_rgb
 
     im = Image.open(path).convert("RGB")
     w, h = im.size
@@ -386,9 +368,7 @@ def read_exfil_lines(path: Path, lang: str = "en") -> list[str]:
         crop = im.crop((x0, y1, w, min(h, y1 + int(h * 0.45))))
     else:
         crop = im.crop((int(w * 0.55), 0, w, int(h * 0.5)))
-    langs = ("ko", "en") if lang == "ko" else ("ru", "en") if lang == "ru" else ("en",)
-    res = ocr._get_reader(langs).readtext(np.asarray(crop), detail=1, paragraph=False)
-    return _join_rows(res)
+    return _join_rows(read_rgb(np.asarray(crop)))
 
 
 _EXFIL_TRANSIT_RE = re.compile(r"^\s*(?:переход\s*[0-9оoзб]+|transit\s*[0-9]+|지역이동\s*[0-9]+)\b", re.IGNORECASE)
@@ -589,25 +569,11 @@ class _ShotWatcher:
         key = (str(folder), st.st_mtime_ns)
         if key == self._dir_key:
             return self._latest
-        best = None
         try:
-            with os.scandir(folder) as it:
-                for ent in it:
-                    n = ent.name
-                    if not n.lower().endswith(SHOT_EXT) or "]_" not in n:
-                        continue
-                    try:
-                        mt = ent.stat().st_mtime
-                    except OSError:
-                        continue
-                    if best is None or mt > best[0]:
-                        pose = parse_shot_name(n)
-                        if pose:
-                            best = (mt, n, pose)
-        except OSError:
+            self._latest = latest_shot(folder)
+        except RuntimeError:
             return self._latest
         self._dir_key = key
-        self._latest = None if best is None else {"ts": best[0], "name": best[1], **best[2]}
         return self._latest
 
 
@@ -3172,7 +3138,7 @@ class RadarService:
                 try:
                     if not hinted_ and not exfil_banner(path_):
                         continue
-                    got = match_exfils(read_exfil_lines(path_, lang_), exfil_names(slug_, lang_))
+                    got = match_exfils(read_exfil_lines(path_), exfil_names(slug_, lang_))
                     log.info(f"[radar] 탈출구 목록 사진 {path_.name}{' (O 키 뒤)' if hinted_ else ''}: {slug_} 맞춤 {sorted(got)}")
                     if len(got) < 2:
                         continue  # 탈출구 안 '머무르십시오' 띠(하나만 보임) 등 — 목록으로 안 봄

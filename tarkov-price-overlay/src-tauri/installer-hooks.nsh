@@ -24,6 +24,15 @@
   Delete "$INSTDIR\_internal\torch\lib\*.lib"
   Delete "$INSTDIR\_internal\torch\lib\*.exp"
   Delete "$INSTDIR\_internal\torch\lib\*.pdb"
+  ; Native OCR replaces the Torch runtime and the EasyOCR models.
+  RMDir /r "$INSTDIR\_internal\torch"
+  RMDir /r "$INSTDIR\_internal\torchvision"
+  RMDir /r "$INSTDIR\_internal\easyocr"
+  RMDir /r "$INSTDIR\_internal\models\easyocr"
+  RMDir /r "$INSTDIR\_internal\scipy"
+  RMDir /r "$INSTDIR\_internal\scipy.libs"
+  RMDir /r "$INSTDIR\_internal\skimage"
+  Delete "$INSTDIR\_internal\cv2\opencv_videoio_ffmpeg*.dll"
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL

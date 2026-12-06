@@ -17,15 +17,8 @@ $releaseDir = Join-Path $root "src-tauri\target\release"
 $binDir = Join-Path $root "src-tauri\binaries"
 # Main app exe only exists in target\release (it's the Tauri Rust binary).
 $mainExe = Join-Path $releaseDir "tarkov-price-overlay.exe"
-# Sidecar exe + _internal: take them from src-tauri\binaries, which is the
-# *dead-weight-stripped source of truth* (build.ps1 / the .spec produce the
-# diet there). The Tauri-copied target\release\_internal is NOT usable here:
-# Tauri's resource copy never DELETES files that vanished from source, so once
-# any earlier build staged a pre-diet tree, target\release\_internal keeps the
-# orphaned torch\lib\*.lib (~820MB) + torch\include forever - making the
-# portable zip ~2.3x its real size and turning the v1.1.2 "half the size"
-# headline into a lie on the portable channel. binaries\_internal is rebuilt
-# clean each run (710MB vs 1585MB measured), so source from it.
+# Use the freshly staged sidecar. target\release can retain obsolete resources
+# because Tauri copies files in place between builds.
 $serverExe = Join-Path $binDir "tarkov-server-x86_64-pc-windows-msvc.exe"
 $internalDir = Join-Path $binDir "_internal"
 # 11-15: python code archive beside the sidecar exe (spec append_pkg=False) - the exe alone cannot start without it
@@ -35,24 +28,16 @@ $serverPkg = Join-Path $binDir "tarkov-server.pkg"
 $version = (Get-Content (Join-Path $root "package.json") -Raw | ConvertFrom-Json).version
 Write-Host "[portable] version=$version"
 
-foreach ($p in @($mainExe, $serverExe, $serverPkg, $internalDir)) {
+foreach ($p in @($mainExe, $serverExe, $serverPkg, "$internalDir\native\dact_native.dll", "$internalDir\native\onnxruntime.dll")) {
     if (-not (Test-Path $p)) {
         throw "Missing build artifact: $p. Run 'npm run tauri -- build --bundles nsis' first."
     }
 }
 
-# Guard against silently shipping a pre-diet _internal. The stripped tree is
-# ~710MB; the fat one is ~1585MB. If the source dir is anywhere near the fat
-# size the diet didn't run (or stale orphans crept back) - fail loudly rather
-# than publish a bloated portable that contradicts the release notes.
-$internalMB = [Math]::Round((Get-ChildItem -Recurse -File $internalDir | Measure-Object Length -Sum).Sum / 1MB, 0)
-Write-Host "[portable] source _internal size: ${internalMB} MB"
-if ($internalMB -gt 1100) {
-    throw "_internal is ${internalMB}MB (expected ~710MB stripped). Dead-weight strip did not apply - refusing to ship a fat portable. Re-run scripts\build.ps1."
-}
-$leftoverLib = @(Get-ChildItem -Recurse -File -Filter *.lib $internalDir).Count
-if ($leftoverLib -gt 0) {
-    throw "_internal still contains $leftoverLib .lib file(s) (dead weight). Re-run scripts\build.ps1 to re-strip."
+foreach ($obsolete in @('torch', 'torchvision', 'easyocr', 'models\easyocr')) {
+    if (Test-Path -LiteralPath (Join-Path $internalDir $obsolete)) {
+        throw "Old OCR files are still staged in $obsolete. Run scripts\build.ps1 -ForcePython."
+    }
 }
 
 $stageRoot = Join-Path $releaseDir "portable"
@@ -95,7 +80,7 @@ $utf8WithBom = New-Object System.Text.UTF8Encoding($true)
 # *second* copy at the default NSIS path (C:\Users\<user>\AppData\Local\...)
 # leaving their portable folder stuck at the old version.
 $markerPath = Join-Path $stageDir "_portable.marker"
-[System.IO.File]::WriteAllText($markerPath, "portable build v$version`r`nDo not delete — disables auto-updater so updates don't silently install elsewhere.`r`n", $utf8WithBom)
+[System.IO.File]::WriteAllText($markerPath, "portable build v$version`r`nDo not delete. This marker disables the installer-based auto-updater.`r`n", $utf8WithBom)
 
 Write-Host "[portable] zipping..."
 # Prefer 7-Zip when installed: several times faster than Compress-Archive
@@ -118,13 +103,6 @@ Write-Host ""
 Write-Host "[portable] done."
 Write-Host "  Output: $zipPath"
 Write-Host "  Size:   ${zipSize} MB"
-
-# Belt-and-suspenders: even after the source asserts, sanity-check the final
-# archive. A stripped tree compresses to roughly 250-400MB; anything past
-# 700MB means dead weight slipped through somewhere downstream.
-if ($zipSize -gt 700) {
-    throw "Portable zip is ${zipSize}MB - far above the expected ~250-400MB for the stripped build. Aborting before publish."
-}
 
 # Cleanup the unzipped staging dir; keep only the .zip
 Remove-Item -Recurse -Force $stageDir

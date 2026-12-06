@@ -63,7 +63,7 @@ Escape from Tarkov(타르코프)에서 인벤토리 아이템에 마우스를 �
 
 ## 소스에서 빌드 (개발자용)
 
-하이브리드 아키텍처 — **Python**(`mss` 화면 캡처 + `EasyOCR`) 사이드카 + **Tauri 2**(Rust) 윈도우 + **React/TypeScript** UI. 시세 데이터는 [tarkov.dev](https://tarkov.dev) 공개 GraphQL API.
+하이브리드 아키텍처 — **Rust** 화면 캡처 + PP-OCRv5, **Python** HTTP 사이드카, **Tauri 2** 윈도우 + **React/TypeScript** UI. 시세 데이터는 [tarkov.dev](https://tarkov.dev) 공개 GraphQL API.
 
 ```
 tarkov-price-overlay/
@@ -107,7 +107,7 @@ MIT. 본 도구는 **비공식 도구**이며 Battlestate Games와 무관합니�
 
 **Features** — flea price / 24h range / price-per-slot · best trader · barters (both directions) · hideout crafts & upgrades (FiR flags) · quest auto-sync · ammo comparison matrix · loot tier · PVP/PVE split · Korean / English / Russian (beta) UI.
 
-**Build from source** — Python (`mss` + `EasyOCR`) sidecar + Tauri 2 (Rust) + React/TS. Prices from the [tarkov.dev](https://tarkov.dev) API.
+**Build from source** — Rust screen capture and PP-OCRv5, Python HTTP sidecar, Tauri 2, and React/TS. Prices from the [tarkov.dev](https://tarkov.dev) API.
 
 ```bash
 cd tarkov-price-overlay

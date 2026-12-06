@@ -28,9 +28,7 @@ param(
     [switch]$SkipPython,
     [switch]$SkipBundle,
     [switch]$SkipDeps,
-    # Force the PyInstaller step even when the content-hash cache says the
-    # python inputs are unchanged (e.g. after swapping OCR model files,
-    # which the hash deliberately doesn't cover).
+    # Force the native engine build and PyInstaller packaging even if the cached inputs match.
     [switch]$ForcePython
 )
 
@@ -66,8 +64,7 @@ $stagedSidecar = "$staged\tarkov-server-$platform.exe"
 # most releases don't touch python-core at all. Hash every python input
 # (sources, spec, requirements, runtime hook); when the hash matches the
 # one recorded by the previous build AND a staged sidecar exists, skip
-# PyInstaller automatically. Model files are intentionally NOT hashed
-# (110MB, change ~never) — use -ForcePython after swapping them.
+# PyInstaller automatically. Native model versions and hashes are pinned by prepare-native.ps1.
 $pyHashFile = "$staged\.pybuild-hash"
 # -Exclude bench_*: benchmark scripts aren't bundled (PyInstaller follows
 # main.py imports only) so editing them must not bust the cache.
@@ -75,43 +72,47 @@ $pyHashFile = "$staged\.pybuild-hash"
 # 옛 묶음을 재사용할 수 있고, 추적 안 되는 자료(map_user.json)가 미리보기 빌드 묶음째 실려 나간 것을 확인.
 $pyInputs = @(Get-ChildItem "$root\python-core\*.py" -Exclude "bench_*.py" -ErrorAction SilentlyContinue) +
             @(Get-ChildItem "$root\python-core\data" -Recurse -File -ErrorAction SilentlyContinue) +
-            @(Get-Item "$root\tarkov-server.spec", "$root\runtime-hook-torch.py",
-                       "$root\python-core\requirements.txt" -ErrorAction SilentlyContinue)
+            @(Get-ChildItem "$root\native-core\src" -Recurse -File) +
+            @(Get-Item "$root\tarkov-server.spec", "$root\python-core\requirements.txt", "$root\native-core\Cargo.toml", "$root\native-core\Cargo.lock", "$root\scripts\prepare-native.ps1")
 $pyHash = (($pyInputs | Sort-Object FullName | ForEach-Object {
     (Get-FileHash $_.FullName -Algorithm SHA256).Hash
 }) -join "|")
 $pyHash = (Get-FileHash -InputStream ([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($pyHash))) -Algorithm SHA256).Hash
 
 if (-not $SkipPython -and -not $ForcePython -and
-    (Test-Path $stagedSidecar) -and (Test-Path $pyHashFile) -and
+    (Test-Path $stagedSidecar) -and (Test-Path "$staged\_internal\native\dact_native.dll") -and (Test-Path $pyHashFile) -and
     (([string](Get-Content $pyHashFile -Raw -ErrorAction SilentlyContinue)).Trim() -eq $pyHash)) {
-    Write-Host "[build] python inputs unchanged (hash match) → skipping PyInstaller (use -ForcePython to override)"
+    Write-Host "[build] python inputs unchanged (hash match) - skipping PyInstaller (use -ForcePython to override)"
     $SkipPython = $true
 }
 
 if ($SkipPython) {
     # Need a staged sidecar from a previous full build. Without it Tauri
     # bundle would silently skip the externalBin and produce a broken app.
-    if (-not (Test-Path $stagedSidecar)) {
-        throw "[-SkipPython] no staged sidecar at $stagedSidecar — run a full build.ps1 once first."
+    if (-not (Test-Path $stagedSidecar) -or -not (Test-Path "$staged\_internal\native\dact_native.dll")) {
+        throw "[-SkipPython] no staged sidecar with native OCR. Run build.ps1 once first."
     }
-    Write-Host "[build] -SkipPython → reusing existing sidecar at $stagedSidecar"
+    Write-Host "[build] -SkipPython: reusing existing sidecar at $stagedSidecar"
 } else {
     # 1) Python deps + PyInstaller
-    $venvPython = "$root\python-core\.venv\Scripts\python.exe"
+    $venvPython = if ($env:TPO_BUILD_PYTHON) { $env:TPO_BUILD_PYTHON } else { "$root\python-core\.venv\Scripts\python.exe" }
     if (-not (Test-Path $venvPython)) {
         throw "venv python not found at $venvPython. Create it: python -m venv python-core\.venv"
     }
     if ($SkipDeps) {
-        Write-Host "[build] -SkipDeps → skipping pip install (assuming requirements unchanged)"
+        Write-Host "[build] -SkipDeps: skipping pip install (assuming requirements unchanged)"
     } else {
         Write-Host "[build] installing python deps + pyinstaller"
         & $venvPython -m pip install --upgrade pip
+        if ($LASTEXITCODE -ne 0) { throw 'pip upgrade failed' }
         & $venvPython -m pip install -r "$root\python-core\requirements.txt"
+        if ($LASTEXITCODE -ne 0) { throw 'Python dependency installation failed' }
         & $venvPython -m pip install pyinstaller
+        if ($LASTEXITCODE -ne 0) { throw 'PyInstaller installation failed' }
     }
 
-    # 2) PyInstaller bundle
+    # 2) Native engine + PyInstaller bundle
+    & "$PSScriptRoot\prepare-native.ps1"
     Write-Host "[build] running PyInstaller..."
     # 11-15 Smart App Control fix: pin the build timestamp so tarkov-server.exe (bootloader only, spec append_pkg=False)
     # keeps the SAME hash across releases and keeps its reputation. Do not change this value.
@@ -122,6 +123,7 @@ if ($SkipPython) {
         --distpath $distPython `
         --workpath "$root\build-python" `
         --noconfirm
+    if ($LASTEXITCODE -ne 0) { throw 'PyInstaller build failed' }
 
     $serverExe = "$distPython\tarkov-server\tarkov-server.exe"
     if (-not (Test-Path $serverExe)) {
@@ -152,14 +154,15 @@ if ($SkipPython) {
 # updater artifacts.
 if ($SkipBundle) {
     Write-Host "[build] running tauri build (--no-bundle)"
-    & npm run tauri -- build --no-bundle
+    & npm run tauri -- build --no-bundle -- --locked
 } else {
     Write-Host "[build] running tauri build (NSIS only)"
-    & npm run tauri -- build --bundles nsis
+    & npm run tauri -- build --bundles nsis -- --locked
 }
+if ($LASTEXITCODE -ne 0) { throw 'Tauri build failed' }
 
 Write-Host ""
-Write-Host "[build] ✅ done."
+Write-Host "[build] done."
 if ($SkipBundle) {
     Write-Host "  exe at: src-tauri\target\release\tarkov-price-overlay.exe"
     Write-Host "  (launch via scripts\run-local.ps1)"

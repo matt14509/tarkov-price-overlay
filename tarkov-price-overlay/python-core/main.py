@@ -57,8 +57,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from capture import capture_region
+from native_core import warmup_ocr
 from ocr import (
-    _get_reader,
     is_price_or_status_line,
     recognize_text_fragments,
     unwrap_nospace_item,
@@ -84,8 +84,8 @@ from tarkov_api import (
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    print("[startup] warming up OCR reader (ko+en)...")
-    _get_reader(("ko", "en"))  # loads models once so first /lookup is fast
+    print("[startup] warming up native OCR reader (ru+en)...")
+    warmup_ocr()
     print("[startup] starting price-cache background refresher...")
     start_background_refresher()
     print("[startup] starting quest log watcher...")
@@ -1156,14 +1156,7 @@ def _capture_and_lookup(
     _tm_add("a", 1)
     # Ground labels sit on the game world, not a dark tooltip panel, so the
     # tooltip-background filter would wrongly drop them — skip it for ground.
-    # OCR language set follows the game-client language. The Russian client
-    # shows Cyrillic item names; EasyOCR can't mix Korean + Cyrillic in one
-    # reader, so use ("ru","en") for the RU client and ("ko","en") otherwise
-    # (English client names are Latin and read fine with the ko+en reader).
-    ocr_langs = ("ru", "en") if lang == "ru" else ("ko", "en")
-    fragments = recognize_text_fragments(
-        image, langs=ocr_langs, skip_bg_filter=(label in ("ground", "center")), mag_ratio=mag
-    )
+    fragments = recognize_text_fragments(image, skip_bg_filter=label in ("ground", "center"), mag_ratio=mag)
     # Trade-menu noise: drop price labels ("98,000₽", "#####₽") and trader
     # status lines before joining, so they neither sink the fuzzy match nor
     # become retry candidates below. Applied on every path (not just trade)

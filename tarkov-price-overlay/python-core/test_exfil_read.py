@@ -1,7 +1,4 @@
-"""탈출구 목록 읽기(11-08 사용자 제보: 시내 PvE 6개 중 4개) 시험. 실행: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe test_exfil_read.py
-앞부분은 글자 읽기 없이 맞추기 규칙만, 끝은 이 PC 의 그날 실제 사진(있을 때만, 코어 2개·낮은 우선순위)."""
-import os
-from pathlib import Path
+"""Regression tests for grouping OCR fragments and matching exit names."""
 
 import radar
 
@@ -57,27 +54,6 @@ eq("12-04 리저브 실사진 글자 — 6개 전부(접힌 'Hole in the Wall…
      "게임종료05 Depot Hermetic Daor", "게임종료06 Checkpaint Fence", "지역이동01 세관으로 이동", "지역이동02 삼림으로 이동"], RES),
    {"Armored Train", "Scav Lands (Co-Op)", "Sewer Manhole", "Hole in the Wall by the Mountains", "Depot Hermetic Door", "Checkpoint Fence"})
 eq("단어 하나가 아예 다르면 안 맞춤", radar.match_exfils(["04 Path to Shoreline"], ["Path to Lighthouse", "Armored Train"]), set())
-
-# 실제 사진(11-08 시내 PvE, 같은 레이드 두 장) — 있을 때만
-S = Path(os.environ.get("USERPROFILE", "")) / "Documents" / "Escape from Tarkov" / "Screenshots"
-shots = [p for tag in ("20-39", "20-46") for p in S.glob(f"2026-11-08[[]{tag}]*") if radar.exfil_banner(p)]
-if shots:
-    import ctypes
-
-    k = ctypes.windll.kernel32
-    k.GetCurrentProcess.restype = ctypes.c_void_p
-    k.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
-    k.SetPriorityClass(k.GetCurrentProcess(), 0x40)  # 게임보다 늘 뒤
-    import torch
-
-    torch.set_num_threads(2)
-    truth = {"Courtyard", "Primorsky Ave Taxi V-Ex", "Crash Site", "Damaged House", "Klimov Street (Flare)", "Pinewood Basement (Co-Op)"}
-    all_names = radar.exfil_names("streets-of-tarkov")
-    for p in shots:
-        got = radar.match_exfils(radar.read_exfil_lines(p, "ko"), all_names)
-        eq(f"실제 사진 {p.name[:17]} 한국어 게임 → 6개 전부", got, truth)
-else:
-    print("   (11-08 실제 사진 없음 — 건너뜀)")
 
 RU_SHORE = [
     ("Road to North V-Ex", "Road to North V-Ex"),

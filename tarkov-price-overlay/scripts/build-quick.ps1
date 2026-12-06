@@ -12,6 +12,6 @@
 #   - src-tauri/src/*  (Rust)
 #   - src-tauri/*.toml or *.json (deps + capabilities)
 #
-# NOT safe when you changed python-core/ — use the full build.ps1 instead.
+# Run build.ps1 when python-core/ or native-core/ changes.
 
 & "$PSScriptRoot\build.ps1" -SkipPython -SkipBundle
