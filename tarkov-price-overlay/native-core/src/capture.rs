@@ -1,8 +1,11 @@
 use std::io;
-use std::ptr::null_mut;
+use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Graphics::Gdi::{BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetDC, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, SRCCOPY};
+use serde::Serialize;
+use windows_sys::Win32::Graphics::Gdi::{BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplayMonitors, GdiFlush, GetDC, GetMonitorInfoW, MonitorFromPoint, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONULL, SRCCOPY};
+use windows_sys::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows_sys::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 struct DpiScope(DPI_AWARENESS_CONTEXT);
 
@@ -44,6 +47,58 @@ impl Drop for Selection {
     fn drop(&mut self) {
         unsafe { SelectObject(self.0, self.1) };
     }
+}
+
+pub fn cursor() -> Option<(i32, i32)> {
+    let _dpi = DpiScope(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) });
+    let mut point = POINT { x: 0, y: 0 };
+    (unsafe { GetCursorPos(&mut point) } != 0).then_some((point.x, point.y))
+}
+
+pub fn monitor_at(x: i32, y: i32) -> Option<[i32; 4]> {
+    let _dpi = DpiScope(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) });
+    let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL) };
+    if monitor.is_null() {
+        return None;
+    }
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..unsafe { std::mem::zeroed() } };
+    if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
+        return None;
+    }
+    let bounds = info.rcMonitor;
+    Some([bounds.left, bounds.top, bounds.right, bounds.bottom])
+}
+
+#[derive(Serialize)]
+pub struct DisplayBounds {
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+}
+
+pub fn monitors() -> io::Result<Vec<DisplayBounds>> {
+    unsafe extern "system" fn collect(_: HMONITOR, _: HDC, rect: *mut RECT, data: LPARAM) -> i32 {
+        let monitors = unsafe { &mut *(data as *mut Vec<RECT>) };
+        monitors.push(unsafe { *rect });
+        1
+    }
+    let _dpi = DpiScope(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) });
+    let mut monitors = Vec::<RECT>::new();
+    if unsafe { EnumDisplayMonitors(null_mut(), null(), Some(collect), (&mut monitors as *mut Vec<RECT>) as LPARAM) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let Some(mut virtual_screen) = monitors.first().copied() else {
+        return Ok(Vec::new());
+    };
+    for rect in &monitors {
+        virtual_screen.left = virtual_screen.left.min(rect.left);
+        virtual_screen.top = virtual_screen.top.min(rect.top);
+        virtual_screen.right = virtual_screen.right.max(rect.right);
+        virtual_screen.bottom = virtual_screen.bottom.max(rect.bottom);
+    }
+    let all = std::iter::once(virtual_screen).chain(monitors).map(|rect| DisplayBounds { left: rect.left, top: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top }).collect();
+    Ok(all)
 }
 
 pub fn screen(pixels: &mut [u8], x: i32, y: i32, width: u32, height: u32) -> io::Result<()> {

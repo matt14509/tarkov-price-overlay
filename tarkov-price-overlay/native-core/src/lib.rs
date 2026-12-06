@@ -1,15 +1,18 @@
 #[cfg(windows)]
-mod capture;
+pub mod capture;
+mod hazards;
+mod map_tiles;
 pub mod ocr;
-mod screenshots;
-mod tooltip;
+mod raster;
+pub mod screenshots;
+pub mod tooltip;
 
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::Mutex;
 
-use image::RgbImage;
+use image::{GrayImage, RgbImage};
 use ocr::OcrEngine;
 use serde::Serialize;
 
@@ -42,15 +45,21 @@ pub unsafe extern "C" fn dact_ocr_init(directory: *const c_char) -> *mut c_char 
 }
 
 /// # Safety
-/// `pixels` points to `length` contiguous RGB bytes for the duration of this call.
+/// `pixels` points to `length` contiguous RGB, grayscale, BGR or BGRA bytes for the duration of this call.
 #[no_mangle]
-pub unsafe extern "C" fn dact_ocr_read(pixels: *const u8, length: usize, width: u32, height: u32, scale: f32, filter_background: u32) -> *mut c_char {
+pub unsafe extern "C" fn dact_ocr_read(pixels: *const u8, length: usize, width: u32, height: u32, layout: u32, scale: f32, filter_background: u32) -> *mut c_char {
     reply(|| {
-        if pixels.is_null() || width == 0 || height == 0 || image_len(width, height, 3) != Some(length) {
+        let channels = match layout {
+            0 | 2 => 3,
+            1 => 1,
+            3 => 4,
+            _ => return Err("invalid OCR pixel layout".into()),
+        };
+        if pixels.is_null() || width == 0 || height == 0 || image_len(width, height, channels) != Some(length) {
             return Err("invalid RGB image".into());
         }
         let pixels = unsafe { std::slice::from_raw_parts(pixels, length) };
-        let image = RgbImage::from_raw(width, height, pixels.to_vec()).ok_or("invalid RGB image")?;
+        let image = if layout == 0 { RgbImage::from_raw(width, height, pixels.to_vec()).ok_or("invalid RGB image")? } else { ocr::rgb_from_screen(pixels, width, height, channels) };
         let mut engine = OCR.lock().map_err(|error| error.to_string())?;
         let engine = engine.as_mut().ok_or("native OCR has not been initialized")?;
         if filter_background == 0 {
@@ -58,6 +67,58 @@ pub unsafe extern "C" fn dact_ocr_read(pixels: *const u8, length: usize, width: 
         } else {
             engine.read_tooltip(&image, scale)
         }
+    })
+}
+
+/// # Safety
+/// `path` points to a NUL-terminated UTF-8 path for the duration of this call.
+#[no_mangle]
+pub unsafe extern "C" fn dact_exfil_image(path: *const c_char, read: u32) -> *mut c_char {
+    reply(|| {
+        if path.is_null() {
+            return Err("missing screenshot path".into());
+        }
+        let path = unsafe { CStr::from_ptr(path) }.to_str().map_err(|error| error.to_string())?;
+        let image = image::open(path).map_err(|error| error.to_string())?.into_rgb8();
+        if read == 0 {
+            return Ok(serde_json::json!(ocr::has_exfil_banner(&image)));
+        }
+        let mut engine = OCR.lock().map_err(|error| error.to_string())?;
+        let engine = engine.as_mut().ok_or("native OCR has not been initialized")?;
+        Ok(serde_json::json!(engine.read_exfil(&image)?))
+    })
+}
+
+/// # Safety
+/// `path` is a NUL-terminated UTF-8 path and `pixels` points to `length` contiguous screen bytes.
+#[no_mangle]
+pub unsafe extern "C" fn dact_save_png(path: *const c_char, pixels: *const u8, length: usize, width: u32, height: u32, channels: u32) -> *mut c_char {
+    reply(|| {
+        if path.is_null() || pixels.is_null() || width == 0 || height == 0 || !matches!(channels, 1 | 3 | 4) || image_len(width, height, channels as usize) != Some(length) {
+            return Err("invalid PNG capture buffer".into());
+        }
+        let path = unsafe { CStr::from_ptr(path) }.to_str().map_err(|error| error.to_string())?;
+        let pixels = unsafe { std::slice::from_raw_parts(pixels, length) };
+        if channels == 1 {
+            GrayImage::from_raw(width, height, pixels.to_vec()).ok_or("invalid grayscale image")?.save_with_format(path, image::ImageFormat::Png)
+        } else {
+            ocr::rgb_from_screen(pixels, width, height, channels as usize).save_with_format(path, image::ImageFormat::Png)
+        }.map_err(|error| error.to_string())
+    })
+}
+
+/// # Safety
+/// `plan` and `path` are NUL-terminated UTF-8 strings. `bytes` points to `length` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn dact_stitch_tiles(plan: *const c_char, path: *const c_char, bytes: *const u8, length: usize) -> *mut c_char {
+    reply(|| {
+        if plan.is_null() || path.is_null() || bytes.is_null() || length > 128 * 1024 * 1024 {
+            return Err("invalid map tile buffer".into());
+        }
+        let plan = serde_json::from_slice(unsafe { CStr::from_ptr(plan) }.to_bytes()).map_err(|error| error.to_string())?;
+        let path = unsafe { CStr::from_ptr(path) }.to_str().map_err(|error| error.to_string())?;
+        let tiles = unsafe { std::slice::from_raw_parts(bytes, length) };
+        map_tiles::stitch(plan, tiles, Path::new(path))
     })
 }
 
@@ -90,6 +151,18 @@ pub unsafe extern "C" fn dact_capture(pixels: *mut u8, length: usize, x: i32, y:
         let pixels = unsafe { std::slice::from_raw_parts_mut(pixels, length) };
         capture::screen(pixels, x, y, width, height).map_err(|error| error.to_string())
     })
+}
+
+#[cfg(windows)]
+#[no_mangle]
+pub extern "C" fn dact_displays() -> *mut c_char {
+    reply(|| capture::monitors().map_err(|error| error.to_string()))
+}
+
+#[cfg(windows)]
+#[no_mangle]
+pub extern "C" fn dact_cursor() -> *mut c_char {
+    reply(|| Ok(capture::cursor()))
 }
 
 /// # Safety
@@ -137,6 +210,66 @@ pub unsafe extern "C" fn dact_latest_shot(folder: *const c_char) -> *mut c_char 
         }
         let folder = unsafe { CStr::from_ptr(folder) }.to_str().map_err(|error| error.to_string())?;
         screenshots::latest(Path::new(folder)).map_err(|error| error.to_string())
+    })
+}
+
+/// # Safety
+/// `folder` points to a NUL-terminated UTF-8 directory path for the duration of this call.
+#[no_mangle]
+pub unsafe extern "C" fn dact_shot_summary(folder: *const c_char) -> *mut c_char {
+    reply(|| {
+        if folder.is_null() {
+            return Err("missing screenshot directory".into());
+        }
+        let folder = unsafe { CStr::from_ptr(folder) }.to_str().map_err(|error| error.to_string())?;
+        screenshots::summary(Path::new(folder)).map_err(|error| error.to_string())
+    })
+}
+
+/// # Safety
+/// `operation` points to a NUL-terminated UTF-8 JSON string for the duration of this call.
+#[no_mangle]
+pub unsafe extern "C" fn dact_hazards(operation: *const c_char) -> *mut c_char {
+    reply(|| {
+        if operation.is_null() {
+            return Err("missing hazard operation".into());
+        }
+        let payload = unsafe { CStr::from_ptr(operation) }.to_bytes();
+        hazards::apply(serde_json::from_slice(payload).map_err(|error| error.to_string())?)
+    })
+}
+
+/// # Safety
+/// `output` points to `length` writable bytes and `polygons` points to a NUL-terminated JSON string.
+#[no_mangle]
+pub unsafe extern "C" fn dact_raster_polygons(output: *mut u8, length: usize, width: u32, height: u32, x: f64, z: f64, polygons: *const c_char) -> *mut c_char {
+    reply(|| {
+        if output.is_null() || polygons.is_null() || image_len(width, height, 1) != Some(length) {
+            return Err("invalid hazard raster buffer".into());
+        }
+        let grid = raster::Grid::new([x, z], width, height)?;
+        let polygons: Vec<raster::Polygon> = serde_json::from_slice(unsafe { CStr::from_ptr(polygons) }.to_bytes()).map_err(|error| error.to_string())?;
+        unsafe { std::slice::from_raw_parts_mut(output, length) }.copy_from_slice(grid.polygons(&polygons).as_raw());
+        Ok(())
+    })
+}
+
+/// # Safety
+/// `pixels` points to `length` readable bytes and `hazards`, when non-null, points to a NUL-terminated JSON string.
+#[no_mangle]
+pub unsafe extern "C" fn dact_raster_areas(pixels: *const u8, length: usize, width: u32, height: u32, x: f64, z: f64, min_area: f64, hazards: *const c_char) -> *mut c_char {
+    reply(|| {
+        if pixels.is_null() || image_len(width, height, 1) != Some(length) {
+            return Err("invalid hazard raster buffer".into());
+        }
+        let grid = raster::Grid::new([x, z], width, height)?;
+        let buffer = unsafe { std::slice::from_raw_parts(pixels, length) }.iter().map(|&pixel| u8::from(pixel != 0)).collect();
+        let mask = GrayImage::from_raw(width, height, buffer).ok_or("invalid hazard raster dimensions")?;
+        if hazards.is_null() {
+            return Ok(serde_json::json!(grid.areas(&mask, min_area)));
+        }
+        let hazards: Vec<serde_json::Value> = serde_json::from_slice(unsafe { CStr::from_ptr(hazards) }.to_bytes()).map_err(|error| error.to_string())?;
+        Ok(hazards::paint_deltas(&hazards, grid, &mask))
     })
 }
 

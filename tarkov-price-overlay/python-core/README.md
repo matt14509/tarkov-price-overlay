@@ -12,6 +12,8 @@ py -3.11 -m venv .venv
 pip install -r requirements.txt
 ```
 
+테스트에서 비교용 NumPy/OpenCV가 필요한 경우 `pip install -r requirements-dev.txt`.
+
 ## 실행
 
 ```bash

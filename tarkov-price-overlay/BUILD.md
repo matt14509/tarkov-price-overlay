@@ -36,6 +36,17 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 
 산출물: `src-tauri/target/release/bundle/nsis/Tarkov Price Overlay_<version>_x64-setup.exe`
 
+## Rust HTTP development
+
+The standalone Rust server is available through the Cargo `server` feature on port `18766`. It supports catalog, manual and OCR price lookup, price alarms, hideout stations, ammo stats, and trader reset times. The desktop app still uses the Python HTTP sidecar for the remaining routes.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\prepare-native.ps1
+cargo run --locked --release --manifest-path native-core\Cargo.toml --features server --bin tarkov-server
+```
+
+The test server reads existing catalog snapshots in `%LOCALAPPDATA%\TarkovPriceOverlay\catalog` or `TPO_CATALOG_DIR`. `/catalog/active` can refresh an active catalog from the public item data feed. The production package uses Rust for screen capture, image processing, map geometry and tile assembly. NumPy, OpenCV, Pillow, and MSS are excluded from the package.
+
 ## 검증
 
 - 빌드 후 `dist-python/tarkov-server/tarkov-server.exe`를 더블클릭으로 단독 실행 → 콘솔에 startup 로그 + `[startup] warmup complete`이 떠야 정상.

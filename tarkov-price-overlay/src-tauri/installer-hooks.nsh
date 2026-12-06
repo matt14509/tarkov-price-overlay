@@ -32,7 +32,11 @@
   RMDir /r "$INSTDIR\_internal\scipy"
   RMDir /r "$INSTDIR\_internal\scipy.libs"
   RMDir /r "$INSTDIR\_internal\skimage"
-  Delete "$INSTDIR\_internal\cv2\opencv_videoio_ffmpeg*.dll"
+  RMDir /r "$INSTDIR\_internal\cv2"
+  RMDir /r "$INSTDIR\_internal\numpy"
+  RMDir /r "$INSTDIR\_internal\numpy.libs"
+  RMDir /r "$INSTDIR\_internal\PIL"
+  RMDir /r "$INSTDIR\_internal\mss"
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL

@@ -23,9 +23,7 @@ main.py 의 자가 보정이 받는다.
 """
 from __future__ import annotations
 
-import numpy as np
-
-from native_core import detect_tooltip
+from native_core import Frame, detect_tooltip
 
 
 # Operation codes of dact_tooltip in native-core/src/lib.rs.
@@ -36,31 +34,31 @@ _NOSPACE_BANNER = 3
 _ANY_LABEL = 4
 
 
-def find_panel(image: np.ndarray | None, need_border: bool = True) -> dict | None:
+def find_panel(image: Frame | None, need_border: bool = True) -> dict | None:
     if image is None or image.size == 0:
         return None
     return detect_tooltip(image, _PANEL if need_border else _LABEL_PANEL)
 
 
-def find_tooltips(image: np.ndarray | None, screen_h: int, cursor: tuple[int, int]) -> list[dict]:
+def find_tooltips(image: Frame | None, screen_h: int, cursor: tuple[int, int]) -> list[dict]:
     if image is None or image.size == 0 or screen_h <= 0:
         return []
     return detect_tooltip(image, _NEAR_CURSOR, screen_h, cursor)
 
 
-def has_tooltip(image: np.ndarray | None) -> bool:
+def has_tooltip(image: Frame | None) -> bool:
     if image is None or getattr(image, "size", 0) == 0:
         return True
     return find_panel(image, need_border=True) is not None
 
 
-def has_nospace_banner(image: np.ndarray | None) -> bool:
+def has_nospace_banner(image: Frame | None) -> bool:
     if image is None or getattr(image, "size", 0) == 0 or image.ndim < 3:
         return False
     return detect_tooltip(image, _NOSPACE_BANNER)
 
 
-def has_label(image: np.ndarray | None) -> bool:
+def has_label(image: Frame | None) -> bool:
     if image is None or getattr(image, "size", 0) == 0:
         return True
     return detect_tooltip(image, _ANY_LABEL)

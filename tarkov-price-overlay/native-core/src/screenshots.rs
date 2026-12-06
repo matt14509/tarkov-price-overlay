@@ -45,10 +45,7 @@ pub fn latest(folder: &Path) -> io::Result<Option<Screenshot>> {
         let Some(name) = name.to_str() else {
             continue;
         };
-        let Some(extension) = Path::new(name).extension().and_then(|extension| extension.to_str()) else {
-            continue;
-        };
-        if !["png", "jpg", "jpeg", "bmp"].iter().any(|suffix| extension.eq_ignore_ascii_case(suffix)) {
+        if !is_screenshot(Path::new(name)) {
             continue;
         }
         let Some(pose) = parse(name) else {
@@ -60,8 +57,42 @@ pub fn latest(folder: &Path) -> io::Result<Option<Screenshot>> {
         if latest.as_ref().is_some_and(|(previous, _)| modified <= *previous) {
             continue;
         }
-        let timestamp = modified.duration_since(UNIX_EPOCH).map(|elapsed| elapsed.as_secs_f64()).unwrap_or_else(|error| -error.duration().as_secs_f64());
-        latest = Some((modified, Screenshot { ts: timestamp, name: name.to_owned(), pose }));
+        latest = Some((modified, Screenshot { ts: epoch(modified), name: name.to_owned(), pose }));
     }
     Ok(latest.map(|(_, shot)| shot))
+}
+
+pub fn summary(folder: &Path) -> io::Result<(usize, usize, Option<f64>, Option<f64>)> {
+    let mut matched = 0;
+    let mut other = 0;
+    let mut last_matched = None;
+    let mut last_other = None;
+    if folder.is_dir() {
+        for entry in folder.read_dir()? {
+            let entry = entry?;
+            let path = entry.path();
+            if !is_screenshot(&path) {
+                continue;
+            }
+            let Ok(modified) = path.metadata().and_then(|metadata| metadata.modified()) else {
+                continue;
+            };
+            if entry.file_name().to_str().and_then(parse).is_some() {
+                matched += 1;
+                last_matched = last_matched.max(Some(modified));
+            } else {
+                other += 1;
+                last_other = last_other.max(Some(modified));
+            }
+        }
+    }
+    Ok((matched, other, last_matched.map(epoch), last_other.map(epoch)))
+}
+
+fn is_screenshot(path: &Path) -> bool {
+    path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| ["png", "jpg", "jpeg", "bmp"].iter().any(|suffix| extension.eq_ignore_ascii_case(suffix)))
+}
+
+fn epoch(timestamp: SystemTime) -> f64 {
+    timestamp.duration_since(UNIX_EPOCH).map(|elapsed| elapsed.as_secs_f64()).unwrap_or_else(|error| -error.duration().as_secs_f64())
 }

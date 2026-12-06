@@ -12,32 +12,16 @@ import time
 from pathlib import Path
 from typing import Optional
 
-import radar
+from native_core import shot_summary
 
 RECENT_OTHER_SEC = 24 * 3600  # 이 안에 좌표 없는 그림만 생겼으면 '다른 캡처 도구로 찍는 중'으로 본다
 
 
 def _shots(folder: Optional[Path]) -> tuple[int, int, Optional[float], Optional[float]]:
     """(좌표가 붙은 스크린샷 수, 좌표 없는 그림 수, 가장 최근 좌표 스크린샷 시각, 가장 최근 좌표 없는 그림 시각)"""
-    named = other = 0
-    t_named: Optional[float] = None
-    t_other: Optional[float] = None
     if not folder or not folder.is_dir():
         return 0, 0, None, None
-    for p in folder.iterdir():
-        if p.suffix.lower() not in radar.SHOT_EXT:
-            continue
-        try:
-            ts = p.stat().st_mtime
-        except OSError:
-            continue
-        if radar.SHOT_RE.match(p.name):
-            named += 1
-            t_named = ts if t_named is None or ts > t_named else t_named
-        else:
-            other += 1
-            t_other = ts if t_other is None or ts > t_other else t_other
-    return named, other, t_named, t_other
+    return shot_summary(folder)
 
 
 def check(folder_info: dict, now: Optional[float] = None) -> list[dict]:

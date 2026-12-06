@@ -25,7 +25,7 @@ from typing import Optional
 import extract_conditions
 import map_labels
 import extract_current
-from native_core import latest_shot, parse_shot_name
+from native_core import apply_hazards, exfil_banner, latest_shot, parse_shot_name, raster_areas, raster_polygons, read_exfil, stitch_tiles
 import quest_ko
 import json
 import sys
@@ -300,36 +300,6 @@ def map_at(events: list[tuple[float, str, str]], shot_ts: float,
 # 오른쪽 위의 라임 초록 띠(목록 머리·'탈출구에 머무르십시오')를 픽셀로 먼저 가려(실사진: 띠 있음 0.09+, 없음 ≤0.0013)
 # 그 사진만 영어 OCR → 이 맵 탈출구 영어 이름과 맞춘다. 탈출구 안에 서 있을 때 띠는 탈출구 하나만 보이므로 2개 이상
 # 맞았을 때만 목록으로 인정하고, 같은 레이드 안에서 여러 번 읽으면 합친다.
-EXFIL_GREEN_MIN = 0.02
-
-
-def exfil_banner(path: Path) -> bool:
-    import numpy as np
-    from PIL import Image
-
-    im = np.asarray(Image.open(path).convert("RGB"), dtype=np.int16)
-    h, w, _ = im.shape
-    c = im[: int(h * 0.25), int(w * 0.55):]
-    r, g, b = c[..., 0], c[..., 1], c[..., 2]
-    m = (g > 150) & (g - r > 25) & (g - b > 70) & (r > 90)
-    return float(m.mean()) >= EXFIL_GREEN_MIN
-
-
-def exfil_list_box(im) -> Optional[tuple[int, int]]:
-    """탈출구 목록 머리(라임 초록 띠)의 왼쪽 x·아래 y — 목록 열만 잘라 읽으려고. 띠를 못 찾으면 None."""
-    import numpy as np
-
-    a = np.asarray(im, dtype=np.int16)
-    h, w, _ = a.shape
-    x_off = int(w * 0.45)
-    top = a[: int(h * 0.25), x_off:]
-    r, g, b = top[..., 0], top[..., 1], top[..., 2]
-    ys, xs = np.nonzero((g > 150) & (g - r > 25) & (g - b > 70) & (r > 90))
-    if len(xs) < 50:
-        return None
-    return int(np.percentile(xs, 1)) + x_off, int(np.percentile(ys, 99))
-
-
 def _join_rows(res: list, tol: Optional[float] = None) -> list[str]:
     """OCR 조각을 같은 높이끼리 x 순서로 이어 한 줄로(실측: 'Primorsky Ave' / 'V-Ex' / 'Taxi' 로 나뉘어 이름이 안 맞던 것).
     같은 줄 기준은 글자 높이의 절반 — 넉넉히 잡으면 두 줄로 접힌 이름의 아랫줄('Parking')이 같은 줄로 붙어 앞에 온다(실측)."""
@@ -354,21 +324,7 @@ def _join_rows(res: list, tol: Optional[float] = None) -> list[str]:
 
 
 def read_exfil_lines(path: Path) -> list[str]:
-    """Read Cyrillic and Latin text below the exit banner, with the old crop as a fallback."""
-    import numpy as np
-    from PIL import Image
-
-    from native_core import read_rgb
-
-    im = Image.open(path).convert("RGB")
-    w, h = im.size
-    box = exfil_list_box(im)
-    if box:
-        x0, y1 = box
-        crop = im.crop((x0, y1, w, min(h, y1 + int(h * 0.45))))
-    else:
-        crop = im.crop((int(w * 0.55), 0, w, int(h * 0.5)))
-    return _join_rows(read_rgb(np.asarray(crop)))
+    return _join_rows(read_exfil(path))
 
 
 _EXFIL_TRANSIT_RE = re.compile(r"^\s*(?:переход\s*[0-9оoзб]+|transit\s*[0-9]+|지역이동\s*[0-9]+)\b", re.IGNORECASE)
@@ -2106,15 +2062,13 @@ def map_tile_png(slug: str, layer: Optional[str] = None) -> Optional[Path]:
     if f.exists() and f.stat().st_size > 1000 and time.time() - f.stat().st_mtime < _MAPIMG_TTL:
         return f
     try:
-        import io
         from concurrent.futures import ThreadPoolExecutor
+        from tempfile import NamedTemporaryFile
 
         import requests
-        from PIL import Image
         p = _tile_plan(x)
         ts, z = p["ts"], p["z"]
         (X0, X1), (Y0, Y1) = p["X"], p["Y"]
-        canvas = Image.new("RGBA", ((X1 - X0 + 1) * ts, (Y1 - Y0 + 1) * ts), (0, 0, 0, 0))
         sess = requests.Session()
         sess.headers["User-Agent"] = "tarkov-price-overlay radar"
 
@@ -2124,18 +2078,18 @@ def map_tile_png(slug: str, layer: Optional[str] = None) -> Optional[Path]:
                 r = sess.get(tpath.replace("{z}", str(z)).replace("{x}", str(tx)).replace("{y}", str(ty)), timeout=30)
                 if r.status_code != 200 or not r.content.startswith(b"\x89PNG"):
                     return xy, None  # 바깥 타일은 없다(투명으로 둔다)
-                return xy, Image.open(io.BytesIO(r.content)).convert("RGBA")
+                return xy, r.content
             except Exception:  # noqa: BLE001
                 return xy, None
-        got = 0
-        with ThreadPoolExecutor(_TILE_WORKERS) as ex:
-            for (tx, ty), im in ex.map(fetch, [(tx, ty) for tx in range(X0, X1 + 1) for ty in range(Y0, Y1 + 1)]):
-                if im is not None:
-                    canvas.paste(im.resize((ts, ts)) if im.size != (ts, ts) else im, ((tx - X0) * ts, (ty - Y0) * ts))
-                    got += 1
-        if not got:
-            raise ValueError("no tiles")
-        canvas.crop(p["crop"]).save(f, "PNG", optimize=True)
+        with NamedTemporaryFile(prefix="tile-", suffix=".png", dir=d, delete=False) as handle:
+            temporary = Path(handle.name)
+        try:
+            with sess, ThreadPoolExecutor(_TILE_WORKERS) as ex:
+                replies = ex.map(fetch, [(tx, ty) for tx in range(X0, X1 + 1) for ty in range(Y0, Y1 + 1)])
+                got = stitch_tiles(temporary, ts, p["crop"], (((tx - X0) * ts, (ty - Y0) * ts, png) for (tx, ty), png in replies if png is not None))
+            temporary.replace(f)
+        finally:
+            temporary.unlink(missing_ok=True)
         log.info(f"[radar] 타일 지도 {f.name}: z{z} 타일 {got}개")
         return f
     except Exception as e:  # noqa: BLE001 — 옛 캐시라도 있으면 그걸로
@@ -2451,78 +2405,17 @@ def apply_map_user(doc: dict, slug: str, lang: str) -> dict:
     return doc
 
 
-HZ_MERGE_TYPES = ("border", "minefield")
-HZ_MERGE_RES = 1.0   # 합칠 때 그리는 칸(m)
-# 이 안으로 붙은 같은 종류 구역은 한 영역 — 맵 밖 저격 구역은 같은 가장자리 띠를 하나로(삼림 왼쪽 띠가 3 m 로는 9조각이었음),
-# 지뢰는 너무 넓게 이으면 지뢰 없는 땅까지 덮으므로 조금만
-HZ_MERGE_GAP = {"border": 25.0, "minefield": 8.0}
-
-
 def merge_hazards(doc: dict, slug: str, lang: str) -> dict:
-    """11-30 사용자: '삼림 위험 구역에 너무 많은 글씨 — 하나로 만들어, 여러 개 겹쳐서 하지 말고'.
-    같은 종류(맵 밖 저격 구역끼리 25 m·지뢰끼리 8 m) 윤곽이 겹치거나 그 안이면 한 영역으로 합친다(윤곽 = 합친 모양, 표시·이름표 하나 —
-    자리는 영역 안 가장 깊은 곳). 사용자가 그린 빨간 박스(zone)와 20% 넘게 겹치는 맵 밖 구역은 뺀다(직접 한 작업이 우선 — 세관).
-    하나뿐인 구역은 그대로(고침 기록 키 유지). 합친 영역 키 = 'mz:종류:가장 작은 구성원 키' — 그 키로 숨김·윤곽·이름 고침 가능."""
-    hz = doc.get("hazards") or []
-    if not any(h.get("type") in HZ_MERGE_TYPES and len(h.get("outline") or []) >= 3 for h in hz):
-        return doc
-    try:
-        import cv2
-        import numpy as np
-    except Exception:  # noqa: BLE001 — 없으면 합치지 않고 그대로
-        return doc
-    R = HZ_MERGE_RES
-    zones = [h for h in hz if h.get("type") == "zone" and len(h.get("outline") or []) >= 3]
-    pa_all = ((((map_user_doc().get("maps") or {}).get(slug) or {}).get("hazards") or {}).get("patch") or {})
-    out = [h for h in hz if not (h.get("type") in HZ_MERGE_TYPES and len(h.get("outline") or []) >= 3)]
-    for t in HZ_MERGE_TYPES:
-        items = [h for h in hz if h.get("type") == t and len(h.get("outline") or []) >= 3]
-        if not items:
-            continue
-        allp = np.array([q for h in items for q in h["outline"]] + [q for z in zones for q in z["outline"]], float)
-        x0, z0 = allp.min(0) - 10
-        x1, z1 = allp.max(0) + 10
-        W, H = int((x1 - x0) / R) + 2, int((z1 - z0) / R) + 2
-        to_px = lambda ol: np.array([[(q[0] - x0) / R, (q[1] - z0) / R] for q in ol], np.int32)
-        m = np.zeros((H, W), np.uint8)
-        for h in items:
-            cv2.fillPoly(m, [to_px(h["outline"])], 1)
-        zm = np.zeros_like(m)
-        for z in zones:
-            cv2.fillPoly(zm, [to_px(z["outline"])], 1)
-        kk = int(HZ_MERGE_GAP[t] / R) | 1
-        mc = cv2.morphologyEx(m, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kk, kk)))
-        n, lab = cv2.connectedComponents(mc, connectivity=8)
-        groups: dict = {}
-        for h in items:
-            u, v = to_px(h["outline"][:1])[0]
-            groups.setdefault(int(lab[min(max(v, 0), H - 1), min(max(u, 0), W - 1)]), []).append(h)
-        for gi, mem in groups.items():
-            comp = (lab == gi).astype(np.uint8) if gi else None
-            if comp is not None and t == "border" and zones and int((comp & zm).sum()) >= 0.2 * int(comp.sum()):
-                continue  # 사용자가 그린 빨간 박스 자리
-            if comp is None or len(mem) == 1:
-                out.extend(mem)
-                continue
-            cs, _ = cv2.findContours(comp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            c = cv2.approxPolyDP(max(cs, key=cv2.contourArea), 1.5 / R, True)
-            outline = [[round(x0 + float(q[0][0]) * R, 1), round(z0 + float(q[0][1]) * R, 1)] for q in c]
-            dt = cv2.distanceTransform(comp, cv2.DIST_L2, 5)
-            vy, vx = np.unravel_index(int(dt.argmax()), dt.shape)
-            ys = [float(h["p"][1]) for h in mem if h.get("p")]
-            key = f"mz:{t}:{min(str(h.get('k') or '') for h in mem)}"
-            it = {"name": mem[0].get("name") or "", "type": t, "outline": outline, "k": key, "parts": len(mem),
-                  "p": [round(x0 + vx * R, 1), round(sorted(ys)[len(ys) // 2], 1) if ys else 0.0, round(z0 + vy * R, 1)]}
-            pa = pa_all.get(key)
-            if isinstance(pa, dict):
-                if pa.get("hide"):
-                    continue
-                if pa.get("outline") is not None:
-                    it["outline"] = [[round(float(q[0]), 1), round(float(q[1]), 1)] for q in pa["outline"]]
-                if pa.get("label") and lang == "ko":
-                    it["name"] = str(pa["label"])[:60]
-            out.append(it)
-    doc["hazards"] = out
+    patches = ((((map_user_doc().get("maps") or {}).get(slug) or {}).get("hazards") or {}).get("patch") or {})
+    return _apply_hazards(doc, "merge", patches=patches, lang=lang)
+
+
+def _apply_hazards(doc: dict, operation: str, **options) -> dict:
+    if doc.get("hazards") or operation == "paint":
+        hazards = doc.get("hazards") or []
+        originals = {item["k"]: item for item in hazards if item.get("k")}
+        results = apply_hazards(operation, hazards, **options)
+        doc["hazards"] = [originals[item["k"]] if item.get("k") in originals and originals[item["k"]] == item else item for item in results]
     return doc
 
 
@@ -2532,7 +2425,6 @@ HZ_UNIFY_TYPES = ("border", "minefield", "zone")
 # 그 결과 위에 얹는다: 덧칠한 곳(add)은 더하고 지운 곳(erase)은 뺀다. 기존 편집을 고치면 그대로 반영되고 칠한 차이는 그 위에 남는다.
 # {maps: {맵: {saved, add: [{outline: [[x, z]…], holes: […]}], erase: [같은 모양]}}}
 _PAINT: dict = {}
-PAINT_MARK_MIN_M2 = 300.0  # 이보다 작은 조각은 영역만(지뢰 아이콘·이름표 없음)
 
 
 def hazard_paint_doc() -> dict:
@@ -2556,342 +2448,40 @@ PAINT_OFF = False  # 지도 QA 서버가 '칠하기 전(기존 편집까지만 �
 
 
 def _rings_mask(areas: list, x0: float, z0: float, W: int, H: int):
-    """영역들(바깥 윤곽 + 구멍)을 1 m 칸 판에 칠한 것(0/1)."""
-    import cv2
-    import numpy as np
-    m = np.zeros((H, W), np.uint8)
-    for a in areas:
-        pts = [np.round(np.array(r, float) - [x0, z0]).astype(np.int32) for r in [a.get("outline") or []] + list(a.get("holes") or []) if len(r) >= 3]
-        if pts:
-            one = np.zeros((H, W), np.uint8)
-            cv2.fillPoly(one, pts, 1)  # 한 번에 넣으면 구멍은 비워진다(짝홀 규칙)
-            m |= one
-    return m
+    return raster_polygons(areas, x0, z0, W, H)
 
 
-def mask_to_areas(m, x0: float, z0: float, min_px: int = 12) -> list:
-    """1 m 칸 판(0/1) → 영역 목록 [{outline, holes, at(가장 깊은 곳), area(㎡)}], 넓은 것부터."""
-    import cv2
-    import numpy as np
-    cs, hier = cv2.findContours(m, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
-    ring = lambda c: [[round(float(x0) + float(q[0][0]), 1), round(float(z0) + float(q[0][1]), 1)] for q in cv2.approxPolyDP(c, 0.7, True)]
-    out = []
-    for i, c in enumerate(cs):
-        if hier[0][i][3] >= 0 or cv2.contourArea(c) < min_px:
-            continue
-        ol = ring(c)
-        if len(ol) < 3:
-            continue
-        holes = []
-        j = hier[0][i][2]
-        while j >= 0:
-            if cv2.contourArea(cs[j]) >= min_px and len(ring(cs[j])) >= 3:
-                holes.append(ring(cs[j]))
-            j = hier[0][j][0]
-        piece = np.zeros_like(m)
-        cv2.drawContours(piece, cs, i, 1, -1)
-        piece &= m
-        dt = cv2.distanceTransform(piece, cv2.DIST_L2, 5)
-        vy, vx = np.unravel_index(int(dt.argmax()), dt.shape)
-        out.append({"outline": ol, "holes": holes, "at": [round(float(x0) + float(vx), 1), round(float(z0) + float(vy), 1)], "area": int(piece.sum())})
-    out.sort(key=lambda a: -a["area"])
-    return out
+def mask_to_areas(mask, x0: float, z0: float, min_px: int = 12) -> list:
+    return raster_areas(mask, x0, z0, min_px)
 
 
 def paint_deltas(doc: dict, mask, x0: float, z0: float) -> dict:
-    """칠한 판(최종으로 보이길 바라는 모양)과 칠하기 전 문서(doc)의 차이 → {add: 덧칠한 곳, erase: 지운 곳}. 지도 QA 서버가 저장할 때 쓴다."""
-    import cv2
-    import numpy as np
-    H, W = mask.shape
-    comp = _rings_mask([h for h in doc.get("hazards") or [] if h.get("type") in HZ_UNIFY_TYPES and len(h.get("outline") or []) >= 3], x0, z0, W, H)
-    k = np.ones((2, 2), np.uint8)  # 윤곽을 칸으로 옮길 때 생기는 한 칸짜리 테두리 차이는 버린다
-    add = cv2.morphologyEx(((mask > 0) & (comp == 0)).astype(np.uint8), cv2.MORPH_OPEN, k)
-    er = cv2.morphologyEx(((mask == 0) & (comp > 0)).astype(np.uint8), cv2.MORPH_OPEN, k)
-    strip = lambda L: [{"outline": a["outline"], "holes": a["holes"]} for a in L]
-    return {"add": strip(mask_to_areas(add, x0, z0, 4)), "erase": strip(mask_to_areas(er, x0, z0, 4))}
+    return raster_areas(mask, x0, z0, 4, hazards=doc.get("hazards") or [])
 
 
 def apply_hazard_paint(doc: dict, slug: str) -> dict:
-    """붓으로 덧칠한 곳(add)·지운 곳(erase)을 계산·편집한 위험 영역 위에 얹는다. 덧칠·지우개가 닿은 영역만 다시 만들고(칠한 표시 paint),
-    닿지 않은 영역은 종류·표시까지 그대로 둔다. 저격수·로그 같은 점 표시는 건드리지 않는다."""
     if PAINT_OFF:
         return doc
-    ent = hazard_paint_doc().get(slug)
-    if not isinstance(ent, dict):
+    entry = hazard_paint_doc().get(slug)
+    if not isinstance(entry, dict):
         return doc
-    add = [a for a in ent.get("add") or [] if isinstance(a, dict) and len(a.get("outline") or []) >= 3]
-    er = [a for a in ent.get("erase") or [] if isinstance(a, dict) and len(a.get("outline") or []) >= 3]
-    if not add and not er:
+    add = [area for area in entry.get("add") or [] if isinstance(area, dict) and len(area.get("outline") or []) >= 3]
+    erase = [area for area in entry.get("erase") or [] if isinstance(area, dict) and len(area.get("outline") or []) >= 3]
+    if not add and not erase:
         return doc
-    try:
-        import cv2
-        import numpy as np
-    except Exception:  # noqa: BLE001 — 없으면 그대로
-        return doc
-    hz = doc.get("hazards") or []
-    areas = [h for h in hz if h.get("type") in HZ_UNIFY_TYPES and len(h.get("outline") or []) >= 3]
-    allp = np.array([q for a in areas + add + er for q in a["outline"]], float)
-    x0, z0 = np.floor(allp.min(0)) - 5
-    x1, z1 = np.ceil(allp.max(0)) + 5
-    W, H = int(x1 - x0) + 1, int(z1 - z0) + 1
-    am, em = _rings_mask(add, x0, z0, W, H), _rings_mask(er, x0, z0, W, H)
-    touch = cv2.dilate(am, np.ones((3, 3), np.uint8)) | em
-    comp = am.copy()
-    hit = []
-    for h in areas:
-        m = _rings_mask([h], x0, z0, W, H)
-        if (m & touch).any():
-            comp |= m
-            hit.append(h)
-    comp &= 1 - em
-    src = hit or areas
-    name = next((h.get("name") for h in src if h.get("type") == "minefield" and h.get("name")), "") or next((h.get("name") for h in src if h.get("name")), "")
-    ys = sorted(float(h["p"][1]) for h in src if h.get("p") and len(h["p"]) >= 3)
-    y = ys[len(ys) // 2] if ys else 0.0
-    kind = "minefield" if not hit or any(h.get("type") == "minefield" or "minefield" in (h.get("kinds") or []) for h in hit) else str(hit[0].get("type"))
-    new = []
-    for i, a in enumerate(mask_to_areas(comp, x0, z0)):
-        it = {"name": name, "type": kind, "outline": a["outline"], "holes": a["holes"], "k": f"paint:{i}", "paint": True, "p": [a["at"][0], y, a["at"][1]]}
-        if a["area"] < PAINT_MARK_MIN_M2:
-            it["nomark"] = True
-        new.append(it)
-    ids = {id(h) for h in hit}
-    doc["hazards"] = [h for h in hz if id(h) not in ids] + new
-    return doc
-
-
-HZ_UNIFY_GAP = 3.0  # 이만큼(m) 안으로 붙어 있으면 한 영역으로 본다
+    return _apply_hazards(doc, "paint", add=add, erase=erase)
 
 
 def unify_hazards(doc: dict) -> dict:
-    """12-04 사용자(삼림 스크린샷): '왜 이렇게 겹친 게 많아? 위험 구역은 무조건 하나로'. merge_hazards 는 같은 종류끼리만 합쳐서
-    맵 밖 저격 구역·지뢰·빨간 박스가 같은 자리에 겹쳐 그려졌다(삼림 왼쪽 띠). 종류와 상관없이 겹치거나 맞닿은(HZ_UNIFY_GAP) 위험 영역은
-    한 영역으로 합친다 — 윤곽 = 합친 모양, 표시 하나(영역 안 가장 깊은 곳), 종류 = 지뢰가 섞였으면 지뢰·아니면 맵 밖(kinds 에 원래 종류들). 혼자 떨어진 영역은 그대로.
-    지도 그림 경계 맞춤(fit_hazards_to_map) 뒤에 부른다. QA 편집용 문서(QA_RAW_HAZARDS)는 부르지 않는다."""
-    hz = doc.get("hazards") or []
-    areas = [h for h in hz if h.get("type") in HZ_UNIFY_TYPES and len(h.get("outline") or []) >= 3]
-    if len(areas) < 2:
-        return doc
-    try:
-        import cv2
-        import numpy as np
-    except Exception:  # noqa: BLE001 — 없으면 그대로
-        return doc
-    R = HZ_MERGE_RES
-    allp = np.array([q for h in areas for q in h["outline"]], float)
-    x0, z0 = allp.min(0) - 10
-    x1, z1 = allp.max(0) + 10
-    W, H = int((x1 - x0) / R) + 2, int((z1 - z0) / R) + 2
-    to_px = lambda ol: np.array([[(q[0] - x0) / R, (q[1] - z0) / R] for q in ol], np.int32)
-    masks = []
-    union = np.zeros((H, W), np.uint8)
-    for h in areas:
-        m = np.zeros((H, W), np.uint8)
-        cv2.fillPoly(m, [to_px(h["outline"])], 1)
-        masks.append(m)
-        union |= m
-    kk = int(HZ_UNIFY_GAP / R) | 1
-    joined = cv2.dilate(union, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kk + 2, kk + 2)))
-    _n, lab = cv2.connectedComponents(joined, connectivity=8)
-    groups: dict = {}
-    for h, m in zip(areas, masks):
-        ids = lab[m > 0]
-        if ids.size == 0:
-            continue
-        groups.setdefault(int(np.bincount(ids).argmax()), []).append((h, m))
-    drop = set()
-    add = []
-    for mem in groups.values():
-        if len(mem) < 2:
-            continue
-        comp = np.zeros((H, W), np.uint8)
-        for _h, m in mem:
-            comp |= m
-        comp = cv2.morphologyEx(comp, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kk + 2, kk + 2)))
-        cs, _ = cv2.findContours(comp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        if not cs:
-            continue
-        c = cv2.approxPolyDP(max(cs, key=cv2.contourArea), 1.5 / R, True)
-        if len(c) < 3:
-            continue
-        big = max(mem, key=lambda hm: int(hm[1].sum()))[0]
-        dt = cv2.distanceTransform(comp, cv2.DIST_L2, 5)
-        vy, vx = np.unravel_index(int(dt.argmax()), dt.shape)
-        ys = [float(h["p"][1]) for h, _m in mem if h.get("p") and len(h["p"]) >= 3]
-        kinds = sorted({str(h.get("type")) for h, _m in mem} | {k for h, _m in mem for k in (h.get("kinds") or [])})
-        kind = "minefield" if "minefield" in kinds else "border" if "border" in kinds else "zone"  # 지뢰가 섞였으면 지뢰로(표시·개수 유지)
-        name = next((h.get("name") for h, _m in sorted(mem, key=lambda hm: -int(hm[1].sum())) if h.get("type") == kind and h.get("name")), "") or ""
-        add.append({"name": name, "type": kind, "k": "mu:" + min(str(h.get("k") or "") for h, _m in mem), "parts": sum(int(h.get("parts") or 1) for h, _m in mem),
-                    "kinds": kinds,
-                    "outline": [[round(x0 + float(q[0][0]) * R, 1), round(z0 + float(q[0][1]) * R, 1)] for q in c],
-                    "p": [round(x0 + vx * R, 1), round(sorted(ys)[len(ys) // 2], 1) if ys else 0.0, round(z0 + vy * R, 1)]})
-        drop.update(id(h) for h, _m in mem)
-    if add:
-        doc["hazards"] = [h for h in hz if id(h) not in drop] + add
-    return doc
+    return _apply_hazards(doc, "unify")
 
 
-HZ_FIT_TYPES = ("border", "minefield")
-# 11-30 사용자(삼림): '맵 밖 위험 지역 중 지도 그림 밖이면 지도까지 다 빨간색으로 — 튀어나간 건 들어가게 하고 모자란 건 채우고'.
-# 구역과 지도 그림 끝 사이 틈이 이보다 좁으면(m) 끝까지 채운다. 지뢰는 좁게(지뢰 없는 땅을 덮지 않게).
-HZ_FIT_GAP = {"border": 40.0, "minefield": 30.0}
-HZ_FIT_MIN_M2 = 25.0  # 그림 안에 남는 게 이보다 작으면(거의 다 그림 밖) 뺀다
-HZ_FIT_MIN_HALF = 5.0  # 잘라 낸 뒤 이보다 얇으면(반폭, m) 그림 안쪽으로 넓혀 최소 10 m 띠로 — 가장자리 실선처럼 안 보이게
-_MAP_LIMIT: dict = {}
-
-
-def _map_limit(slug: str):
-    """지도 그림 경계(hazard_border.json limits — 그림에서 어둡지 않은 땅 자리, 게임 좌표 다각형) → (1 m 칸 마스크, x0, z0). 없으면 None."""
-    if slug in _MAP_LIMIT:
-        return _MAP_LIMIT[slug]
-    res = None
-    polys = [p for p in ((hazard_border_doc().get("limits") or {}).get(slug) or []) if len(p) >= 3]
-    if polys:
-        try:
-            import cv2
-            import numpy as np
-            a = np.array([q for p in polys for q in p], float)
-            x0, z0 = a.min(0) - 10
-            x1, z1 = a.max(0) + 10
-            m = np.zeros((int(z1 - z0) + 1, int(x1 - x0) + 1), np.uint8)
-            cv2.fillPoly(m, [np.round(np.array(p, float) - [x0, z0]).astype(np.int32) for p in polys], 1)
-            res = (m, float(x0), float(z0))
-        except Exception as e:  # noqa: BLE001 — 없으면 맞추지 않고 그대로
-            log.warning(f"[radar] 지도 그림 경계 읽기 실패({slug}): {e}")
-    _MAP_LIMIT[slug] = res
-    return res
+def _map_limits(slug: str) -> list:
+    return [ring for ring in ((hazard_border_doc().get("limits") or {}).get(slug) or []) if len(ring) >= 3]
 
 
 def fit_hazards_to_map(doc: dict, slug: str) -> dict:
-    """맵 밖 저격 구역·지뢰 구역을 지도 그림에 맞춘다(11-30 사용자, 삼림) — 그림 밖(어두운 곳)으로 튀어나간 부분은 잘라 내고,
-    구역과 그림 끝 사이 틈이 HZ_FIT_GAP 보다 좁으면 그림 끝까지 채운다(맵 밖은 끝까지 다 위험). 잘라 내고 실선처럼 얇게 남거나
-    통째로 그림 밖(끝에서 HZ_FIT_GAP 안)인 구역은 그 자리 그림 가장자리에 10 m 띠로 들여놓고, 더 먼 것은 뺀다.
-    표시 자리(p)는 맞춘 영역 안 가장 깊은 곳. 1 m 칸으로 그려 계산. 그림 경계(limits)가 없는 맵·사용자 빨간 박스는 그대로."""
-    hz = doc.get("hazards") or []
-    if not any(h.get("type") in HZ_FIT_TYPES and len(h.get("outline") or []) >= 3 for h in hz):
-        return doc
-    lim = _map_limit(slug)
-    if lim is None:
-        return doc
-    import cv2
-    import numpy as np
-    L, x0, z0 = lim
-    H, W = L.shape
-    out = []
-    for h in hz:
-        t = h.get("type")
-        ol = h.get("outline") or []
-        if t not in HZ_FIT_TYPES or len(ol) < 3:
-            out.append(h)
-            continue
-        gap = HZ_FIT_GAP[t]
-        pts = np.array([[float(q[0]) - x0, float(q[1]) - z0] for q in ol])
-        pad = int(gap) + 4
-        u0, v0 = (np.floor(pts.min(0)) - pad).astype(int)
-        u1, v1 = (np.ceil(pts.max(0)) + pad).astype(int)
-        win = np.zeros((v1 - v0 + 1, u1 - u0 + 1), np.uint8)  # 그림 땅 자리(창이 경계 마스크 밖이면 그림 밖)
-        a0, b0, a1, b1 = max(u0, 0), max(v0, 0), min(u1 + 1, W), min(v1 + 1, H)
-        if a0 < a1 and b0 < b1:
-            win[b0 - v0:b1 - v0, a0 - u0:a1 - u0] = L[b0:b1, a0:a1]
-        zm = np.zeros_like(win)
-        cv2.fillPoly(zm, [np.round(pts - [u0, v0]).astype(np.int32)], 1)
-        core = zm & win
-        ell = lambda d: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(d) | 1, int(d) | 1))
-        near = cv2.dilate(zm, ell(2 * gap))  # 구역에서 gap 안
-        if not (near & (1 - win)).any():
-            out.append(h)  # 그림 끝에서 먼 구역(맵 안쪽 지뢰 줄 등)은 손대지 않음
-            continue
-        clipped = int(core.sum()) < 0.95 * int(zm.sum())
-        if int(core.sum()) >= HZ_FIT_MIN_M2:
-            # 그림 밖과 구역 사이 좁은 틈 메움 — 구역에서 gap 안에서만(도시 맵 가장자리 홈을 따라 길게 번지지 않게)
-            cl = cv2.morphologyEx(zm | (1 - win), cv2.MORPH_CLOSE, ell(gap)) & win & near
-            _, lab = cv2.connectedComponents(cl, connectivity=8)
-            keep = np.unique(lab[core > 0])
-            reg = np.isin(lab, keep[keep > 0]).astype(np.uint8)
-        else:  # 통째로 그림 밖 — 그림 끝에서 gap 안이면 그 자리 가장자리 띠로 들여놓고, 더 멀면 뺀다
-            edge = (cv2.distanceTransform(win, cv2.DIST_L2, 5) <= 2 * HZ_FIT_MIN_HALF).astype(np.uint8)
-            dz = cv2.distanceTransform(1 - zm, cv2.DIST_L2, 5)  # 구역에서 떨어진 거리 — 그림까지 닿는 만큼 + 띠 두께만 넓힘(가장자리를 따라 길게 늘지 않게)
-            reach = float(dz[win > 0].min()) + 2 * HZ_FIT_MIN_HALF if (win > 0).any() else 0.0
-            reg = (dz <= reach).astype(np.uint8) & win & edge
-            if int(reg.sum()) < HZ_FIT_MIN_M2:
-                continue
-        cs, _ = cv2.findContours(reg, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        c = max(cs, key=cv2.contourArea) if cs else None
-        hw = cv2.contourArea(c) / max(cv2.arcLength(c, True), 1.0) if c is not None else 0.0  # 평균 반폭(띠면 넓이/둘레 ≈ 폭/2)
-        if c is not None and clipped and hw < HZ_FIT_MIN_HALF:  # 거의 다 그림 밖이라 가장자리에 실선처럼만 남음 → 그림 안쪽으로 넓혀 최소 두께로
-            reg = cv2.dilate(reg, ell(2 * (2 * (HZ_FIT_MIN_HALF - hw)) + 1)) & win
-            cs, _ = cv2.findContours(reg, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            c = max(cs, key=cv2.contourArea) if cs else None
-        c = cv2.approxPolyDP(c, 1.0, True) if c is not None else None
-        if c is None or len(c) < 3:
-            out.append(h)
-            continue
-        fill = np.zeros_like(reg)
-        cv2.drawContours(fill, [c], -1, 1, -1)
-        dt = cv2.distanceTransform(fill, cv2.DIST_L2, 5)
-        vy, vx = np.unravel_index(int(dt.argmax()), dt.shape)
-        it = dict(h)
-        it["outline"] = [[round(x0 + u0 + float(q[0][0]), 1), round(z0 + v0 + float(q[0][1]), 1)] for q in c]
-        it["p"] = [round(x0 + u0 + float(vx), 1), (h.get("p") or [0, 0.0, 0])[1], round(z0 + v0 + float(vy), 1)]
-        out.append(it)
-    doc["hazards"] = _rejoin_fitted(out, L, x0, z0)
-    return doc
-
-
-def _rejoin_fitted(hz: list, L, x0: float, z0: float) -> list:
-    """그림 끝까지 채우면서 넓어진 같은 종류 구역이 다시 겹치거나 HZ_MERGE_GAP 안으로 붙으면 한 영역으로(12-01 업데이트 세션 QA:
-    해안선 지뢰 두 개가 겹친 채 따로 남음 — 합칠 땐 8 m 넘게 떨어져 있었는데 둘 다 그림 끝으로 채워지며 겹침).
-    키는 merge_hazards 와 같은 식('mz:종류:가장 작은 구성원 키'), 표시 자리는 합친 영역 안 가장 깊은 곳. 영역은 그림 안으로 자름."""
-    import cv2
-    import numpy as np
-    H, W = L.shape
-    for t in HZ_FIT_TYPES:
-        items = [h for h in hz if h.get("type") == t and len(h.get("outline") or []) >= 3]
-        if len(items) < 2:
-            continue
-        masks = []
-        for h in items:
-            m = np.zeros((H, W), np.uint8)
-            cv2.fillPoly(m, [np.round(np.array([[float(q[0]) - x0, float(q[1]) - z0] for q in h["outline"]])).astype(np.int32)], 1)
-            masks.append(m)
-        uni = np.zeros((H, W), np.uint8)
-        for m in masks:
-            uni |= m
-        kk = int(HZ_MERGE_GAP[t] / HZ_MERGE_RES) | 1
-        mc = cv2.morphologyEx(uni, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kk, kk))) & (uni | L)
-        _, lab = cv2.connectedComponents(mc, connectivity=8)
-        groups: dict = {}
-        for h, m in zip(items, masks):
-            ids = lab[m > 0]
-            ids = ids[ids > 0]
-            g = int(np.bincount(ids).argmax()) if ids.size else 0
-            groups.setdefault(g, []).append(h)
-        if all(g == 0 or len(mem) == 1 for g, mem in groups.items()):
-            continue
-        drop = set()
-        new = []
-        for g, mem in groups.items():
-            if g == 0 or len(mem) < 2:
-                continue
-            comp = (lab == g).astype(np.uint8)
-            cs, _ = cv2.findContours(comp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            c = cv2.approxPolyDP(max(cs, key=cv2.contourArea), 1.0, True)
-            if len(c) < 3:
-                continue
-            fill = np.zeros_like(comp)
-            cv2.drawContours(fill, [c], -1, 1, -1)
-            vy, vx = np.unravel_index(int(cv2.distanceTransform(fill, cv2.DIST_L2, 5).argmax()), fill.shape)
-            pre = f"mz:{t}:"
-            base = [str(h.get("k") or "") for h in mem]
-            base = [k[len(pre):] if k.startswith(pre) else k for k in base]
-            ys = sorted(float(h["p"][1]) for h in mem if h.get("p"))
-            new.append({"name": mem[0].get("name") or "", "type": t, "k": f"{pre}{min(base)}",
-                        "parts": sum(int(h.get("parts") or 1) for h in mem),
-                        "outline": [[round(x0 + float(q[0][0]), 1), round(z0 + float(q[0][1]), 1)] for q in c],
-                        "p": [round(x0 + float(vx), 1), round(ys[len(ys) // 2], 1) if ys else 0.0, round(z0 + float(vy), 1)]})
-            drop.update(id(h) for h in mem)
-        hz = [h for h in hz if id(h) not in drop] + new
-    return hz
+    return _apply_hazards(doc, "fit", limits=_map_limits(slug))
 
 
 def fallback_names(doc: dict, lang: str) -> dict:
@@ -2913,89 +2503,15 @@ def fallback_names(doc: dict, lang: str) -> dict:
 
 # 12-04 사용자(삼림 USEC 캠프 스크린샷 + 다른 지도 도구 그림): '전체가 빨개 보여서 들어갈 수 없는 공간처럼 보인다 — 가장자리 띠처럼'.
 # 게임 자료의 캠프 둘레 위험 상자는 50~100 m 짜리라 합치면 걸어 다니는 캠프 안까지 덮는다. 여기 적은 구역(게임 좌표 x0,z0,x1,z1) 안에서는
-# 위험 영역을 지도 그림 가장자리에서 HZ_RIM_M 안쪽까지만 남긴다(가장자리 띠). 구역 밖은 그대로. 다른 곳도 같은 지적이 나오면 여기에 보탠다.
-HZ_RIM_M = 10.0
+# 위험 영역을 지도 그림 가장자리에서 10 m 안쪽까지만 남긴다(가장자리 띠). 구역 밖은 그대로. 다른 곳도 같은 지적이 나오면 여기에 보탠다.
 HZ_RIM_BOXES = {"woods": [(-775.0, 15.0, -585.0, 235.0)]}  # USEC 캠프(기차 차량 기지) 본체만 — 본토와 잇는 입구 목(x -585~-537)은 전부 지뢰라 그대로 둔다(12-05 사용자)
 
 
 def rim_hazards(doc: dict, slug: str) -> dict:
-    """HZ_RIM_BOXES 구역 안의 위험 영역을 가장자리 띠로 줄인다. 띠가 고리가 되면(안에 구멍) 좁은 틈을 내 한 윤곽으로 그릴 수 있게 한다.
-    줄인 뒤 여러 조각이 되면 조각마다 영역 하나(표시는 가장 큰 조각에만). 그림 경계 자료가 없으면 그대로."""
     boxes = HZ_RIM_BOXES.get(slug)
-    lim = _map_limit(slug) if boxes else None
-    if not boxes or lim is None:
+    if not boxes:
         return doc
-    try:
-        import cv2
-        import numpy as np
-    except Exception:  # noqa: BLE001
-        return doc
-    L, x0, z0 = lim
-    H, W = L.shape
-    # 바깥 테두리만 본다 — 그림 경계 자료는 '어둡지 않은 땅'이라 캠프 안 어두운 바닥(건물 자리)이 구멍으로 나 있어,
-    # 그대로 쓰면 구멍 둘레까지 가장자리로 쳐 캠프 안이 다시 다 칠해진다
-    solid = np.zeros_like(L)
-    cv2.fillPoly(solid, [c for c in cv2.findContours(L, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]], 1)
-    inner = cv2.distanceTransform(solid, cv2.DIST_L2, 5)  # 그림 안쪽 칸마다 바깥 가장자리까지 거리(m)
-    rim = ((solid > 0) & (inner <= HZ_RIM_M)).astype(np.uint8)
-    near = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * int(HZ_RIM_M) + 1, 2 * int(HZ_RIM_M) + 1))
-    out = []
-    for h in doc.get("hazards") or []:
-        ol = h.get("outline") or []
-        if h.get("type") not in HZ_FIT_TYPES or len(ol) < 3:
-            out.append(h)
-            continue
-        m = np.zeros((H, W), np.uint8)
-        cv2.fillPoly(m, [np.round(np.array(ol, float) - [x0, z0]).astype(np.int32)], 1)
-        new = m.copy()
-        hit = False
-        for bx0, bz0, bx1, bz1 in boxes:
-            u0, u1 = max(0, int(bx0 - x0)), min(W, int(bx1 - x0) + 1)
-            v0, v1 = max(0, int(bz0 - z0)), min(H, int(bz1 - z0) + 1)
-            if u1 <= u0 or v1 <= v0 or not m[v0:v1, u0:u1].any():
-                continue
-            hit = True
-            # 위험 영역 근처의 바깥 테두리 띠(영역이 어두운 바닥에서 끊겨 있어도 띠는 이어지게 영역을 조금 넓혀서 겹침)
-            new[v0:v1, u0:u1] = cv2.dilate(m, near)[v0:v1, u0:u1] & rim[v0:v1, u0:u1]
-        if not hit:
-            out.append(h)
-            continue
-        new = cv2.morphologyEx(new, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
-        cs, hier = cv2.findContours(new, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
-        if hier is not None:  # 고리(구멍)는 구멍에서 바깥으로 2 칸 틈을 내 한 윤곽으로
-            for i, c in enumerate(cs):
-                if hier[0][i][3] < 0:
-                    continue
-                mo = cv2.moments(c)
-                if not mo["m00"]:
-                    continue
-                cx, cy = int(mo["m10"] / mo["m00"]), int(mo["m01"] / mo["m00"])
-                u = cx
-                while u < W and not new[cy, u]:
-                    u += 1
-                while u < W and new[cy, u]:
-                    new[max(0, cy - 1):cy + 1, u] = 0
-                    u += 1
-            cs, _ = cv2.findContours(new, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        cs = sorted([c for c in cs if cv2.contourArea(c) >= HZ_FIT_MIN_M2], key=cv2.contourArea, reverse=True)
-        for n, c in enumerate(cs):
-            a = cv2.approxPolyDP(c, 1.0, True)
-            if len(a) < 3:
-                continue
-            piece = np.zeros((H, W), np.uint8)
-            cv2.fillPoly(piece, [c], 1)
-            piece &= new
-            dt = cv2.distanceTransform(piece, cv2.DIST_L2, 5)
-            vy, vx = np.unravel_index(int(dt.argmax()), dt.shape)
-            it = dict(h)
-            it.update({"outline": [[round(x0 + float(q[0][0]), 1), round(z0 + float(q[0][1]), 1)] for q in a],
-                       "p": [round(x0 + float(vx), 1), (h.get("p") or [0, 0.0, 0])[1], round(z0 + float(vy), 1)],
-                       "k": str(h.get("k") or "") + (f"#r{n}" if n else "")})
-            if n:
-                it["nomark"] = True  # 표시(아이콘·이름표)는 가장 큰 조각에만
-            out.append(it)
-    doc["hazards"] = out
-    return doc
+    return _apply_hazards(doc, "rim", limits=_map_limits(slug), boxes=boxes)
 
 
 def _fit_then_unify(doc: dict, slug: str) -> dict:

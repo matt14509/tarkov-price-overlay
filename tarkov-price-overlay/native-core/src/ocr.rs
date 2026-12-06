@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use image::{imageops, RgbImage};
+use image::{imageops, Rgb, RgbImage};
 use ort::session::Session;
 use ort::value::Tensor;
 use regex::{Regex, RegexSet};
@@ -77,6 +77,16 @@ impl OcrEngine {
         Ok(if kept.is_empty() { rejected } else { kept })
     }
 
+    pub fn read_exfil(&mut self, image: &RgbImage) -> Result<Vec<TextRegion>, String> {
+        let (width, height) = image.dimensions();
+        let (left, top, bottom) = match exfil_list_box(image) {
+            Some((x, y)) => (x, y, height.min(y + (height as f64 * 0.45) as u32)),
+            None => ((width as f64 * 0.55) as u32, 0, height / 2),
+        };
+        let crop = imageops::crop_imm(image, left, top, width - left, bottom - top).to_image();
+        self.read(&crop, 1.5)
+    }
+
     fn detect(&mut self, image: &RgbImage, scale: f32) -> Result<Vec<Bounds>, String> {
         let (width, height) = image.dimensions();
         let scale = scale.clamp(1.0, 3.0).min(DETECTOR_LIMIT / width.max(height) as f32);
@@ -127,6 +137,58 @@ impl OcrEngine {
         }
         Ok(decode_text(scores, classes, &self.alphabet))
     }
+}
+
+pub fn rgb_from_screen(pixels: &[u8], width: u32, height: u32, channels: usize) -> RgbImage {
+    RgbImage::from_fn(width, height, |x, y| {
+        let offset = (y as usize * width as usize + x as usize) * channels;
+        if channels == 1 {
+            Rgb([pixels[offset]; 3])
+        } else {
+            Rgb([pixels[offset + 2], pixels[offset + 1], pixels[offset]])
+        }
+    })
+}
+
+fn is_banner_pixel(pixel: &Rgb<u8>) -> bool {
+    let [red, green, blue] = pixel.0.map(i16::from);
+    green > 150 && green - red > 25 && green - blue > 70 && red > 90
+}
+
+pub fn has_exfil_banner(image: &RgbImage) -> bool {
+    let (width, height) = image.dimensions();
+    let left = (width as f64 * 0.55) as u32;
+    let rows = height / 4;
+    let pixels = (0..rows).flat_map(|y| (left..width).map(move |x| image.get_pixel(x, y)));
+    let green = pixels.filter(|pixel| is_banner_pixel(pixel)).count();
+    rows != 0 && width > left && green as f64 >= 0.02 * f64::from(width - left) * f64::from(rows)
+}
+
+fn exfil_list_box(image: &RgbImage) -> Option<(u32, u32)> {
+    let (width, height) = image.dimensions();
+    let left = (width as f64 * 0.45) as u32;
+    let mut xs = Vec::new();
+    let mut ys = Vec::new();
+    for y in 0..height / 4 {
+        for x in left..width {
+            if is_banner_pixel(image.get_pixel(x, y)) {
+                xs.push(x);
+                ys.push(y);
+            }
+        }
+    }
+    if xs.len() < 50 {
+        return None;
+    }
+    xs.sort_unstable();
+    Some((percentile(&xs, 1), percentile(&ys, 99)))
+}
+
+fn percentile(sorted: &[u32], percent: usize) -> u32 {
+    let position = (sorted.len() - 1) * percent;
+    let lower = sorted[position / 100];
+    let upper = sorted[position.div_ceil(100)];
+    lower + (upper - lower) * (position % 100) as u32 / 100
 }
 
 pub fn price_or_status(text: &str) -> bool {

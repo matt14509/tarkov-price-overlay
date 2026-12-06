@@ -51,13 +51,12 @@ import time
 import threading
 from contextlib import asynccontextmanager
 
-import mss
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from capture import capture_region
-from native_core import warmup_ocr
+from capture import capture_region, monitors
+from native_core import as_frame, cursor, warmup_ocr
 from ocr import (
     is_price_or_status_line,
     recognize_text_fragments,
@@ -810,23 +809,14 @@ def diagnostics() -> dict:
 
 @app.get("/debug/screen")
 def debug_screen() -> dict:
-    with mss.mss() as sct:
-        monitors = sct.monitors
-    return {"dpi_status": DPI_STATUS, "monitors": monitors}
+    return {"dpi_status": DPI_STATUS, "monitors": monitors()}
 
 
 def _get_cursor_pos_winapi() -> tuple[int, int] | None:
     if sys.platform != "win32":
         return None
-    import ctypes
-
-    class POINT(ctypes.Structure):
-        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
-
-    pt = POINT()
-    if ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
-        return pt.x, pt.y
-    return None
+    position = cursor()
+    return tuple(position) if position is not None else None
 
 
 def _clamp_to_monitor(
@@ -834,36 +824,34 @@ def _clamp_to_monitor(
 ) -> tuple[int, int, int, int]:
     """Keep capture inside the monitor that contains the cursor - prevents
     bleeding into a second monitor (e.g. the dev console) at screen edges."""
-    with mss.mss() as sct:
-        monitors = sct.monitors[1:]  # index 0 is the virtual all-monitors bbox
-        for i, m in enumerate(monitors, start=1):
-            mx, my, mw, mh = m["left"], m["top"], m["width"], m["height"]
-            if mx <= cursor_x < mx + mw and my <= cursor_y < my + mh:
-                ox, oy, ow, oh = x, y, width, height
-                width = min(width, mw)
-                height = min(height, mh)
-                x = max(mx, min(x, mx + mw - width))
-                y = max(my, min(y, my + mh - height))
-                print(
-                    f"[clamp] cursor=({cursor_x},{cursor_y}) -> monitor#{i} "
-                    f"[{mx},{my} {mw}x{mh}]; in=({ox},{oy} {ow}x{oh}) "
-                    f"out=({x},{y} {width}x{height})"
-                )
-                return x, y, width, height
-        print(
-            f"[clamp] WARN: cursor=({cursor_x},{cursor_y}) is outside every "
-            f"monitor in mss list. monitors={monitors}"
-        )
+    displays = monitors()[1:]  # index 0 is the virtual desktop
+    for i, m in enumerate(displays, start=1):
+        mx, my, mw, mh = m["left"], m["top"], m["width"], m["height"]
+        if mx <= cursor_x < mx + mw and my <= cursor_y < my + mh:
+            ox, oy, ow, oh = x, y, width, height
+            width = min(width, mw)
+            height = min(height, mh)
+            x = max(mx, min(x, mx + mw - width))
+            y = max(my, min(y, my + mh - height))
+            print(
+                f"[clamp] cursor=({cursor_x},{cursor_y}) -> monitor#{i} "
+                f"[{mx},{my} {mw}x{mh}]; in=({ox},{oy} {ow}x{oh}) "
+                f"out=({x},{y} {width}x{height})"
+            )
+            return x, y, width, height
+    print(
+        f"[clamp] WARN: cursor=({cursor_x},{cursor_y}) is outside every "
+        f"monitor. monitors={displays}"
+    )
     return x, y, width, height
 
 
 def _cursor_monitor_wh(cursor_x: int, cursor_y: int) -> tuple[int, int] | None:
     """커서가 있는 모니터의 (가로, 세로) — 통계용(LookupResponse.mon). 못 찾으면 None."""
     try:
-        with mss.mss() as sct:
-            for m in sct.monitors[1:]:
-                if m["left"] <= cursor_x < m["left"] + m["width"] and m["top"] <= cursor_y < m["top"] + m["height"]:
-                    return int(m["width"]), int(m["height"])
+        for m in monitors()[1:]:
+            if m["left"] <= cursor_x < m["left"] + m["width"] and m["top"] <= cursor_y < m["top"] + m["height"]:
+                return int(m["width"]), int(m["height"])
     except Exception:
         pass
     return None
@@ -881,15 +869,14 @@ def _monitor_center_box(
     the primary capture box (above the cursor) and the ground box (below it),
     so no cursor-relative attempt ever catches it. Returns None if the cursor
     isn't on any known monitor."""
-    with mss.mss() as sct:
-        for m in sct.monitors[1:]:
-            mx, my, mw, mh = m["left"], m["top"], m["width"], m["height"]
-            if mx <= cursor_x < mx + mw and my <= cursor_y < my + mh:
-                w = min(width, mw)
-                h = min(height, mh)
-                x = mx + mw // 2 - w // 2
-                y = my + mh // 2 - h // 2
-                return x, y, w, h
+    for m in monitors()[1:]:
+        mx, my, mw, mh = m["left"], m["top"], m["width"], m["height"]
+        if mx <= cursor_x < mx + mw and my <= cursor_y < my + mh:
+            w = min(width, mw)
+            h = min(height, mh)
+            x = mx + mw // 2 - w // 2
+            y = my + mh // 2 - h // 2
+            return x, y, w, h
     return None
 
 
@@ -937,10 +924,8 @@ def _diag_save(label: str, x: int, y: int, w: int, h: int, image, fragments: lis
         import json as _json
         import time as _time
         from datetime import datetime as _dt
-        from PIL import Image as _Image
         name = f"{_dt.now().strftime('%Y%m%d-%H%M%S-%f')[:-3]}_{label}"
-        arr = image[:, :, :3][:, :, ::-1] if getattr(image, "ndim", 0) == 3 and image.shape[-1] >= 3 else image
-        _Image.fromarray(arr).save(d / f"{name}.png")
+        as_frame(image).save_png(d / f"{name}.png")
         rec = {"ts": round(_time.time(), 3), "file": f"{name}.png", "label": label, "region": [x, y, w, h],
                "lang": lang, "game_mode": game_mode, "fragments": fragments, "text": text,
                "matched": price.get("name"), "item_id": price.get("id") or price.get("item_id"),
@@ -1515,12 +1500,11 @@ def _foreground_window_mode(cursor_x: int, cursor_y: int) -> str | None:
         rect = wintypes.RECT()
         if not hwnd or not ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect)):
             return None
-        with mss.mss() as sct:
-            for m in sct.monitors[1:]:
-                if m["left"] <= cursor_x < m["left"] + m["width"] and m["top"] <= cursor_y < m["top"] + m["height"]:
-                    full = (rect.left <= m["left"] and rect.top <= m["top"]
-                            and rect.right >= m["left"] + m["width"] and rect.bottom >= m["top"] + m["height"])
-                    return "full" if full else "win"
+        for m in monitors()[1:]:
+            if m["left"] <= cursor_x < m["left"] + m["width"] and m["top"] <= cursor_y < m["top"] + m["height"]:
+                full = (rect.left <= m["left"] and rect.top <= m["top"]
+                        and rect.right >= m["left"] + m["width"] and rect.bottom >= m["top"] + m["height"])
+                return "full" if full else "win"
     except Exception:  # noqa: BLE001
         pass
     return None
@@ -1563,7 +1547,7 @@ def _scan_for_tooltip(
             info.update(dx=px - cursor_x, dy=py - cursor_y, w=p["w"], h=p["h"])
             return text, price, info
     # 실패 원인 통계(11-19): 넓은 캡처가 새까만지, 게임이 창 모드인지
-    info["blk"] = int(wide is not None and wide.size > 0 and int(wide[..., :3].max()) < 8)
+    info["blk"] = int(wide is not None and as_frame(wide).nearly_black())
     wm = _foreground_window_mode(cursor_x, cursor_y)
     if wm:
         info["wm"] = wm
@@ -1667,14 +1651,14 @@ def _lookup_impl(req: CaptureRequest) -> LookupResponse:
         return _build_response(req.override_text, price, game_mode, lang=req.lang)
 
     # Prefer the WinAPI-measured cursor (Python is per-monitor DPI aware,
-    # so it shares a coordinate space with mss). Fall back to the value the
+    # so it shares the coordinate space used by the monitor and capture APIs). Fall back to the value the
     # frontend sent if WinAPI fails for any reason.
     cursor_x = winapi_cursor[0] if winapi_cursor else req.cursor_x
     cursor_y = winapi_cursor[1] if winapi_cursor else req.cursor_y
 
     # Re-derive primary/mirror/ground capture origins from the trusted cursor
     # position plus the offsets the frontend chose, so they match the same coord
-    # system as mss.monitors. (Otherwise DPI mismatch can place us on the wrong
+    # system as monitor coordinates. (Otherwise DPI mismatch can place us on the wrong
     # screen.)
     if winapi_cursor and req.cursor_x is not None and req.cursor_y is not None:
         offset_x = req.x - req.cursor_x

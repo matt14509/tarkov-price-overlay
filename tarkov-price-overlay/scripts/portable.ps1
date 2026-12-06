@@ -34,7 +34,7 @@ foreach ($p in @($mainExe, $serverExe, $serverPkg, "$internalDir\native\dact_nat
     }
 }
 
-foreach ($obsolete in @('torch', 'torchvision', 'easyocr', 'models\easyocr')) {
+foreach ($obsolete in @('torch', 'torchvision', 'easyocr', 'models\easyocr', 'numpy', 'numpy.libs', 'cv2', 'PIL', 'mss')) {
     if (Test-Path -LiteralPath (Join-Path $internalDir $obsolete)) {
         throw "Old OCR files are still staged in $obsolete. Run scripts\build.ps1 -ForcePython."
     }

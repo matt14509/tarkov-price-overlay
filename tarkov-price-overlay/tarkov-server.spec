@@ -18,7 +18,6 @@ binaries = [(str(native_assets / name), "native") for name in (
     "onnxruntime_providers_shared.dll",
 )]
 hiddenimports = [
-    "cv2",
     "uvicorn.workers",
     "uvicorn.protocols.http.auto",
     "uvicorn.protocols.http.h11_impl",
@@ -43,13 +42,10 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["easyocr", "torch", "torchvision", "scipy", "skimage"],
+    excludes=["PIL", "mss", "cv2", "numpy", "easyocr", "torch", "torchvision", "scipy", "skimage"],
     noarchive=False,
     optimize=0,
 )
-
-# OpenCV is used for still-image operations. Its optional video I/O plugin is unused.
-a.binaries = [entry for entry in a.binaries if not entry[0].replace("\\", "/").lower().startswith("cv2/opencv_videoio_ffmpeg")]
 
 pyz = PYZ(a.pure)
 
