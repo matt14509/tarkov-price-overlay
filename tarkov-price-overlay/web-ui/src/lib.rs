@@ -44,6 +44,8 @@ mod overlay_frame;
 mod panels;
 #[cfg(target_arch = "wasm32")]
 mod party_panel;
+#[cfg(any(target_arch = "wasm32", test))]
+mod party_quests;
 #[cfg(target_arch = "wasm32")]
 mod plan_overlay;
 #[cfg(target_arch = "wasm32")]

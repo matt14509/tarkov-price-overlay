@@ -13,6 +13,13 @@ struct MapAge {
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
+struct DocumentsToggle {
+    active: bool,
+    label: String,
+    hint: String,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Toolbar {
     t: Text,
@@ -23,6 +30,7 @@ pub struct Toolbar {
     scale: Option<f64>,
     age: Option<MapAge>,
     shot: Option<Status>,
+    documents: Option<DocumentsToggle>,
     credit: Option<String>,
     floor: Option<String>,
     raid_left: Option<f64>,
@@ -42,6 +50,15 @@ pub fn MapToolbar(props: &Props<Toolbar>) -> Html {
     html! {
         <>
             <div class="radar-maptools">
+                if let Some(documents) = &props.data.documents {
+                    <button type="button" class={classes!("radar-document-toggle", documents.active.then_some("on"))}
+                        aria-pressed={documents.active.to_string()} title={documents.hint.clone()} aria-label={documents.hint.clone()}
+                        onclick={click("documents")} onpointerdown={stop_pointer_down.clone()}
+                        ondblclick={stop_double_click.clone()} data-tool="bp-document-spawns">
+                        { icon("M4 2.5h5.5l3 3V13.5H4zM9.5 2.5v3h3M6 8h4.5M6 10.5h4.5") }
+                        { &documents.label }
+                    </button>
+                }
                 if let Some(shot) = &props.data.shot {
                     { shot_button(&shot_view(Some(shot), t), click("shot"), Some("auto-shot-compact")) }
                 }

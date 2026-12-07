@@ -2,7 +2,7 @@ use gloo_timers::callback::{Interval, Timeout};
 use js_sys::{Date, Promise};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen_futures::{spawn_local, JsFuture};
-use web_sys::HtmlInputElement;
+use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::panels::{act, emit, label, Props};
@@ -33,6 +33,25 @@ struct Badge {
 
 #[derive(Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct QuestSharingData {
+    can_export: bool,
+    mode: String,
+    show: bool,
+    shares: Vec<QuestShare>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+struct QuestShare {
+    id: String,
+    name: String,
+    color: String,
+    map: String,
+    mode: String,
+    count: usize,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Room {
     t: crate::panels::Text,
     name: String,
@@ -45,6 +64,7 @@ pub struct Room {
     friends: Vec<Member>,
     maps: Vec<MapName>,
     map_id: Option<String>,
+    quests: Option<QuestSharingData>,
 }
 
 #[derive(Clone, Serialize)]
@@ -59,6 +79,11 @@ enum Action {
     Copy,
     Resume,
     Share { enabled: bool },
+    ShowQuests { enabled: bool },
+    ExportQuests,
+    CopyQuests { code: String },
+    ImportQuests { code: String },
+    RemoveQuests { id: String },
 }
 
 #[derive(Clone, PartialEq)]
@@ -218,6 +243,10 @@ pub fn PartyPanel(props: &Props<Room>) -> Html {
                     <div class="party-note">{ label(t, "partyNoMembers") }</div>
                 }
                 {for room.friends.iter().map(|member| member_row(props, member, &edit, *clock))}
+                if let Some(quests) = &room.quests {
+                    <QuestSharing key={format!("{code}/{}/{}", room.map_id.as_deref().unwrap_or_default(), quests.mode)}
+                        data={room.clone()} action={props.action.clone()} />
+                }
             } else {
                 <div class="party-row">
                     { button(props, Action::Create, "partyCreate") }
@@ -233,6 +262,116 @@ pub fn PartyPanel(props: &Props<Room>) -> Html {
             }
             <div class="party-note">{ label(t, "partyNote") }</div>
         </div>
+    }
+}
+
+#[function_component]
+fn QuestSharing(props: &Props<Room>) -> Html {
+    let exported = use_state(String::new);
+    let received = use_state(String::new);
+    let feedback = use_state(|| None::<(&'static str, bool)>);
+    let t = &props.data.t;
+    let Some(quests) = &props.data.quests else {
+        return Html::default();
+    };
+    let connected = props.data.status == "on";
+
+    let export = {
+        let callback = props.action.clone();
+        let exported = exported.clone();
+        let feedback = feedback.clone();
+        Callback::from(move |_| {
+            let code = act(&callback, Action::ExportQuests).ok().and_then(|value| value.as_string());
+            feedback.set(code.is_none().then_some(("partyQuestExportError", true)));
+            exported.set(code.unwrap_or_default());
+        })
+    };
+    let copy = {
+        let callback = props.action.clone();
+        let exported = exported.clone();
+        let feedback = feedback.clone();
+        Callback::from(move |_| {
+            let result = act(&callback, Action::CopyQuests { code: (*exported).clone() });
+            let feedback = feedback.clone();
+            spawn_local(async move {
+                let ok = if let Ok(result) = result {
+                    JsFuture::from(Promise::resolve(&result)).await.ok().and_then(|value| value.as_bool()) == Some(true)
+                } else {
+                    false
+                };
+                feedback.set(Some(if ok { ("partyQuestCopied", false) } else { ("partyQuestCopyError", true) }));
+            });
+        })
+    };
+    let paste = {
+        let received = received.clone();
+        Callback::from(move |event: InputEvent| received.set(event.target_unchecked_into::<HtmlTextAreaElement>().value()))
+    };
+    let import = {
+        let callback = props.action.clone();
+        let received = received.clone();
+        let feedback = feedback.clone();
+        Callback::from(move |_| {
+            let result = act(&callback, Action::ImportQuests { code: (*received).clone() }).ok().and_then(|value| value.as_string());
+            let (key, warning) = match result.as_deref() {
+                Some("ok") => {
+                    received.set(String::new());
+                    ("partyQuestImported", false)
+                }
+                Some("wrong_room") => ("partyQuestWrongRoom", true),
+                Some("unknown_member") => ("partyQuestUnknownMember", true),
+                Some("older") => ("partyQuestOlder", true),
+                _ => ("partyQuestInvalid", true),
+            };
+            feedback.set(Some((key, warning)));
+        })
+    };
+    let show = {
+        let callback = props.action.clone();
+        Callback::from(move |event: Event| emit(&callback, Action::ShowQuests { enabled: event.target_unchecked_into::<HtmlInputElement>().checked() }))
+    };
+    html! {
+        <details class="party-quests">
+            <summary>{ label(t, "partyQuestTitle") }</summary>
+            <div class="party-quests-body">
+                <p class="party-note">{ label(t, "partyQuestHint") }</p>
+                <label class="radar-chk"><input type="checkbox" checked={quests.show} onchange={show} />{ " " }{ label(t, "partyQuestShow") }</label>
+                <div class="party-row">
+                    <button type="button" disabled={!quests.can_export} onclick={export}>{ label(t, "partyQuestExport") }</button>
+                    if !exported.is_empty() {
+                        <button type="button" onclick={copy}>{ label(t, "partyQuestCopy") }</button>
+                    }
+                </div>
+                if connected && !quests.can_export {
+                    <span class="party-note">{ label(t, "partyQuestNeedsMap") }</span>
+                }
+                if !exported.is_empty() {
+                    <textarea rows="2" readonly={true} value={(*exported).clone()} aria-label={label(t, "partyQuestExport")} />
+                }
+                <textarea rows="2" value={(*received).clone()} oninput={paste} maxlength={crate::party_quests::MAX_CODE_BYTES.to_string()}
+                    aria-label={label(t, "partyQuestPaste")} placeholder={label(t, "partyQuestPaste")} />
+                <div class="party-row">
+                    <button type="button" disabled={!connected || received.trim().is_empty()} onclick={import}>{ label(t, "partyQuestImport") }</button>
+                    <span role="status" class={feedback.filter(|(_, warning)| *warning).map_or("party-note", |_| "party-warn")}>
+                        { feedback.map(|(key, _)| label(t, key)) }
+                    </span>
+                </div>
+                {for quests.shares.iter().map(|share| {
+                    let mode = match share.mode.as_str() {
+                        "pve" => "PvE",
+                        "pvp-season" => "PvP Seasonal",
+                        _ => "PvP",
+                    };
+                    html! {
+                        <div class="party-row" key={share.id.clone()}>
+                            <span class="party-quest-dot" style={format!("background: {}", badge_color(&share.color))} />
+                            <span>{ format!("{} · {} · {} · {}", share.name, share.map, mode, share.count) }</span>
+                            { button(props, Action::RemoveQuests { id: share.id.clone() }, "partyQuestRemove") }
+                        </div>
+                    }
+                })}
+            </div>
+        </details>
     }
 }
 

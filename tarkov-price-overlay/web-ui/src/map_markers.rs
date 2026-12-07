@@ -39,6 +39,15 @@ struct Friend {
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
+struct PartyQuest {
+    x: f64,
+    y: f64,
+    color: String,
+    other: bool,
+    target: Pick,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Arrow {
     key: String,
@@ -65,6 +74,8 @@ pub struct Markers {
     #[serde(default)]
     documents: Vec<Document>,
     quests: Vec<Quest>,
+    #[serde(default, rename = "partyQuests")]
+    party_quests: Vec<PartyQuest>,
     friends: Vec<Friend>,
     player: Option<Player>,
 }
@@ -78,6 +89,8 @@ struct Pick {
     floor: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     document: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    party_quest: Option<String>,
 }
 
 fn quest_color(story: bool) -> &'static str {
@@ -115,6 +128,15 @@ pub fn MapMarkers(props: &Props<Markers>) -> Html {
                     if let Some(floor) = &quest.floor {
                         <text x={(quest.x + 7.0).to_string()} y={(quest.y - 5.0).to_string()} class="radar-qfloor">{ floor }</text>
                     }
+                </g>
+            })}
+            {for props.data.party_quests.iter().map(|quest| html! {
+                <g key={format!("party-{}", quest.target.party_quest.as_deref().unwrap_or_default())} class="radar-party-quest"
+                    transform={format!("translate({} {})", quest.x, quest.y)}
+                    opacity={if quest.other { "0.35" } else { "1" }} onclick={pick(&quest.target)}>
+                    <title>{ &quest.target.name }</title>
+                    <path d="M0-9 L9 0 0 9 -9 0Z" fill="none" stroke="#000" stroke-width="4.5" pointer-events="stroke" />
+                    <path d="M0-9 L9 0 0 9 -9 0Z" fill="none" stroke={quest.color.clone()} stroke-width="2.5" pointer-events="none" />
                 </g>
             })}
             {for props.data.friends.iter().map(|friend| html! {

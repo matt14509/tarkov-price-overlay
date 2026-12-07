@@ -9,7 +9,7 @@ import { RadarMap, loadJson, LAYER_KEY, DEFAULT_LAYERS } from "./RadarMap";
 import { SetupCheck, SafetyNote } from "./SetupCheck";
 import type { Layers } from "./RadarMap";
 import { Icon } from "./Icon";
-import { type useParty, type Friend, defaultPartyName } from "./party";
+import { type useParty, type Friend, type PartyMapQuests, defaultPartyName, partyQuestsForMap } from "./party";
 import { currentWebUi, panelStrings, WasmPanel } from "./WasmPanel";
 import { stat } from "./statBus";
 import type { AutoShotStatus } from "./autoShot";
@@ -194,6 +194,7 @@ type Props = {
   dragRegion?: boolean; // 미니맵 옮기기 손잡이를 창 끌기 영역으로(고정 모드면 false)
   onMiniClose?: () => void; // 나란히 보기와 함께 띄운 미니맵 창(MiniWindow.tsx) — '펼치기' 대신 ✕(큰 지도는 이미 옆에 있다)
   party?: PartyApi; // 파티 방(친구 위치 공유) — 없으면 버튼도 없음
+  companionQuests?: PartyMapQuests[];
   autoShot?: AutoShotStatus | null;
   onToggleAutoShot?: () => void;
 };
@@ -204,7 +205,7 @@ const FIXED_KEY = "tarkov.radar.fixed"; // "1" = 지도 고정(내 화살표가 
 // 11-07 레이드 진영 자동: 이 레이드(raid_ts)에 칩을 이미 맞췄는가 — 지도를 다시 열면 패널이 새로 만들어지므로 모듈에 둔다
 let sideAppliedFor: string | null = null;
 
-export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onPickMap, onClose, size, onSize, width = 0, onWidth, fill, highlightKey, story, onPickStory, mini, onMini, miniSize = RADAR_MINI_DEFAULT, onMiniSize, mapAlpha = 100, onMapAlpha, textScale = 100, onTextScale, dragRegion, party, onMiniClose, autoShot, onToggleAutoShot }: Props) {
+export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onPickMap, onClose, size, onSize, width = 0, onWidth, fill, highlightKey, story, onPickStory, mini, onMini, miniSize = RADAR_MINI_DEFAULT, onMiniSize, mapAlpha = 100, onMapAlpha, textScale = 100, onTextScale, dragRegion, party, companionQuests, onMiniClose, autoShot, onToggleAutoShot }: Props) {
   const [showParty, setShowParty] = useState(false);
   const [showHelp, setShowHelp] = useState(false); // 지도 사용법 — 나란히에선 파티 창과 같은 자리에 떠서 하나를 열면 다른 하나를 닫는다(12-04)
   // 11-11 파티 창을 열면 그 창이 다 보이게 카드를 필요한 만큼만 스크롤(작은 창·안내 상자가 있으면 아래가 걸쳤다 — 실측 32px).
@@ -333,6 +334,8 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
   // 이 맵에 있는 친구(위치가 있는 사람만) — 지도에 그린다. 다른 맵 친구는 파티 패널 목록에만
   const mapId = data?.map?.id ?? null;
   const friendsHere: Friend[] = party && mapId ? party.friends.filter((f) => f.map === mapId && f.x != null) : [];
+  const questMode = data?.quest_mode ?? data?.setting_mode ?? "regular";
+  const partyQuests = party?.showQuests ? partyQuestsForMap(party.questShares, mapId, questMode) : companionQuests;
   const [fixed, setFixed] = useState<boolean>(() => localStorage.getItem(FIXED_KEY) !== "0");
   const [bigMe, setBigMe] = useState<boolean>(() => localStorage.getItem(BIGME_KEY) === "1");
   // 표시 필터(PMC 탈출구·트랜짓·퀘스트 + 스캐브는 showScav) — 지도 칩과 목록이 한 상태를 쓴다
@@ -449,7 +452,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
     return (
       <div className="radar radar-mini" style={{ width: miniSize }}>
         {ready && (
-          <RadarMap data={data!} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} hiddenQuests={hiddenSet} arrowFocusIds={arrowFocusIds} onToggleArrowFocus={toggleArrowFocus} onClearArrowFocus={clearArrowFocus} size={miniSize} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mini mapAlpha={mapAlpha / 100} friends={friendsHere} />
+          <RadarMap data={data!} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} hiddenQuests={hiddenSet} arrowFocusIds={arrowFocusIds} onToggleArrowFocus={toggleArrowFocus} onClearArrowFocus={clearArrowFocus} size={miniSize} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mini mapAlpha={mapAlpha / 100} friends={friendsHere} partyQuests={partyQuests} />
         )}
         <WasmPanel name="mini-controls" data={{
           t: panelStrings(t, ["radarMini"]), size: miniSize, min: RADAR_MINI_MIN, max: RADAR_MINI_MAX,
@@ -569,7 +572,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
           )}
           {withBtns && sideBtns}
         </div>
-        {party && showParty && <PartyPanel party={party} t={t} maps={data.maps} mapId={mapId} />}
+        {party && showParty && <PartyPanel party={party} t={t} data={data} hidden={hiddenSet} />}
       </>
   );
   const toolbar = toolbarOf(false); // 지도가 있는 화면 — 버튼은 도구 줄에
@@ -669,7 +672,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
       {fill ? (
         <div className={`radar-maprow${leftW != null ? " capw" : ""}`}>
           <div className="radar-leftcol" style={leftW != null ? { flex: "0 0 auto", width: leftW } : undefined}>
-            <RadarMap data={data} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} hiddenQuests={hiddenSet} arrowFocusIds={arrowFocusIds} onToggleArrowFocus={toggleArrowFocus} onClearArrowFocus={clearArrowFocus} size={wideSize} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mapAlpha={mapAlpha / 100} friends={friendsHere}
+            <RadarMap data={data} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} hiddenQuests={hiddenSet} arrowFocusIds={arrowFocusIds} onToggleArrowFocus={toggleArrowFocus} onClearArrowFocus={clearArrowFocus} size={wideSize} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mapAlpha={mapAlpha / 100} friends={friendsHere} partyQuests={partyQuests}
               onSize={pickWideCap} sizeRange={[WIDE_MAP_CAP_MIN, fitSize ?? wideSize]} onWidth={pickWideCapW} widthRange={[WIDE_MAP_CAPW_MIN, fitW ?? WIDE_MAP_CAPW_MIN]} onSizeReset={resetWideMap} extraTools={sideBtns}
               hideBottom={hideBottom} onToggleBottom={() => togglePanel(setHideBottom, true)}
               hideSide={hideSide} onToggleSide={() => togglePanel(setHideSide, false)}
@@ -691,7 +694,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
         </div>
       ) : (
         <>
-          <RadarMap data={data} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} hiddenQuests={hiddenSet} arrowFocusIds={arrowFocusIds} onToggleArrowFocus={toggleArrowFocus} onClearArrowFocus={clearArrowFocus} size={size} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mapAlpha={mapAlpha / 100} friends={friendsHere}
+          <RadarMap data={data} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} hiddenQuests={hiddenSet} arrowFocusIds={arrowFocusIds} onToggleArrowFocus={toggleArrowFocus} onClearArrowFocus={clearArrowFocus} size={size} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mapAlpha={mapAlpha / 100} friends={friendsHere} partyQuests={partyQuests}
             onSize={(px) => { const v = Math.max(RADAR_SIZE_MIN, Math.min(RADAR_SIZE_MAX, px)); if (v !== size) onSize(v); }} sizeRange={[RADAR_SIZE_MIN, RADAR_SIZE_MAX]}
             width={width || undefined} widthRange={[RADAR_WIDTH_MIN, RADAR_WIDTH_MAX]}
             onWidth={onWidth ? (px) => { const v = Math.max(RADAR_WIDTH_MIN, Math.min(RADAR_WIDTH_MAX, px)); if (v !== width) onWidth(v); } : undefined}
@@ -719,12 +722,19 @@ function error(data: RadarState, t: Strings) {
 
 type PartyAction =
   | { kind: "name"; value: string }
-  | { kind: "apply_name" | "create" | "leave" | "copy" | "resume" }
+  | { kind: "apply_name" | "create" | "leave" | "copy" | "resume" | "export_quests" }
   | { kind: "join"; code: string }
   | { kind: "alias"; id: string; value: string }
-  | { kind: "share"; enabled: boolean };
+  | { kind: "share" | "show_quests"; enabled: boolean }
+  | { kind: "copy_quests" | "import_quests"; code: string }
+  | { kind: "remove_quests"; id: string };
 
-function PartyPanel({ party, t, maps, mapId }: { party: PartyApi; t: Strings; maps: { id: string; name: string }[]; mapId: string | null }) {
+function PartyPanel({ party, t, data, hidden }: { party: PartyApi; t: Strings; data: RadarState; hidden: Set<string> }) {
+  const maps = data.maps;
+  const mapId = data.map?.id ?? null;
+  const mode = data.quest_mode ?? data.setting_mode ?? "regular";
+  const canExport = Boolean(mapId && !data.light && !data.error && data.active_quests != null && party.me && party.status === "on");
+  const copy = (code: string) => navigator.clipboard?.writeText(code).then(() => true, () => false) ?? false;
   function handle(event: PartyAction) {
     switch (event.kind) {
       case "name": return party.setName(event.value);
@@ -735,12 +745,36 @@ function PartyPanel({ party, t, maps, mapId }: { party: PartyApi; t: Strings; ma
       case "resume": return party.resume();
       case "share": return party.setShare(event.enabled);
       case "alias": return party.setAlias(event.id, event.value);
-      case "copy": return party.code && navigator.clipboard ? navigator.clipboard.writeText(party.code).then(() => true, () => false) : false;
+      case "copy": return party.code ? copy(party.code) : false;
+      case "show_quests": return party.setShowQuests(event.enabled);
+      case "remove_quests": return party.removeQuests(event.id);
+      case "copy_quests": return copy(event.code);
+      case "export_quests": {
+        if (!canExport || !mapId || !party.code || !party.me) return;
+        const goals = data.targets.flatMap(({ kind, stale, task, name, objective, x, y, z }) => {
+          if (kind !== "quest" || stale || hidden.has(task ?? name) || x == null || z == null) return [];
+          const p: [number, number, number] = [x, y ?? 0, z];
+          if (!p.every(Number.isFinite)) return [];
+          return [{ name: name.replace(/\s+/g, " ").trim(), objective: objective?.replace(/\s+/g, " ").trim() ?? "", p }];
+        });
+        return currentWebUi()?.encode_party_quests({ room: party.code, mid: party.me.mid, map: mapId, mode, at: Date.now(), goals });
+      }
+      case "import_quests": {
+        const snapshot = currentWebUi()?.decode_party_quests(event.code);
+        if (!snapshot || (snapshot.map !== mapId && !maps.some((map) => map.id === snapshot.map))) return "invalid";
+        return party.importQuests(snapshot);
+      }
     }
   }
 
   return <WasmPanel name="party" data={{
     t: panelStrings(t, ["party", "radarAgo"]), maps, mapId, defaultName: defaultPartyName(),
     name: party.name, code: party.code, status: party.status, pauseWhy: party.pauseWhy, share: party.share, me: party.me, friends: party.friends,
+    quests: {
+      canExport, mode, show: party.showQuests,
+      shares: party.questShares.map(({ id, name, color, map, mode, goals }) => ({
+        id, name, color, map: maps.find((entry) => entry.id === map)?.name ?? map, mode, count: goals.length,
+      })),
+    },
   }} onAction={handle} />;
 }

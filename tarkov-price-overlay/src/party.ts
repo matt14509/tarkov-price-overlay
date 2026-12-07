@@ -1,7 +1,7 @@
 // 지도 '파티 방' — 친구끼리 스크린샷 위치 공유(11-05). 중계 = Cloudflare Workers + Durable Objects(ops/party-worker).
 // 게임 메모리는 읽지 않는다: 각자 게임에서 스크린샷을 찍을 때(radar.py 가 파일명 좌표를 읽은 순간) 그 위치만 방으로 보낸다.
 // 웹소켓은 WebView 에서 바로 연다(사이드카·Rust 변경 없음). 프로토콜은 ops/party-worker/README.md.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { partyIdentQuery } from "./buildIdent";
 
 export const PARTY_URL = "wss://aquapado-party.aquapado.workers.dev"; // localStorage tarkov.party.url 로 바꿀 수 있다(로컬 시험용)
@@ -57,6 +57,22 @@ export type Friend = {
   rx?: number; // 내가 받은 시각(ms) — 반짝임용
 };
 
+export type PartyQuestGoal = { name: string; objective?: string; p: [number, number, number] };
+export type PartyQuestSnapshot = {
+  room: string;
+  mid: string;
+  map: string;
+  mode: string;
+  at: number;
+  goals: PartyQuestGoal[];
+};
+type PartyQuestShare = PartyQuestSnapshot & { id: string; name: string; color: string };
+export type PartyMapQuests = Pick<PartyQuestShare, "name" | "color" | "goals">;
+export function partyQuestsForMap(shares: PartyQuestShare[], map: string | null, mode: string): PartyMapQuests[] {
+  return shares.filter((share) => share.map === map && share.mode === mode)
+    .map(({ name, color, goals }) => ({ name, color, goals }));
+}
+
 const rand = (n: number) => Array.from({ length: n }, () => PARTY_ALPHABET[Math.floor(Math.random() * PARTY_ALPHABET.length)]).join("");
 export const newPartyCode = () => rand(6);
 export const normCode = (s: string) => s.toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 6);
@@ -96,6 +112,8 @@ export function useParty({ onCount, onHello }: Opts = {}) {
   const [status, setStatus] = useState<PartyStatus>("off");
   const [me, setMe] = useState<{ mid: string; color: string } | null>(null);
   const [friends, setFriends] = useState<Friend[]>([]);
+  const [questShares, setQuestShares] = useState<PartyQuestShare[]>([]);
+  const [showQuests, setShowQuests] = useState(true);
   const [pauseWhy, setPauseWhy] = useState<PartyPauseWhy | null>(null);
   const failRef = useRef(0); // 연속 실패(1분 넘게 산 연결이 나오면 0)
   const activeRef = useRef(Date.now()); // 마지막 활동 — 위치 보내기·받기·참가·다시 연결
@@ -176,6 +194,7 @@ export function useParty({ onCount, onHello }: Opts = {}) {
           codeRef.current = null;
           setCode(null);
           set(K.code, null);
+          setQuestShares([]);
         }
         return;
       }
@@ -282,6 +301,7 @@ export function useParty({ onCount, onHello }: Opts = {}) {
       set(K.code, c);
       set(K.at, String(Date.now()));
       setFriends([]);
+      setQuestShares([]);
       cbRef.current.onCount?.(created ? "pc" : "pj");
       retryRef.current = 0;
       failRef.current = 0;
@@ -300,6 +320,7 @@ export function useParty({ onCount, onHello }: Opts = {}) {
     setPauseWhy(null);
     setMe(null);
     setFriends([]);
+    setQuestShares([]);
     set(K.code, null);
     set(K.at, null);
   }, []);
@@ -405,8 +426,33 @@ export function useParty({ onCount, onHello }: Opts = {}) {
     };
   }, [connect]);
 
-  const shown = friends.map((f) => (aliases[f.mid] ? { ...f, name: aliases[f.mid], orig: f.name } : f));
-  return { code, name, setName, applyName, share, setShare, status, pauseWhy, resume, me, friends: shown, setAlias, create, join, leave, sendPos };
+  const shown = useMemo(
+    () => friends.map((f) => (aliases[f.mid] ? { ...f, name: aliases[f.mid], orig: f.name } : f)),
+    [friends, aliases],
+  );
+  const importQuests = (snapshot: PartyQuestSnapshot) => {
+    if (status !== "on" || snapshot.room !== codeRef.current) return "wrong_room";
+    const member = shown.find((friend) => friend.mid === snapshot.mid);
+    if (!member || snapshot.mid === me?.mid) return "unknown_member";
+    const id = [snapshot.mid, snapshot.map, snapshot.mode].join("/");
+    if (questShares.some((entry) => entry.id === id && entry.at >= snapshot.at)) return "older";
+    setQuestShares((entries) => {
+      if (entries.some((entry) => entry.id === id && entry.at >= snapshot.at)) return entries;
+      return [...entries.filter((entry) => entry.id !== id), { ...snapshot, id, name: member.name, color: member.color }];
+    });
+    return "ok";
+  };
+  const removeQuests = (id: string) => setQuestShares((entries) => entries.filter((entry) => entry.id !== id));
+  const shownQuestShares = useMemo(() =>
+    questShares.filter((entry) => entry.room === code && entry.goals.length).map((entry) => {
+      const member = shown.find((friend) => friend.mid === entry.mid);
+      return member ? { ...entry, name: member.name, color: member.color } : entry;
+    }),
+  [questShares, code, shown]);
+  return {
+    code, name, setName, applyName, share, setShare, status, pauseWhy, resume, me, friends: shown, setAlias, create, join, leave, sendPos,
+    questShares: shownQuestShares, importQuests, removeQuests, showQuests, setShowQuests,
+  };
 }
 
 function pickPos(f: Friend): Partial<Friend> {

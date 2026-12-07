@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { AutoShotAction, AutoShotStatus } from "./autoShot";
+import type { PartyQuestSnapshot } from "./party";
 
 type Strings = Record<string, string>;
 type View<T> = {
@@ -45,6 +46,8 @@ type WebUi = {
   load_wide_side(): WideMapSide;
   save_wide_side(side: WideMapSide): boolean;
   load_map_collapsed(bottom: boolean): boolean;
+  encode_party_quests(snapshot: PartyQuestSnapshot): string | undefined;
+  decode_party_quests(code: string): PartyQuestSnapshot | null;
   save_map_collapsed(bottom: boolean, collapsed: boolean): boolean;
   wide_side_reserve(vertical: boolean, hidden: boolean, width: number): number;
   fit_wide_rect(rect: WideRect, monitors: WideRect[]): WideRect | null;

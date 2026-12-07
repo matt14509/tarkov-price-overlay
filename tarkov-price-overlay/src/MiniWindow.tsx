@@ -8,6 +8,7 @@ import { availableMonitors, getCurrentWindow, LogicalSize, PhysicalPosition } fr
 import { RadarPanel, type RadarState, RADAR_MAP_ALPHA_KEY, RADAR_MINI_SIZE_KEY, loadMapAlpha, loadMiniSize } from "./Radar";
 import { T, type Lang } from "./i18n";
 import { loadWebUi, type MinimapSession } from "./WasmPanel";
+import type { PartyMapQuests } from "./party";
 
 export const MINI_LABEL = "minimap";
 
@@ -20,6 +21,7 @@ export type MiniPayload = {
   fontSize: number;
   opacity: number; // %
   bgOpacity: number; // %
+  partyQuests?: PartyMapQuests[];
 };
 
 export function MiniWindow() {
@@ -93,6 +95,7 @@ export function MiniWindow() {
       >
         <RadarPanel
           data={p.data}
+          companionQuests={p.partyQuests}
           loading={false}
           t={t}
           lang={p.lang}

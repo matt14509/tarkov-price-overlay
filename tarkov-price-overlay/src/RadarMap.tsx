@@ -9,7 +9,7 @@ import { listen } from "@tauri-apps/api/event";
 import { loadManualStarted, toggleManualStarted, pruneManualStarted, onManualStartedChange, questModeKey } from "./manualStarted";
 import { PYTHON_API } from "./engine";
 import type { RadarState, RadarTarget } from "./Radar";
-import type { Friend } from "./party";
+import type { Friend, PartyMapQuests } from "./party";
 import { stat } from "./statBus";
 import { loadWebUi, panelStrings, WasmPanel } from "./WasmPanel";
 import { battlePassDocumentsForMap } from "./battlePassDocuments";
@@ -129,7 +129,7 @@ const DIM = 0.45;
 export const SCAV_COLOR = extractFactionTheme("scav").badge;
 
 type Pt = [number, number, number]; // x, y, z
-type MapSelection = { name: string; en?: string; p: Pt; keyId?: string; questId?: string; labelIdx?: number; sw?: SwitchStep[]; document?: boolean };
+type MapSelection = { name: string; en?: string; p: Pt; keyId?: string; questId?: string; labelIdx?: number; sw?: SwitchStep[]; document?: boolean; partyQuest?: string };
 export type SwitchStep = { id: string; kind: string; p: Pt }; // kind = lever·power·button·console·urinal·pump
 export type MapDoc = {
   slug: string;
@@ -187,6 +187,7 @@ type Props = {
   mini?: boolean; // 미니맵 모드 — 정사각형 지도만(칩·층·안내 줄 없음), 도구 버튼은 마우스를 올렸을 때만(CSS)
   mapAlpha?: number; // 지도 그림·바탕 불투명도 0~1(표식은 그대로) — 11-05 피드백 '맵도 0~100'
   friends?: Friend[]; // 파티 방 친구 중 이 맵에 있는 사람(위치 있는 것만) — 11-05
+  partyQuests?: PartyMapQuests[];
   // 11-17 지도 크기 조절 — 아래 도구 줄 '지도 크기'를 누르면 지도에 점선 테두리와 손잡이(오른쪽·아래·오른쪽 아래 모서리)가 나오고,
   // 끄는 대로 바로 바뀐다(OBS·Figma 의 크기 손잡이 방식). 1.3.3 에서 지도 아래 줄이 늘어 기존 '크기' 칸이 창 밖으로 밀렸고,
   // 지도 위 −/＋ 는 '내 위치' 버튼이 나타나며 줄이 밀려 잘못 눌렸고, 막대는 세로만 됐다(사용자 지적 3번).
@@ -427,7 +428,7 @@ function hazardPt(h: MapDoc["hazards"][number]): Pt | null {
   return null;
 }
 
-export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onToggleLayer, hiddenQuests, arrowFocusIds, onToggleArrowFocus, onClearArrowFocus, size, fixed, highlightKey, bigMe, mini, mapAlpha = 1, friends, onSize, sizeRange, width, onWidth, widthRange, onSizeReset, extraTools, hideBottom, onToggleBottom, hideSide, onToggleSide, mapAge, onMapClose, autoShot, onToggleAutoShot }: Props) {
+export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onToggleLayer, hiddenQuests, arrowFocusIds, onToggleArrowFocus, onClearArrowFocus, size, fixed, highlightKey, bigMe, mini, mapAlpha = 1, friends, partyQuests, onSize, sizeRange, width, onWidth, widthRange, onSizeReset, extraTools, hideBottom, onToggleBottom, hideSide, onToggleSide, mapAge, onMapClose, autoShot, onToggleAutoShot }: Props) {
   const ts = useMapTextScale(); // 11-22 지도 글자 배율(1 = 100%)
   // 친구 경과 시간·반짝임·흐림 — 그릴 때마다 지금 시각으로 계산하고, 친구가 있으면 1초마다 다시 그린다
   // (시각을 상태로 들고 있으면 처음 그린 시각에 멈춘 채 시작해 '12초 전'이 '8초 전'으로 나왔다 — 11-05 시험에서 발견)
@@ -1275,7 +1276,6 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     chip(layers.transits, "transit", t.radarLayerTransits, () => onToggleLayer("transits")),
     chip(layers.btr, "btr", t.radarLayerBtr, () => onToggleLayer("btr"), (doc?.btr?.length ?? 0) > 0),
     chip(layers.quests, "quest", t.radarLayerQuests, () => onToggleLayer("quests")),
-    chip(layers.documents, "document", `${t.radarLayerDocuments} · Kord Breach`, () => onToggleLayer("documents"), documentSpawns.length > 0 || Boolean(localDocumentSpawns?.length)),
     chip(layers.qarrows, "qarrow", t.radarLayerQuestArrows, () => onToggleLayer("qarrows")),
     chip(layers.hazards, "hazard", t.radarLayerHazards, () => onToggleLayer("hazards")),
     chip(layers.spawns, "spawn", t.radarLayerSpawns, () => onToggleLayer("spawns")),
@@ -1293,7 +1293,6 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     if (!option) return;
     stat(id === "mine" ? "mxt" : "mly");
     if (!option.on && CHIP_STAT[id]) stat(CHIP_STAT[id]);
-    if (id === "document" && option.on && sel?.document) setSel(null);
     option.toggle();
   };
 
@@ -1313,10 +1312,29 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
   });
   const questPickName = (q: RadarTarget, other: boolean, qf: string | null) =>
     `${q.name}${q.stale ? ` (${t.radarStoryStale})` : ""}${other ? " · " + floorName(qf) : ""}${q.objective ? " · " + q.objective : ""}${q.cand ? " · " + t.radarCand.replace("{n}", String(q.cand)) : ""}${q.keys?.length ? " · 🔑 " + q.keys.join(", ") : ""}`;
+  const partyPoints = new Map<string, { p: Pt; color: string; descriptions: Set<string> }>();
+  for (const { name, color, goals } of partyQuests ?? []) {
+    for (const goal of goals) {
+      const key = goal.p.join(",");
+      let point = partyPoints.get(key);
+      if (!point) {
+        point = { p: goal.p, color: /^#[\da-f]{3}(?:[\da-f]{3})?$/i.test(color) ? color : "#8edbff", descriptions: new Set() };
+        partyPoints.set(key, point);
+      }
+      point.descriptions.add([name, goal.name, goal.objective].filter(Boolean).join(" · "));
+    }
+  }
+  const partyMarkers = [...partyPoints].map(([key, { p, color, descriptions }]) => {
+    const floor = autoFloor(floorLayers, ...p);
+    const other = floorLayers.length > 0 && floor !== viewFloor;
+    const name = [...descriptions, ...(other ? [floorName(floor)] : [])].join(" / ");
+    return { ...toScreen(p[0], p[2]), color, other, target: { p, name, partyQuest: key, floor: other ? floor ?? "base" : null } };
+  }).sort((a, b) => Number(b.other) - Number(a.other));
+  const selectedPartyQuest = sel?.partyQuest ? partyMarkers.find((marker) => marker.target.partyQuest === sel.partyQuest)?.target : null;
   type SelectionAction = { kind: "remove_label"; index: number } | { kind: "arrow" | "key"; id: string } | { kind: "add_stop"; p: Pt; name: string };
-  const selInfo = sel && !mini && (!sel.document || layers.documents) ? <WasmPanel name="map-selection" data={{
+  const selInfo = sel && !mini && (!sel.document || layers.documents) && (!sel.partyQuest || selectedPartyQuest) ? <WasmPanel name="map-selection" data={{
     t: panelStrings(t, ["radarArrow", "radarMyKey"], ["radarLabelDel", "radarPlanAdd"]),
-    floating: Boolean(hideBottom), name: sel.name, english: sel.en, position: sel.p, player: me ? [me.x, me.y, me.z] : null,
+    floating: Boolean(hideBottom), name: selectedPartyQuest?.name ?? sel.name, english: sel.en, position: sel.p, player: me ? [me.x, me.y, me.z] : null,
     switches: sel.sw?.map((step) => swKind(step.kind, t)) ?? [], flat: Boolean(sel.document),
     removeLabel: slug ? sel.labelIdx : null,
     arrow: sel.questId && onToggleArrowFocus ? { id: sel.questId, focused: arrowFocusSet.has(sel.questId) } : null,
@@ -1494,10 +1512,10 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
                 }),
               }).map((arrow) => ({ ...arrow, target: { p: arrow.p, name: arrow.pickName, questId: arrow.questId } })) : [];
               return <WasmPanel svg name="map-markers" data={{
-                documents, quests, friends: players, player: me ? { ...toScreen(me.x, me.z), heading: heading == null ? null : heading - eff, big: Boolean(bigMe), arrowRadius, arrows } : null,
-              }} onAction={(event: { name: string; p: Pt; questId: string | null; floor: string | null; document?: boolean }) => {
+                documents, quests, friends: players, partyQuests: partyMarkers, player: me ? { ...toScreen(me.x, me.z), heading: heading == null ? null : heading - eff, big: Boolean(bigMe), arrowRadius, arrows } : null,
+              }} onAction={(event: { name: string; p: Pt; questId: string | null; floor: string | null; document?: boolean; partyQuest?: string }) => {
                 if (event.floor !== null) setFloor(event.floor);
-                pick({ name: event.name, p: event.p, questId: event.questId ?? undefined, document: event.document });
+                pick({ name: event.name, p: event.p, questId: event.questId ?? undefined, document: event.document, partyQuest: event.partyQuest });
               }} />;
             })()}
           </svg>
@@ -1526,11 +1544,21 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
           t: panelStrings(t, ["radarMap", "radarExpand", "radarCollapse", "radarAutoShot"], ["radarClose", "radarMinShort", "radarRaidLeftHint"]),
           hold, center: Boolean(view), rotate: !headingUp, close: Boolean(!mini && onMapClose), scale: v?.s,
           age: mini ? null : mapAge, shot: !mini && hideBottom && autoShot?.enabled && onToggleAutoShot ? autoShot : null,
+          documents: !mini && (documentSpawns.length > 0 || Boolean(localDocumentSpawns?.length)) ? {
+            active: layers.documents,
+            label: t.radarDocumentSpawnsBtn,
+            hint: t.radarDocumentSpawnsHint,
+          } : null,
           credit: showImg ? doc?.img?.credit : null, floor: doc?.img && showImg && floorNow ? floorName(floorNow) : null,
           raidLeft: mini ? null : raidLeft, hideBottom: !mini && onToggleBottom ? Boolean(hideBottom) : null,
           hideSide: !mini && onToggleSide ? Boolean(hideSide) : null,
-        }} onAction={(action: "shot" | "hold" | "center" | "fit" | "rotate" | "close" | "bottom" | "side") => {
+        }} onAction={(action: "documents" | "shot" | "hold" | "center" | "fit" | "rotate" | "close" | "bottom" | "side") => {
           switch (action) {
+            case "documents":
+              stat("mly");
+              if (layers.documents && sel?.document) setSel(null);
+              onToggleLayer("documents");
+              break;
             case "shot":
               onToggleAutoShot?.();
               break;

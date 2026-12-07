@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { syncManualStarted, onManualStartedChange, clearManualStarted } from "./manualStarted";
 import { PYTHON_API, enginePort, DEFAULT_ENGINE_PORT } from "./engine";
 import { emit, emitTo, listen } from "@tauri-apps/api/event";
@@ -9,7 +9,7 @@ import { open as openFolderDialog, ask } from "@tauri-apps/plugin-dialog";
 import { readBackupData, applyBackupData, restorableCount, planProgress, BACKUP_MAX_BYTES, type PendingRestore, type ProgressBackup } from "./backup";
 import { QRCodeSVG } from "qrcode.react";
 import { T, dataLang, type Lang, type GameLang, type GameMode } from "./i18n";
-import { useParty, setPartyRemoteOff } from "./party";
+import { useParty, setPartyRemoteOff, partyQuestsForMap } from "./party";
 import { setStatSink, stat } from "./statBus";
 import { holdStep, HOLD_START, type HoldState } from "./cursorHold";
 import { effectiveFaction, filterFactionQuests, type FactionSetting } from "./factionQuests";
@@ -3866,8 +3866,14 @@ function App() {
   const companionOn = IS_MAIN_WINDOW && wideMode && miniWithWide && radarEnabled;
   const companionOnRef = useRef(companionOn);
   companionOnRef.current = companionOn;
+  const companionMap = radarData?.map?.id ?? null;
+  const companionMode = radarData?.quest_mode ?? radarData?.setting_mode ?? "regular";
+  const companionQuests = useMemo(
+    () => companionOn && party.showQuests ? partyQuestsForMap(party.questShares, companionMap, companionMode) : undefined,
+    [companionOn, party.showQuests, party.questShares, companionMap, companionMode],
+  );
   const miniPayloadRef = useRef<MiniPayload | null>(null);
-  miniPayloadRef.current = { data: radarData, lang: region.lang, showScav: radarShowScav, snap: miniSnap, fontSize: region.fontSize, opacity: region.opacity, bgOpacity: region.bgOpacity };
+  miniPayloadRef.current = { data: radarData, lang: region.lang, showScav: radarShowScav, snap: miniSnap, fontSize: region.fontSize, opacity: region.opacity, bgOpacity: region.bgOpacity, partyQuests: companionQuests };
   const sendMini = () => {
     if (miniPayloadRef.current) emitTo(MINI_LABEL, "mini-data", miniPayloadRef.current).catch(() => {});
   };
@@ -3939,7 +3945,7 @@ function App() {
   useEffect(() => {
     if (companionOn) sendMini();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companionOn, radarData, region.lang, radarShowScav, miniSnap, region.fontSize, region.opacity, region.bgOpacity]);
+  }, [companionOn, radarData, region.lang, radarShowScav, miniSnap, region.fontSize, region.opacity, region.bgOpacity, companionQuests]);
   useEffect(() => {
     if (!IS_MAIN_WINDOW) return;
     const ready = listen("mini-ready", () => {
