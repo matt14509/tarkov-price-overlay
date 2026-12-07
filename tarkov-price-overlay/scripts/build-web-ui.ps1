@@ -12,8 +12,23 @@ if (!(Test-Path -LiteralPath $wasmBindgen -PathType Leaf)) {
     $archive = Join-Path $toolDir "$([Guid]::NewGuid().ToString('N')).tar.gz"
     try {
         & curl.exe -fsSL --retry 2 --max-time 120 -o $archive "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$archiveName.tar.gz"
-        if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $archive).Hash -ne '844D23F1B56097549B936DD2E0D561FADEBC1E8C9E985D5068B6B919654104AD') {
-            throw 'wasm-bindgen download or SHA-256 verification failed'
+        if ($LASTEXITCODE -ne 0) {
+            throw 'wasm-bindgen download failed'
+        }
+        # npm can launch Windows PowerShell with PSModulePath inherited from PowerShell 7.
+        $sha256 = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $file = [System.IO.File]::OpenRead($archive)
+            try {
+                $hash = [System.BitConverter]::ToString($sha256.ComputeHash($file)).Replace('-', '')
+            } finally {
+                $file.Dispose()
+            }
+        } finally {
+            $sha256.Dispose()
+        }
+        if ($hash -ne '844D23F1B56097549B936DD2E0D561FADEBC1E8C9E985D5068B6B919654104AD') {
+            throw 'wasm-bindgen SHA-256 verification failed'
         }
         & tar.exe -xf $archive -C $toolDir --strip-components 1 "$archiveName/wasm-bindgen.exe"
         if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $wasmBindgen -PathType Leaf)) {
