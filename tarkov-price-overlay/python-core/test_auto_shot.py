@@ -27,6 +27,49 @@ class TestAutoShot(unittest.TestCase):
         self.assertEqual(a.parse_eft_screenshot_vk(empty), a.VK_SNAPSHOT)
         self.assertEqual(a.parse_eft_screenshot_vk("not-json"), a.VK_SNAPSHOT)
 
+    def test_print_screen_toggles_auto_and_pause_reaches_tarkov(self) -> None:
+        control_ini = '{"keyBindings":[{"keyName":"MakeScreenshot","variants":[{"keyCode":["Pause"]}]}]}'
+        game_vk = a.parse_eft_screenshot_vk(control_ini)
+        self.assertEqual(game_vk, a.VK_PAUSE)
+        clock = FakeClock()
+        key_states: dict[int, int] = {}
+        sent: list[int] = []
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "screenshot-keys.json"
+            opts = dict(
+                settings_path=path,
+                now_fn=clock,
+                key_state_fn=lambda vk: key_states.get(vk, 0),
+                is_game_fn=lambda: True,
+                send_vk_fn=lambda vk: sent.append(vk) or True,
+                shot_vk_fn=lambda: game_vk,
+            )
+            ctl = a.AutoShotController(**opts)
+            self.assertEqual(ctl.set_keys("PrintScreen", None)["game_key"], "Pause")
+            ctl.set_keys("PrintScreen", "Pause")
+            ctl = a.AutoShotController(**opts)
+            self.assertEqual((ctl.status()["key"], ctl.status()["manual_key"]), ("PrintScreen", "Pause"))
+
+            key_states[a.VK_PAUSE] = 0x8000
+            ctl.step()
+            self.assertFalse(ctl.status()["enabled"])
+            self.assertEqual(sent, [])
+            key_states[a.VK_PAUSE] = 0
+
+            key_states[a.VK_SNAPSHOT] = 0x8000
+            ctl.step()
+            key_states[a.VK_SNAPSHOT] = 0
+            ctl.step()
+            self.assertTrue(ctl.status()["enabled"])
+            self.assertEqual(sent, [a.VK_PAUSE])
+            clock.t += 3
+            ctl.step()
+            self.assertEqual(sent, [a.VK_PAUSE, a.VK_PAUSE])
+
+            key_states[a.VK_SNAPSHOT] = 0x8000
+            ctl.step()
+            self.assertFalse(ctl.status()["enabled"])
+
     def test_pause_default_and_ctrl_guard(self) -> None:
         clk = FakeClock()
         key_states = {a.VK_PAUSE: 0, a.VK_CONTROL: 0}

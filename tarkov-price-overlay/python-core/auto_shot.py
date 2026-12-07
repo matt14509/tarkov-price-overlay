@@ -50,7 +50,9 @@ def parse_eft_screenshot_vk(raw: str) -> int:
         return VK_SNAPSHOT
     if not isinstance(doc, dict):
         return VK_SNAPSHOT
-    rows = doc.get("allKeyBindings")
+    rows = doc.get("keyBindings")
+    if not isinstance(rows, list):
+        rows = doc.get("allKeyBindings")
     for row in rows if isinstance(rows, list) else []:
         if not isinstance(row, dict) or row.get("keyName") != "MakeScreenshot":
             continue
@@ -87,7 +89,7 @@ class _EftShotKey:
         p = _control_ini_path()
         if p is not None:
             try:
-                self._vk = parse_eft_screenshot_vk(p.read_text(encoding="utf-8", errors="replace"))
+                self._vk = parse_eft_screenshot_vk(p.read_text(encoding="utf-8-sig", errors="replace"))
             except OSError:
                 pass
         return self._vk
