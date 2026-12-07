@@ -64,28 +64,18 @@ jobs:
           npm ci
       - name: Run frontend tests
         run: npm run test:layout
-      - name: Build installer and portable ZIP
+      - name: Build portable ZIP
         run: |
-          ./scripts/build.ps1 -SkipBundle
-          npm run tauri -- bundle --bundles nsis --config src-tauri/tauri.ci.conf.json
-          if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-          }
-          ./scripts/portable.ps1
+          ./scripts/build.ps1
       - name: Stage release files
         run: |
           $output = Join-Path $env:RUNNER_TEMP 'windows-release'
           New-Item -ItemType Directory -Force -Path $output | Out-Null
-          $installer = "src-tauri/target/release/bundle/nsis/Tarkov Price Overlay_${env:APP_VERSION}_x64-setup.exe"
           $portable = "src-tauri/target/release/portable/Tarkov Price Overlay_${env:APP_VERSION}_portable.zip"
-          foreach ($file in @($installer, $portable)) {
-            $assetName = (Split-Path -Leaf $file).Replace(' ', '.')
-            Copy-Item -LiteralPath $file -Destination (Join-Path $output $assetName)
-          }
-          $checksums = Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
-            "{0}  {1}" -f (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant(), $_.Name
-          }
-          [IO.File]::WriteAllText((Join-Path $output 'SHA256SUMS.txt'), ($checksums -join "`n") + "`n")
+          $assetName = (Split-Path -Leaf $portable).Replace(' ', '.')
+          Copy-Item -LiteralPath $portable -Destination (Join-Path $output $assetName)
+          $checksum = (Get-FileHash -LiteralPath $portable).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path $output 'SHA256SUMS.txt'), "$checksum  $assetName`n")
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-release

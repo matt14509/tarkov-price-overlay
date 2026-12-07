@@ -11,7 +11,7 @@
 
 > 🌐 **공식 사이트: [tarkov.aquapado.com](https://tarkov.aquapado.com)** — 다운로드·사용법·자주 묻는 질문·[탈콥 가이드(카파템·열쇠·퀘스트)](https://tarkov.aquapado.com/guide/)·[서비스 상태](https://tarkov.aquapado.com/status/)는 공식 사이트에서 확인하세요. 이 페이지는 소스 코드와 개발 기록입니다.
 
-**[⬇ 최신 버전 다운로드](https://github.com/pado8/tarkov-price-overlay-releases/releases/latest)** · 한국어 / [English](#english)
+**[⬇ 최신 버전 다운로드](https://github.com/matt14509/tarkov-price-overlay/releases)** · 한국어 / [English](#english)
 
 > ⚠️ **공식 다운로드는 위 링크 한 곳뿐입니다.**
 > 다른 곳에서 다운받지 마세요 — 코드는 [`pado8/tarkov-price-overlay`](https://github.com/pado8/tarkov-price-overlay)에서 공개되어 있으며, 빌드 결과물은 위 Releases 페이지에서만 배포합니다.
@@ -58,7 +58,7 @@
 | **한 / 영 / 러** | UI 언어 즉시 전환 (한국어 · English · Русский 베타) |
 | **📖 위키 링크** | 카드에서 바로 해당 아이템 위키 페이지 열기 |
 | **장애 자동 대응** | 시세 원본(tarkov.dev)이 다운되면 예비 소스로 자동 전환해 조회 계속 |
-| **자동 업데이트** | 새 버전 나오면 카드에 알림 → 한 번 클릭으로 설치 (설정에서 on/off) |
+| **업데이트** | 설정에서 다운로드 페이지를 열어 새 포터블 ZIP 받기 |
 | **투명 오버레이** | 게임 위에 항상 표시, 자동 숨김, 위치 자유 이동 |
 
 ---
@@ -103,10 +103,9 @@
 
 ## 📦 다운로드
 
-**[Releases 페이지](https://github.com/pado8/tarkov-price-overlay-releases/releases/latest)** 에서 둘 중 하나를 받습니다:
+**[Releases 페이지](https://github.com/matt14509/tarkov-price-overlay/releases)** 에서 포터블 ZIP을 받으세요.
 
-- **인스톨러** (`*-x64-setup.exe`) — 설치 마법사 권장
-- **포터블** (`*-portable.zip`) — 압축 풀고 `tarkov-price-overlay.exe` 바로 실행
+- **포터블** (`*_portable.zip`) — 압축 풀고 `Tarkov Price Overlay.exe` 바로 실행
 
 > ⚠️ **Windows SmartScreen 경고가 뜨는 경우**
 > "추가 정보" → "실행"을 눌러주세요. 코드 서명 인증서 비용 문제로 서명을 안 했을 뿐, 악성코드가 아닙니다.
@@ -219,7 +218,7 @@ EFT 게임 로그를 직접 파싱해서 본인이 어떤 퀘스트를 완료/�
 | 폰트 크기 | 12px ~ 20px |
 | 표시 항목 | 24h 범위 / 직전 거래 / 무게 효율 / 구매처 / 바터 / 제작 / 하이드아웃 업그레이드 / 퀘스트 개별 ON/OFF |
 | 패널 기본 펼침 | 바터·제작·퀘스트 패널을 처음부터 펼쳐서 표시 |
-| 자동 업데이트 확인 | 실행 시 새 버전 자동 확인 |
+| 업데이트 | 다운로드 페이지 열기 |
 | 고급 설정 | OCR 오인식 직접 교정 (`misread → correct name` 매핑 저장) |
 
 표시 항목 다 끄면 카드가 거의 비어보일 만큼 미니멀하게, 다 켜면 위 첫 스크린샷처럼 풀 정보로 — 본인 플레이 스타일 맞게 조정.
@@ -250,7 +249,7 @@ A. 첫 실행 후 OCR 모델 다운로드 중일 수 있습니다 (최대 5분).
 **Q. 바탕화면에선 F2 잘 되는데 타르코프 안에서만 무반응이에요.**
 A. 권한 차이 때문입니다. 타르코프는 BattlEye가 **관리자 권한**으로 실행시키는데, 본 앱은 일반 권한이라 Windows UIPI 정책에 의해 게임 포커스 상태에서 키 입력이 차단됩니다.
 
-**해결**: `tarkov-price-overlay.exe` 또는 바로가기 **우클릭 → "관리자 권한으로 실행"** 해주세요. 매번 누르기 귀찮으시면 바로가기 속성 → 호환성 → "관리자 권한으로 이 프로그램 실행" 체크해두면 더블클릭만으로 항상 관리자 권한으로 뜹니다.
+**해결**: `Tarkov Price Overlay.exe` 또는 바로가기 **우클릭 → "관리자 권한으로 실행"** 해주세요. 매번 누르기 귀찮으시면 바로가기 속성 → 호환성 → "관리자 권한으로 이 프로그램 실행" 체크해두면 더블클릭만으로 항상 관리자 권한으로 뜹니다.
 
 (메모리 후킹/저수준 키 후킹으로 우회 가능하지만 BattlEye 탐지 위험 때문에 안 합니다. 안전한 방식 유지하면서 작동시키려면 권한 맞춰주는 게 정답이에요.)
 
@@ -347,7 +346,7 @@ A. [GitHub Issues](https://github.com/pado8/tarkov-price-overlay-releases/issues
 
 - **라이선스: [MIT](LICENSE)** — 자유롭게 사용/수정/배포 가능 (저작권 표시 유지 의무)
 - 가격 데이터: [tarkov.dev](https://tarkov.dev) (커뮤니티 운영 EFT DB)
-- 쓰고 있는 제3자 자료의 라이선스 고지(MIT 원문 등): [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) — 설치본·포터블에도 같이 들어 있음
+- 쓰고 있는 제3자 자료의 라이선스 고지(MIT 원문 등): [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) — 포터블 ZIP에도 같이 들어 있음
 - 본 도구는 비공식 도구이며 **Battlestate Games와 무관**합니다
 - *Escape from Tarkov* 및 관련 자산은 Battlestate Games Limited의 상표/저작권입니다
 - © 2026 pado
@@ -376,8 +375,8 @@ A. [GitHub Issues](https://github.com/pado8/tarkov-price-overlay-releases/issues
 
 **빌드 / 배포**
 - PyInstaller `--onedir`로 Python 사이드카 패키징
-- Tauri bundler가 NSIS 인스톨러로 묶어줌
-- 산출물: ~310MB 인스톨러 + ~450MB 포터블 ZIP
+- Tauri EXE 빌드 후 실행 파일과 사이드카를 ZIP으로 묶음
+- 산출물: 포터블 ZIP
 
 ### 비슷한 도구 만들 때 미리 알면 좋은 함정들
 
@@ -408,7 +407,7 @@ A. [GitHub Issues](https://github.com/pado8/tarkov-price-overlay-releases/issues
 
 > **Hover an item in Tarkov, press F2** — instantly see flea market prices, trader prices, barters, crafts, and quest requirements as a transparent overlay on top of the game.
 
-**[⬇ Download Latest](https://github.com/pado8/tarkov-price-overlay-releases/releases/latest)** · Free · Windows
+**[⬇ Download Latest](https://github.com/matt14509/tarkov-price-overlay/releases)** · Free · Windows
 
 ---
 
@@ -453,7 +452,7 @@ Flea current/24h range/last trade · top trader price · barters (both direction
 | **KO / EN / RU** | Switch UI language instantly (Korean · English · Russian beta) |
 | **📖 Wiki link** | Open the item's wiki page straight from the card |
 | **Outage resilience** | If tarkov.dev goes down, it fails over to a backup source and keeps working |
-| **Auto-update** | In-app update banner → one-click install when a new version is out (toggle in settings) |
+| **Updates** | Settings opens the Releases page for the new portable ZIP |
 | **Transparent overlay** | Always-on-top, auto-hide, freely draggable |
 
 ---
@@ -479,10 +478,9 @@ That said, **this tool is not officially sanctioned by BSG/BattlEye**. Their pol
 
 ## 📦 Download
 
-Grab one from **[Releases](https://github.com/pado8/tarkov-price-overlay-releases/releases/latest)**:
+Download the portable ZIP from **[Releases](https://github.com/matt14509/tarkov-price-overlay/releases)**.
 
-- **Installer** (`*-x64-setup.exe`) — recommended
-- **Portable** (`*-portable.zip`) — extract and run `tarkov-price-overlay.exe`
+- **Portable** (`*_portable.zip`) — extract and run `Tarkov Price Overlay.exe`
 
 > ⚠️ **Windows SmartScreen warning**
 > Click "More info" → "Run anyway". The executable is unsigned (cost reasons), but contains no malware.
@@ -590,7 +588,7 @@ A. The OCR model may still be downloading on first launch (up to 5 min). If it s
 **Q. F2 works on desktop but does nothing inside Tarkov.**
 A. Privilege mismatch. Tarkov runs as **administrator** (BattlEye requires it), but this app runs as a normal user. Windows UIPI (User Interface Privilege Isolation) blocks key delivery to lower-privilege processes while a higher-privilege window has focus.
 
-**Fix**: Right-click `tarkov-price-overlay.exe` (or its shortcut) → **"Run as administrator"**. To avoid clicking through this every launch, set the shortcut's Properties → Compatibility → "Run this program as an administrator".
+**Fix**: Right-click `Tarkov Price Overlay.exe` (or its shortcut) → **"Run as administrator"**. To avoid clicking through this every launch, set the shortcut's Properties → Compatibility → "Run this program as an administrator".
 
 If you're in **Exclusive Fullscreen**, switch Tarkov's graphics setting to **"Borderless Fullscreen"** as well — exclusive fullscreen blocks every overlay tool at the OS level, regardless of privilege.
 
@@ -678,7 +676,7 @@ This project uses the SignPath Foundation for code signing.
 ## 📜 License / Disclaimer
 
 - Price data: [tarkov.dev](https://tarkov.dev) (community-maintained EFT database)
-- Third-party license notices (MIT texts etc.): [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) — also shipped with the installer and portable ZIP
+- Third-party license notices (MIT texts etc.): [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) — also shipped in the portable ZIP
 - This is an **unofficial tool, not affiliated with Battlestate Games**
 - *Escape from Tarkov* and related assets are trademarks/copyright of Battlestate Games Limited
 - © 2026 pado

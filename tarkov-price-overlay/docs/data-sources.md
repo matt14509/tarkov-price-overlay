@@ -4,7 +4,7 @@
 
 라이선스 약칭: **NC** = CC BY-NC-SA(비영리·출처 표시·동일 조건) · **자체** = 이 저장소에서 직접 만든 데이터.
 
-11-13 출처·라이선스 정리: **tarkov.dev 자료(api.tarkov.dev·json.tarkov.dev·assets.tarkov.dev)에는 데이터 라이선스가 명시돼 있지 않다** — MIT 는 사이트 코드 저장소(the-hideout/tarkov-dev)에만, API 코드(tarkov-api·tarkov-data-manager)는 GPL-3.0, API 문서의 자료 출처에 EFT 위키가 들어 있다. MIT 자료 2건(eft-where-am-i 프리셋 표, tarkov-dev maps.json 변환값)의 저작권 줄·전문은 `THIRD_PARTY_NOTICES.txt`(설치본·포터블에 포함). 앱 표기 = 설정 맨 아래 copyrightLine3~5(지도 그림·타일·자료·위키·스토리 CC0·상표 고지).
+11-13 출처·라이선스 정리: **tarkov.dev 자료(api.tarkov.dev·json.tarkov.dev·assets.tarkov.dev)에는 데이터 라이선스가 명시돼 있지 않다** — MIT 는 사이트 코드 저장소(the-hideout/tarkov-dev)에만, API 코드(tarkov-api·tarkov-data-manager)는 GPL-3.0, API 문서의 자료 출처에 EFT 위키가 들어 있다. MIT 자료 2건(eft-where-am-i 프리셋 표, tarkov-dev maps.json 변환값)의 저작권 줄·전문은 `THIRD_PARTY_NOTICES.txt`(포터블 ZIP에 포함). 앱 표기 = 설정 맨 아래 copyrightLine3~5(지도 그림·타일·자료·위키·스토리 CC0·상표 고지).
 
 ## 1. 앱
 
@@ -40,7 +40,6 @@
 | 파티 방 | `wss://aquapado-party.aquapado.workers.dev` | 런타임 | 재접속 | 자체 서버(Cloudflare) | `src/party.ts` |
 | 원격 공지·최소 버전 | `api.aquapado.com/priceoverlay/announcement` | 시작 | 무시 | 자체 서버(Vercel) | `App.tsx` |
 | 익명 통계·피드백 | `api.aquapado.com/priceoverlay/events`·`feedback` | 30분 묶음 | 로컬 대기열 500건 | 자체 서버(Vercel→Neon) | `App.tsx` |
-| 자동 업데이트 | GitHub `tarkov-price-overlay-releases` `latest.json`(minisign 서명) | 주기적 | 릴리즈 페이지 | 자체 | `tauri.conf.json` |
 
 **GraphQL(api.tarkov.dev)** 은 2026-07-21부터 응답하지 않고(the-hideout/tarkov-api#474), tarkov.dev 문서도 2026-06-12부터 "유지보수 모드 — 스키마 변경 없음, JSON API 권장"이다. 앱에서 GraphQL 은 `tarkov_api.py` 한 파일에만 남아 있고 전부 **마지막 예비**다(11-06에 단독 경로 2곳 정리).
 

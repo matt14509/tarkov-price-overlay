@@ -1117,59 +1117,6 @@ html, body, #root {
   gap: 8px;
   align-items: center;
 }
-.update-banner {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: rgba(200, 170, 100, 0.12);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  padding: 5px 8px;
-  margin: 6px 0;
-  font-size: var(--card-fs-sm);
-  color: var(--gold-light);
-}
-.update-text {
-  flex: 1;
-  min-width: 0;
-}
-/* Keep the CTA + dismiss buttons on one line; let the (possibly long, e.g.
-   the portable hint in EN) text block wrap and take the remaining space
-   instead of squeezing the button into a 3-line stack. */
-.update-banner .reset-btn,
-.update-banner .settings-btn {
-  flex-shrink: 0;
-}
-.update-portable-hint {
-  color: var(--text-disabled);
-  font-size: var(--card-fs-xxs);
-  font-style: italic;
-}
-/* One-line release notes inside the update banner. */
-.update-notes {
-  color: var(--text-muted);
-  font-size: var(--card-fs-xs);
-}
-/* Visual download progress bar under the percent text. */
-.update-progress-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.update-progress-track {
-  display: block;
-  height: 4px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.12);
-  overflow: hidden;
-}
-.update-progress-fill {
-  display: block;
-  height: 100%;
-  border-radius: 2px;
-  background: var(--gold-light, #c8aa64);
-  transition: width 0.2s ease;
-}
 .update-btn {
   background: rgba(200, 170, 100, 0.25);
   color: var(--text-primary);
@@ -1179,8 +1126,6 @@ html, body, #root {
   background: var(--bg-gold-chip);
 }
 
-/* Admin elevation warning — same shape as .update-banner but warmer red
-   tone so users notice it's a "watch out" rather than a "you can update". */
 .admin-banner {
   display: flex;
   align-items: center;

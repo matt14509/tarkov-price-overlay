@@ -1,8 +1,6 @@
 # Local-test launcher for tarkov-price-overlay.
 #
-# Runs the freshly built target\release\tarkov-price-overlay.exe directly,
-# without going through the NSIS installer. Useful for quick smoke tests
-# after a build.
+# Runs the freshly built target\release\tarkov-price-overlay.exe directly.
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File scripts\run-local.ps1
@@ -14,7 +12,7 @@ $exe = Join-Path $root "src-tauri\target\release\tarkov-price-overlay.exe"
 $internalDir = Join-Path $root "src-tauri\target\release\_internal"
 
 if (-not (Test-Path $exe)) {
-    throw "Build not found at $exe. Run: npm run tauri -- build --bundles nsis"
+    throw "Build not found at $exe. Run scripts\build.ps1 -SkipBundle."
 }
 if (-not (Test-Path $internalDir)) {
     Write-Host "[warn] _internal\ not found at $internalDir — sidecar may fail to start." -ForegroundColor Yellow

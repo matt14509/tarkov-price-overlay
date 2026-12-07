@@ -1,7 +1,6 @@
 # Fast build loop for UI / Rust-only changes (no python-core edits).
 #
-# Reuses the sidecar staged by a previous full build.ps1 and skips NSIS
-# packaging. Typical runtime ~1 min vs ~5-8 min for a full build.
+# Reuses the staged sidecar and skips packaging the portable ZIP.
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File scripts\build-quick.ps1

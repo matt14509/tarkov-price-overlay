@@ -15,14 +15,9 @@ Tarkov Price Overlay (Portable v{VERSION})
 3. X 버튼으로 종료 (트레이로 숨김), 트레이 우클릭 → 종료로 완전 종료
 4. 처음이면 설정 맨 위 '사용 설명서 열기' — 지도·파티 방·미니맵·설정 전체가 한 페이지에 (https://tarkov.aquapado.com/guide/manual/)
 
-[자동 업데이트]
-새 버전이 나오면 카드에 알림이 뜹니다.
-포터블 버전은 알림의 '설치판으로 전환하고 업데이트' 버튼 한 번으로 설치판으로 바꿀 수 있습니다
-(설정 유지, 바탕화면·시작 메뉴 바로가기 생성 — 이후엔 자동 업데이트).
-포터블로 계속 쓰려면 '다운로드 페이지 열기'로 새 포터블 ZIP을 받아 덮어쓰면 됩니다.
-※ v1.1.2부터 용량이 절반 이하로 줄었습니다. 이전 버전 폴더에 덮어쓰면
-   더 이상 안 쓰는 큰 파일들이 남아 폴더가 계속 큽니다 — 기존 폴더를
-   지우고 새로 푸는 것을 권장합니다. (설정은 폴더 밖에 저장되어 안전)
+[업데이트]
+설정에서 다운로드 페이지를 열고 새 ZIP을 받으세요. 앱을 종료하고 새 폴더에 압축을 푸세요.
+앱 설정은 별도로 저장됩니다.
 
 [개인정보 / 통계]
 앱 개선을 위해 익명 사용 통계(앱 실행/F2 사용 횟수, 조회한 아이템 종류(공개 아이템 ID), 버전, 국가, 해상도·주요 설정, 조회 실패 유형, 앱 비정상 종료 횟수, 가이드 사이트 연동 횟수)만 수집합니다.
@@ -43,7 +38,7 @@ Tarkov Price Overlay (Portable v{VERSION})
 독점 전체화면(Exclusive Fullscreen) 모드는 OS가 외부 입력을 차단합니다.
 
 [자세히]
-https://github.com/pado8/tarkov-price-overlay-releases
+https://github.com/matt14509/tarkov-price-overlay/releases
 
 
 ==========================================
@@ -63,14 +58,9 @@ Tarkov Price Overlay (Portable v{VERSION})
 2. Open settings (gear icon) to change PVP/PVE/Season, language, hotkeys
 3. X button hides to tray; right-click tray icon -> Exit to fully quit
 
-[Auto-update]
-When a new version is out, a banner appears on the card.
-The portable build sends you to "Open downloads page" — grab the new portable
-ZIP and overwrite the current folder. (The installer build self-installs via
-'Install now'.)
-Note: v1.1.2+ is less than half the old size. Overwriting an OLD folder
-leaves the obsolete big files behind — deleting the old folder and
-extracting fresh is recommended. (Your settings live outside the folder.)
+[Updates]
+Open Settings -> Update -> Open downloads page. Exit the running app and
+extract the new ZIP into a fresh folder. App settings are stored separately.
 
 [Privacy / Stats]
 To improve the app, only anonymous usage stats are collected (app launches,
@@ -94,4 +84,4 @@ Switch Tarkov's graphics setting from "Fullscreen" to
 don't reach apps when a game is in exclusive fullscreen.
 
 [More info]
-https://github.com/pado8/tarkov-price-overlay-releases
+https://github.com/matt14509/tarkov-price-overlay/releases

@@ -5,9 +5,7 @@ import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow, PhysicalPosition, PhysicalSize, LogicalSize, primaryMonitor, currentMonitor, availableMonitors, Window as TauriWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { check as checkForAppUpdate, type Update } from "@tauri-apps/plugin-updater";
-import { relaunch } from "@tauri-apps/plugin-process";
-import { open as openFolderDialog, message, ask } from "@tauri-apps/plugin-dialog";
+import { open as openFolderDialog, ask } from "@tauri-apps/plugin-dialog";
 import { readBackupData, applyBackupData, restorableCount, planProgress, BACKUP_MAX_BYTES, type PendingRestore, type ProgressBackup } from "./backup";
 import { QRCodeSVG } from "qrcode.react";
 import { T, dataLang, type Lang, type GameLang, type GameMode } from "./i18n";
@@ -41,10 +39,6 @@ import { loadLead, loadTraders, minutesLeft, notifyKey, planAlerts, refetchInSec
 
 declare const __APP_VERSION__: string;
 const APP_VERSION = __APP_VERSION__;
-const UPDATE_CHECK_KEY = "tarkov.autoCheckUpdate";
-// 11-03 조용한 자동 업데이트(설치판): 새 버전을 뒤에서 받아 두고 앱을 닫을 때 설치.
-// 배너의 '지금 설치'를 안 누르는 사람(1.2.5 공개 8일째 보급 73%에서 정체)을 흡수한다.
-const UPDATE_AUTO_INSTALL_KEY = "tarkov.autoInstallUpdate";
 // 11-04 첫 설정 도움: 한 번이라도 F2 로 아이템을 읽은 적 있음 / 도움 상자를 닫은 시각
 const EVER_OK_KEY = "tarkov.everReadItem";
 const CAPTURE_HELP_DISMISS_KEY = "tarkov.captureHelpDismissedAt";
@@ -86,15 +80,6 @@ const MANUAL_QUEST_DONE_KEY = "tarkov.manualQuestDone";
 const PRESTIGE_SEEN_KEY = "tarkov.prestigeSeen";
 // 11-27 이미 처리한 퀘스트 초기화(와이프·새 시즌) 감지 시각(모드별) — 엔진 reset_by_mode
 const RESET_SEEN_KEY = "tarkov.questResetSeen";
-
-function loadAutoCheckUpdate(): boolean {
-  const v = localStorage.getItem(UPDATE_CHECK_KEY);
-  return v == null ? true : v === "true";
-}
-function loadAutoInstallUpdate(): boolean {
-  const v = localStorage.getItem(UPDATE_AUTO_INSTALL_KEY);
-  return v == null ? true : v === "true";
-}
 
 type Diagnostics = {
   is_admin: boolean | null;
@@ -141,17 +126,6 @@ async function fetchDiagnostics(): Promise<Diagnostics | null> {
   }
 }
 
-type UpdateInfo = { version: string; notes: string | null };
-
-// Phases for the in-app updater UI:
-//   idle       — no update or user hasn't clicked Install yet
-//   downloading — bytes are streaming, show progress %
-//   ready      — download + signature verify done, installer is on disk;
-//                NSIS launches automatically on relaunch
-//   error      — download/verify/install threw; we surface the message
-//   downloaded — (11-03) 자동 업데이트가 뒤에서 받아 둔 상태. 앱을 닫을 때 설치하거나
-//                배너의 '지금 적용'으로 바로 설치
-type UpdatePhase = "idle" | "downloading" | "downloaded" | "ready" | "error";
 const FEEDBACK_EMAIL = "floe9235@gmail.com";
 const KAKAOPAY_URL = "https://qr.kakaopay.com/Ej8AkkdEJ";
 const PAYPAL_URL = "https://paypal.me/tarkovoverlay";
@@ -228,11 +202,6 @@ const AUTO_TICK_MS = 250;
 const AUTO_REARM_PX = 24; // 직전에 조회한 자리에서 이만큼 벗어나야 다시 조회
 const AUTO_RETRY_MS = 400; // 11-09 못 읽었으면 같은 자리에서 이만큼 뒤 한 번 더(툴팁이 뜨기 직전 오탐으로 헛조회한 경우)
 
-// Public downloads page. Portable users get sent here from the update
-// banner instead of going through `update.downloadAndInstall()`, which
-// silently installs a *second* copy at the default NSIS path and leaves
-// the portable folder's exe pinned at the old version.
-// 서비스 상태 페이지(피드백 #49-①) — 헬스 엔드포인트를 사람이 읽는 화면으로.
 const STATUS_PAGE_URL = "https://tarkov.aquapado.com/status/";
 const GUIDE_URL = "https://tarkov.aquapado.com/guide/";
 // 11-04 앱 → 가이드 연결. UI 언어별 가이드(ko=/guide/, 그 밖은 /guide/<lang>/ — en·ru·zh),
@@ -250,30 +219,6 @@ function guideUrl(lang: string, path: string): string {
 // 11-09 통계: 시세 엔진이 24초 안에 못 뜨는 PC(sidecar_fail probe_refused, 14일 16명)에선 첫 조회가 '연결 실패 — 자동 복구 중'으로
 // 보였다 — 고장이 아니라 첫 실행 OCR 모델 로딩(백신 검사까지 1분 가까이). 시작 직후엔 '켜지는 중'으로.
 const APP_STARTED_AT = Date.now();
-// 11-11 받아 둔 업데이트 → 다음 실행 때 설치. 통계: 1.3.1 뒤 업데이트 안 한 70곳 중 34곳이 이미 받아 뒀는데 설치 안 됨 —
-// 받은 파일은 메모리에만 있고 설치는 트레이 '종료'·'지금 적용'에서만 됐다(창 X 는 트레이로 숨김, PC 종료는 설치 없이 끝).
-// 받기를 마치면 버전을 남겨 두고, 다음 실행 직후(게임이 꺼져 있을 때만) 같은 버전이면 받아서 바로 설치·재시작한다.
-const UPDATE_PENDING_KEY = "tarkov.update.pendingInstall"; // {"v":"1.3.2","at":ms,"from":"1.3.1"}
-// 11-19 받은 설치 파일은 이제 디스크(앱 데이터 updates\setup-<버전>.bin)에 두고 설치 직전 서명을 다시 검증한다(Rust update_cache.rs).
-// 예전엔 메모리에만 있어 다음 실행 설치가 291MB 를 처음부터 다시 받았다. from = 받을 때의 앱 버전 → 새 버전 첫 실행에
-// update_apply=installed_from:<옛 버전> 을 보낸다(업데이트가 실제로 깔렸는지).
-function updateErrorKind(msg: string): string {
-  const m = msg.toLowerCase();
-  if (m.includes("sig")) return "sig";
-  if (m.includes("timed out") || m.includes("timeout")) return "timeout";
-  const http = /status:?\s*(\d{3})/.exec(m);
-  if (http) return `http_${http[1]}`;
-  return "net";
-}
-const NEXT_LAUNCH_WINDOW_MS = 3 * 60 * 1000; // 켠 뒤 이 안에 확인이 끝났을 때만(오래 켜 둔 앱이 갑자기 재시작하지 않게)
-function readPendingUpdate(): string | null {
-  try {
-    const j = JSON.parse(localStorage.getItem(UPDATE_PENDING_KEY) || "null");
-    return j && typeof j.v === "string" ? j.v : null;
-  } catch {
-    return null;
-  }
-}
 const SIDECAR_STARTING_MS = 45_000;
 function sidecarErrorText(s: (typeof T)[Lang], dead: boolean, missing: boolean, fails: number, blocked = false, portBusy = false): string {
   if (blocked) return s.sidecarBlocked;
@@ -310,12 +255,10 @@ const openStatusPage = (lang: Lang, where = "status", why = "") => {
     log(`status: openUrl failed — ${String(e)}`);
   });
 };
-const RELEASES_PAGE_URL =
-  "https://github.com/pado8/tarkov-price-overlay-releases/releases/latest";
-// 1.2.7 포터블에서 설치판으로 옮겨 온 뒤 '옛 포터블 폴더는 지워도 돼요' 안내용(값 = 옛 폴더 경로, 닫으면 지움)
-const PORTABLE_SWITCHED_KEY = "portableSwitchedFrom";
-// 포터블 업데이트 배너를 닫은 뒤 다시 띄우기까지(트레이에 켜 둔 채일 때). 재시작하면 원래대로 바로 다시 뜬다
-const PORTABLE_RENAG_MS = 5 * 24 * 60 * 60 * 1000;
+const RELEASES_PAGE_URL = "https://github.com/matt14509/tarkov-price-overlay/releases";
+function openDownloads() {
+  void openUrl(RELEASES_PAGE_URL).catch((error) => log(`update: open releases page failed: ${String(error)}`));
+}
 
 // Anonymous device identifier. The canonical copy lives in a machine-wide file
 // (%PROGRAMDATA%\TarkovPriceOverlay\install_id, written by the Rust backend),
@@ -401,10 +344,9 @@ type StatsEvent =
   // 지도 사용 횟수만(detail 없음). 좌표·맵·파일명은 절대 보내지 않는다
   | "radar_open" // 11-19 스크린샷으로 뜬 지도(옛 radar_shot)는 하루 요약 rsh 로 옮김
   // 11-03 업데이트 보급 계측 — 구버전 잔존이 '안 누름'인지 '포터블'인지 가르기 위해
-  | "install_mode" // 세션당 1회. detail = portable | installer
+  | "install_mode" // portable
   | "backup_restore" // 11-20 데이터 백업 복원 수락. 11-22~ 번호를 이어받으면 새 번호로 detail = prev:<바꾸기 전 이 PC 번호>, 못 이어받으면 from:<백업한 PC 번호>
-  | "update_check" // 확인 결과. detail = available:<ver> | none | error (세션 안에서 결과가 바뀔 때만)
-  | "update_apply" // detail = downloaded | install_now | install_quit | install_next_launch | banner_shown | banner_dismiss | error | blocked:<min>
+  | "update_apply" // blocked:<min>
   // 11-03 2차 계측(v1.2.6). 전부 실행당 1회 또는 하루 1회라 행 수 영향은 하루 수백.
   | "sidecar_fail" // 사이드카가 끝내 안 뜸. detail = probe_refused|probe_timeout|probe_http_<n>|dead:<이유>
   | "display" // 실행당 1회. detail = <가로>x<세로>@<배율%> (물리 픽셀, 예 2560x1440@125)
@@ -2139,23 +2081,6 @@ function App() {
   const [statsNoticeShown, setStatsNoticeShown] = useState<boolean>(
     loadStatsNoticeShown
   );
-  // True when the running exe was launched from a portable ZIP (detected
-  // via the `_portable.marker` file dropped by portable.ps1). Portable
-  // users see a "open downloads page" link instead of the in-app NSIS
-  // installer flow, which would install a second copy elsewhere.
-  const [isPortable, setIsPortable] = useState<boolean>(false);
-  const isPortableRef = useRef(false);
-  // 1.2.7 포터블 → 설치판 전환. installedCopy = 포터블로 켰는데 이 PC 에 설치판이 있음(작업 표시줄에 고정한 옛 포터블 대책).
-  // switchedFrom = 설치판 첫 실행에서 읽은 옛 포터블 폴더 — '지워도 돼요' 안내를 닫을 때까지 남긴다.
-  const [installedCopy, setInstalledCopy] = useState<string | null>(null);
-  const [installedCopyDismissed, setInstalledCopyDismissed] = useState(false);
-  const [switchedFrom, setSwitchedFrom] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem(PORTABLE_SWITCHED_KEY);
-    } catch {
-      return null;
-    }
-  });
   const [hideoutLevels, setHideoutLevels] = useState<Record<string, number>>(
     () => {
       try {
@@ -2516,16 +2441,6 @@ function App() {
   const radarLoadingTsRef = useRef<number | null>(null); // 11-08 마지막으로 본 맵 로딩 시각(로그) — 바뀌면 새 레이드
   const radarPollBusyRef = useRef(false);
   const [history, setHistory] = useState<HistoryEntry[]>(loadHistory);
-  const [autoCheckUpdate, setAutoCheckUpdate] = useState<boolean>(
-    loadAutoCheckUpdate
-  );
-  const [autoInstallUpdate, setAutoInstallUpdate] = useState<boolean>(loadAutoInstallUpdate);
-  // 4시간 주기 재확인 클로저가 현재 값을 읽도록 ref 로도 든다
-  const autoInstallRef = useRef(loadAutoInstallUpdate());
-  useEffect(() => {
-    autoInstallRef.current = autoInstallUpdate;
-  }, [autoInstallUpdate]);
-  // 서버 공지의 min_version 보다 낮은 버전이면 차단 화면(11-03 최소 버전 레버)
   const [forcedMinVersion, setForcedMinVersion] = useState<string | null>(null);
   // 11-20 옛 버전 안내 칸: 공지 응답의 notice_below {version, ko, en, ru, zh} — 내 버전이 더 낮으면 조회 카드에 한 줄.
   // 닫으면 그 조회에서만 숨고 다음 조회에 다시 보인다. 칸이 없으면 아무것도 안 한다(서버 쪽은 필요할 때 추가)
@@ -2536,26 +2451,6 @@ function App() {
     setNoticeBelowClosed(false);
     dailyAdd("nbs"); // 하루 요약: 옛 버전 안내가 조회 카드에 보인 횟수
   }, [result, noticeBelow]);
-  // update_check 텔레메트리 중복 방지 — 같은 결과는 세션에 한 번만
-  const updateCheckReportedRef = useRef<string | null>(null);
-  const updateBannerSeenRef = useRef<string | null>(null); // 11-11 banner_shown 은 버전당 세션 1번
-  // 11-11 받아 둔 업데이트 표시: 이미 그 버전(이상)으로 켜졌으면 지운다 — 다음 실행 설치가 끝났거나 다른 길로 업데이트됨
-  useEffect(() => {
-    const v = readPendingUpdate();
-    if (v && cmpVersion(APP_VERSION, v) >= 0) {
-      // 11-19 통계: 받아 둔 업데이트가 실제로 깔렸는지 — 받을 때의 앱 버전(from)과 함께 한 번
-      let from = "";
-      try {
-        const j = JSON.parse(localStorage.getItem(UPDATE_PENDING_KEY) || "null");
-        if (j && typeof j.from === "string") from = j.from.slice(0, 16);
-      } catch {}
-      if (from) reportEvent("update_apply", `installed_from:${from}`);
-      try {
-        localStorage.removeItem(UPDATE_PENDING_KEY);
-      } catch {}
-      log(`update: pending ${v} cleared — running ${APP_VERSION}`);
-    }
-  }, []);
   const [questStatus, setQuestStatus] = useState<QuestStatus | null>(null);
   const questCfgReportedRef = useRef(false);
   const [questPathInput, setQuestPathInput] = useState<string>("");
@@ -2567,37 +2462,6 @@ function App() {
     questDisplayModeSetting === "follow" ? questModeOfGameMode(region.gameMode) : questDisplayModeSetting;
   // 와이프 리셋 대상(설정 › 퀘스트). 버튼 4개 나열 대신 선택 + 버튼 하나(11-02 설정 재편)
   const [wipeScope, setWipeScope] = useState<"pvp" | "pve" | "season" | "all">(() => questDisplayMode);
-  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
-  const [dismissedUpdate, setDismissedUpdate] = useState<string | null>(null);
-  // 11-04 포터블은 스스로 업데이트되지 않아 배너가 유일한 통로다. 닫아도(메모리에만 기억 — 재시작하면 다시 뜸)
-  // 트레이에 며칠씩 켜 두면 계속 숨어 있었다 → 포터블에 한해 닫은 지 5일이 지나면 다시 띄운다.
-  const dismissedAtRef = useRef(0);
-  const dismissUpdate = (version: string) => {
-    dismissedAtRef.current = Date.now();
-    setDismissedUpdate(version);
-    reportEvent("update_apply", "banner_dismiss"); // 11-11 계측: 배너를 닫은 횟수
-  };
-  useEffect(() => {
-    const iv = window.setInterval(() => {
-      if (!isPortableRef.current || !dismissedAtRef.current) return;
-      if (Date.now() - dismissedAtRef.current < PORTABLE_RENAG_MS) return;
-      dismissedAtRef.current = 0;
-      setDismissedUpdate(null);
-      log("update: portable banner re-shown (5 days since dismiss)");
-      reportEvent("update_apply", "portable_renag");
-    }, 60 * 60 * 1000);
-    return () => clearInterval(iv);
-  }, []);
-  const [updateChecking, setUpdateChecking] = useState<boolean>(false);
-  const [updateCheckedAt, setUpdateCheckedAt] = useState<number | null>(null);
-  const [updatePhase, setUpdatePhase] = useState<UpdatePhase>("idle");
-  const [updateProgress, setUpdateProgress] = useState<number>(0);
-  const [updateError, setUpdateError] = useState<string | null>(null);
-  // Hold the Update handle returned by check() so the Install button can
-  // call downloadAndInstall on the same object the user just saw. We keep
-  // it in a ref (not state) because mutating it shouldn't trigger renders
-  // and it's not part of the rendered UI.
-  const pendingUpdateRef = useRef<Update | null>(null);
   // In-app feedback form (posts to the DB). Mutually exclusive with the
   // donate panel so the two don't stack.
   const [showFeedback, setShowFeedback] = useState(false);
@@ -3143,49 +3007,8 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // One-shot check on mount: is this exe the portable distribution?
-  // Cached for the session — the marker file doesn't move while the app
-  // runs. Result drives the update-banner UI (Install vs Open page).
   useEffect(() => {
-    invoke<boolean>("is_portable_install")
-      .then((v) => {
-        setIsPortable(v);
-        isPortableRef.current = v;
-        log(`portable: ${v}`);
-        if (!v) reportEvent("install_mode", "installer");
-        if (v) {
-          // 11-20 포터블인데 설치판도 있는 PC 는 portable_dup(세션당 1회 그대로 — 설치판 찾기가 끝난 뒤 한 번만 보낸다)
-          invoke<string | null>("find_installed_copy")
-            .then((p) => {
-              reportEvent("install_mode", p ? "portable_dup" : "portable");
-              if (p) {
-                log(`portable: installed copy found — ${p}`);
-                setInstalledCopy(p);
-              }
-            })
-            .catch(() => reportEvent("install_mode", "portable"));
-        } else {
-          // 설치판 첫 실행: 포터블에서 전환해 왔는지(표시 파일은 Rust 가 읽고 바로 지운다 — 한 번만)
-          invoke<{ portable_dir?: string; from_version?: string; start_menu_shortcut?: boolean; desktop_shortcut?: boolean } | null>(
-            "take_portable_switch"
-          )
-            .then((m) => {
-              if (!m) return;
-              log(
-                `portable switch: from v${m.from_version ?? "?"} (${m.portable_dir ?? "?"}) — shortcuts start_menu=${m.start_menu_shortcut} desktop=${m.desktop_shortcut}`
-              );
-              reportEvent("update_apply", m.start_menu_shortcut ? "portable_switched" : "portable_switched_nolnk");
-              if (m.portable_dir) {
-                try {
-                  localStorage.setItem(PORTABLE_SWITCHED_KEY, m.portable_dir);
-                } catch {}
-                setSwitchedFrom(m.portable_dir);
-              }
-            })
-            .catch(() => {});
-        }
-      })
-      .catch(() => {});
+    reportEvent("install_mode", "portable");
   }, []);
 
   // Fetch the server-driven announcement on launch. Show it at most once per
@@ -4789,13 +4612,6 @@ function App() {
     localStorage.setItem(SOUND_KEY, String(soundOn));
   }, [soundOn]);
 
-  useEffect(() => {
-    localStorage.setItem(UPDATE_CHECK_KEY, String(autoCheckUpdate));
-  }, [autoCheckUpdate]);
-  useEffect(() => {
-    localStorage.setItem(UPDATE_AUTO_INSTALL_KEY, String(autoInstallUpdate));
-  }, [autoInstallUpdate]);
-
   // Probe sidecar diagnostics on mount, retrying until it answers (the sidecar
   // can take >3s on a cold start while it loads OCR models). Drives the admin-
   // rights banner and the elevation telemetry.
@@ -4877,303 +4693,13 @@ function App() {
     };
   }, [result?.caliber]);
 
-  // Update check + install. Uses Tauri's updater plugin: it fetches
-  // latest.json from the configured endpoint, verifies the embedded
-  // ed25519 signature against the pubkey baked into the app, and
-  // returns an Update handle whose downloadAndInstall() streams the
-  // signed installer to disk and launches it.
-  // Refs for the periodic re-check: its interval closure is created once on
-  // mount, so it must read CURRENT state via refs — and it must never fire
-  // mid-download (a tick during "downloading" reset the phase to idle,
-  // killing the progress bar and re-arming the install button).
-  const updateCheckingRef = useRef(false);
-  const updatePhaseRef = useRef<UpdatePhase>("idle");
   useEffect(() => {
-    updatePhaseRef.current = updatePhase;
-  }, [updatePhase]);
-  const checkForUpdate = async () => {
-    // Block only while an install is genuinely in progress. "error" must
-    // NOT block: otherwise one failed download froze update checks forever
-    // (4h ticks + the manual button all silently no-oped until restart).
-    // 11-19 받아 둔(downloaded) 상태에서도 확인한다 — 같은 날 새 버전이 또 나오면(1.3.3·1.3.4) 옛 버전을 깔고 다시
-    // 업데이트하던 이중 업데이트를 막는다. 같은 버전이면 아래에서 아무것도 하지 않는다.
-    if (
-      updateCheckingRef.current ||
-      updatePhaseRef.current === "downloading" ||
-      updatePhaseRef.current === "ready"
-    )
-      return;
-    updateCheckingRef.current = true;
-    setUpdateChecking(true);
-    setUpdateError(null);
-    // If we're re-checking after a prior install failure, drop the stale
-    // "error" phase now. Otherwise the banner keeps rendering the error branch
-    // ("⚠ update error: ") with an empty message for the whole network
-    // round-trip, since we just cleared updateError but not the phase.
-    if (updatePhaseRef.current === "error") setUpdatePhase("idle");
-    try {
-      const update = await checkForAppUpdate();
-      setUpdateCheckedAt(Date.now());
-      if (update) {
-        if (updatePhaseRef.current === "downloaded" && pendingUpdateRef.current?.version === update.version) return; // 이미 받아 둔 그 버전
-        pendingUpdateRef.current = update;
-        setUpdateInfo({ version: update.version, notes: update.body ?? null });
-        setUpdatePhase("idle");
-        log(`update: ${APP_VERSION} -> ${update.version} available`);
-        reportUpdateCheck(`available:${update.version.slice(0, 16)}`);
-        // 조용한 자동 업데이트(설치판만): 지금 받아 두고 트레이 '종료'·'지금 적용'·다음 실행 때 설치한다.
-        // 포터블은 exe 교체가 안 되니 기존대로 배너에서 페이지로 보낸다.
-        if (autoInstallRef.current && !isPortableRef.current) {
-          // 지난번에 받아 두고 설치 못 한 그 버전 + 켠 직후 + 게임이 꺼져 있음 → 지금 설치(모르면 게임 중으로 보고 미룬다)
-          const nextLaunch =
-            readPendingUpdate() === update.version &&
-            Date.now() - APP_STARTED_AT < NEXT_LAUNCH_WINDOW_MS &&
-            !(await invoke<boolean>("game_running").catch(() => true));
-          if (nextLaunch) {
-            log(`update: installing ${update.version} on launch (downloaded last session)`);
-            void installSavedOnLaunch(update);
-          } else {
-            void downloadUpdateQuietly(update);
-          }
-        }
-      } else {
-        pendingUpdateRef.current = null;
-        setUpdateInfo(null);
-        log(`update: up to date (${APP_VERSION})`);
-        reportUpdateCheck("none");
-        invoke("update_clear_saved").catch(() => {}); // 받아 둔 옛 파일이 남아 있으면 지운다
-      }
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      log(`update: check failed — ${msg}`);
-      reportUpdateCheck(`error:${updateErrorKind(msg)}`); // 11-19 error → error:<net|timeout|http_N|sig>
-      setUpdateError(msg);
-      // Keep any previously-seen updateInfo: a transient network failure on
-      // a periodic re-check must not erase a valid update banner for 4h.
-    } finally {
-      updateCheckingRef.current = false;
-      setUpdateChecking(false);
-    }
-  };
-
-  const reportUpdateCheck = (detail: string) => {
-    if (updateCheckReportedRef.current === detail) return;
-    updateCheckReportedRef.current = detail;
-    reportEvent("update_check", detail);
-  };
-
-  // 11-03 조용한 자동 업데이트 1단계: 서명 검증까지 끝낸 설치 파일을 받아만 둔다.
-  // 설치는 트레이 '종료' 때(아래 tray-exit 리스너) 또는 배너 '지금 적용'.
-  const downloadUpdateQuietly = async (update: Update) => {
-    setUpdatePhase("downloading");
-    setUpdateProgress(0);
-    setUpdateError(null);
-    // 11-19 받기는 Rust(update_download)가 디스크에 저장까지 한다. 진행률은 update-progress 이벤트
-    const unProgress = listen<{ d: number; t: number | null }>("update-progress", (e) => {
-      const { d, t: total } = e.payload;
-      if (total && total > 0) setUpdateProgress(Math.min(100, Math.round((d / total) * 100)));
-    });
-    try {
-      const fresh = await invoke<boolean>("update_download", { version: update.version });
-      setUpdateProgress(100);
-      setUpdatePhase("downloaded");
-      log(`update: ${update.version} ${fresh ? "downloaded" : "already on disk"} — installs on tray quit, Apply now, or next launch`);
-      reportEvent("update_apply", fresh ? "downloaded" : "downloaded_reuse");
-      try {
-        localStorage.setItem(UPDATE_PENDING_KEY, JSON.stringify({ v: update.version, at: Date.now(), from: APP_VERSION }));
-      } catch {}
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      log(`update: background download failed — ${msg}`);
-      setUpdateError(msg);
-      setUpdatePhase("error");
-      reportEvent("update_apply", `error:dl:${updateErrorKind(msg)}`); // 11-20 단계(dl 받기·inst 설치)·종류
-    } finally {
-      unProgress.then((f) => f()).catch(() => {});
-    }
-  };
-
-  // 11-19 다음 실행 설치: 디스크에 받아 둔 파일이 있으면 다시 받지 않고(서명 재검증) 바로 설치한다. 없으면 예전처럼 받아서 설치.
-  const installSavedOnLaunch = async (update: Update) => {
-    const saved = await invoke<string | null>("update_saved_version").catch(() => null);
-    if (saved !== update.version) return runInstall(false, true);
-    reportEvent("update_apply", "install_next_launch");
-    setUpdatePhase("ready");
-    try {
-      await invoke("update_download", { version: update.version }); // 디스크 파일 검증만(같으면 받지 않음)
-      await invoke("prepare_quit").catch(() => {});
-      await invoke("update_install_saved");
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      log(`update: install from disk failed — ${msg}`);
-      setUpdateError(msg);
-      setUpdatePhase("error");
-      reportEvent("update_apply", `error:inst:${updateErrorKind(msg)}`);
-      try {
-        localStorage.removeItem(UPDATE_PENDING_KEY);
-      } catch {}
-      await relaunch().catch(() => {}); // prepare_quit 뒤라 엔진이 꺼졌다 — 새로 켠다(applyDownloadedUpdate 와 같은 이유)
-    }
-  };
-
-  // 받아 둔 업데이트를 지금 설치(앱 종료 → 설치 프로그램).
-  const applyDownloadedUpdate = async () => {
-    const update = pendingUpdateRef.current;
-    if (!update) return;
-    await message(t.updateStartGuide, { title: t.updateStartTitle, kind: "info" });
-    setUpdatePhase("ready");
-    reportEvent("update_apply", "install_now");
-    try {
-      await invoke("prepare_quit").catch(() => {});
-      await invoke("update_install_saved"); // 11-19 디스크 파일·서명 재검증(update_cache.rs)
-      await relaunch();
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      log(`update: install failed — ${msg}`);
-      setUpdateError(msg);
-      setUpdatePhase("error");
-      reportEvent("update_apply", `error:inst:${updateErrorKind(msg)}`);
-      // 11-17 여기까지 오면 prepare_quit 이 이미 엔진을 끄고 종료 표시·단축키 감시를 멈춘 상태다 — 그대로 두면 조회가 안 되고
-      // 창 닫기가 트레이로 숨지 않고 진짜 종료가 된다(되돌리는 길이 없음). 실패를 알리고 앱을 새로 켠다.
-      await message(`${t.updateError}: ${msg}`, { title: t.updateStartTitle, kind: "error" }).catch(() => {});
-      await relaunch().catch(() => {});
-    }
-  };
-
-  // onClick 에 바로 넘기는 installUpdate 는 인자 없음. 포터블 전환은 runInstall(true) 로 같은 흐름을 탄다
-  const installUpdate = () => runInstall(false);
-  // nextLaunch = 지난번에 받아 둔 업데이트를 이번 실행 직후 설치(확인 창 없이 — 배너 진행률·설치 창만)
-  const runInstall = async (portableSwitch: boolean, nextLaunch = false) => {
-    const update = pendingUpdateRef.current;
-    if (!update) return;
-    if (updatePhaseRef.current === "downloaded") return applyDownloadedUpdate();
-    if (updatePhaseRef.current === "downloading") return; // 자동 다운로드가 받는 중 — 겹치지 않게
-    if (nextLaunch) {
-      reportEvent("update_apply", "install_next_launch");
-    } else if (!portableSwitch) {
-      reportEvent("update_apply", "install_now");
-      // Tell the user what's about to happen: the app closes and the installer
-      // downloads + launches with a gap before the setup window appears. Without
-      // this, that silent gap reads like the update stalled. (t is the active
-      // language strings.) 포터블 전환은 확인 창에 같은 안내가 들어 있어 생략.
-      await message(t.updateStartGuide, { title: t.updateStartTitle, kind: "info" });
-    }
-    setUpdatePhase("downloading");
-    setUpdateProgress(0);
-    setUpdateError(null);
-    let downloaded = 0;
-    let total = 0;
-    try {
-      await update.downloadAndInstall((event) => {
-        // Plugin emits three event kinds: Started (total size known),
-        // Progress (chunk bytes), Finished (download+verify done; NSIS
-        // about to spawn). We translate to a 0–100 percent so the
-        // banner can render a progress bar without remembering bytes.
-        if (event.event === "Started") {
-          total = event.data.contentLength ?? 0;
-        } else if (event.event === "Progress") {
-          downloaded += event.data.chunkLength;
-          if (total > 0) {
-            setUpdateProgress(Math.min(100, Math.round((downloaded / total) * 100)));
-          }
-        } else if (event.event === "Finished") {
-          setUpdateProgress(100);
-        }
-      });
-      setUpdatePhase("ready");
-      log(`update: installed ${update.version}, relaunching`);
-      await relaunch();
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      log(`update: install failed — ${msg}`);
-      setUpdateError(msg);
-      setUpdatePhase("error");
-      reportEvent("update_apply", portableSwitch ? "portable_switch_error" : `error:inst:${updateErrorKind(msg)}`);
-      // 다음 실행 설치가 실패했으면 표시를 지운다 — 켤 때마다 같은 실패를 되풀이하지 않게(배너 '지금 설치'는 그대로)
-      if (nextLaunch) {
-        try {
-          localStorage.removeItem(UPDATE_PENDING_KEY);
-        } catch {}
-      }
-    }
-  };
-
-  // 1.2.7 포터블 → 설치판 원클릭 전환: 동의를 받은 뒤에만 받는다(포터블은 자동 다운로드 안 함).
-  // 같은 설치 파일·같은 진행률 UI 를 쓰고, 설치 직전에 표시 파일을 남겨 설치 훅이 바로가기를 만들게 한다.
-  const startPortableSwitch = async () => {
-    const update = pendingUpdateRef.current;
-    if (!update) return;
-    if (updatePhaseRef.current === "downloading" || updatePhaseRef.current === "ready") return;
-    const yes = await ask(t.portableSwitchConfirm.replace("{ver}", update.version), {
-      title: t.portableSwitchTitle,
-      kind: "info",
-      okLabel: t.portableSwitchOk,
-      cancelLabel: t.portableSwitchCancel,
-    }).catch(() => false);
-    if (!yes) {
-      log("portable switch: cancelled");
-      reportEvent("update_apply", "portable_switch_cancel"); // 11-20 확인 창에서 취소
-      return;
-    }
-    reportEvent("update_apply", "portable_switch_click");
-    try {
-      const at = await invoke<string>("mark_portable_switch", { fromVersion: APP_VERSION });
-      log(`portable switch: marker written — ${at}`);
-    } catch (e) {
-      // 표시 파일을 못 남겨도 설치는 된다(바로가기만 안 생김) — 막지 않고 기록만
-      log(`portable switch: marker failed — ${String(e)}`);
-      reportEvent("update_apply", "portable_switch_error");
-    }
-    await runInstall(true);
-  };
-
-  // 트레이 '종료': Rust 가 바로 끝내지 않고 이 이벤트를 먼저 보낸다(8초 안에 exit_app 이
-  // 안 오면 Rust 쪽 안전장치가 강제 종료). 받아 둔 업데이트가 있으면 여기서 설치한다 —
-  // 설치 프로그램이 앱·사이드카를 정리하고(installer-hooks.nsh) 프로세스를 끝낸다.
-  useEffect(() => {
-    const un = listen("tray-exit", async () => {
-      const update = pendingUpdateRef.current;
-      if (update && updatePhaseRef.current === "downloaded") {
-        log(`update: installing ${update.version} on quit`);
-        reportEvent("update_apply", "install_quit");
-        try {
-          await invoke("prepare_quit").catch(() => {});
-          await invoke("update_install_saved"); // 11-19 디스크 파일·서명 재검증
-        } catch (e) {
-          log(`update: install on quit failed — ${String(e)}`);
-        }
-      }
-      invoke("exit_app").catch(() => {});
-    });
+    const unlisten = listen("tray-exit", () => void invoke("exit_app").catch(() => {}));
     return () => {
-      un.then((f) => f());
+      unlisten.then((unsubscribe) => unsubscribe()).catch(() => {});
     };
   }, []);
 
-  // Auto-check shortly after mount, then every 4h while running. The overlay
-  // is tray-resident and often stays up for DAYS — a single startup check
-  // meant long-running sessions never learned about new releases, which is
-  // why update adoption lagged. Periodic re-checks close that gap.
-  useEffect(() => {
-    // deps on the toggle: turning auto-check OFF mid-session must actually
-    // stop the 4h interval (with [] deps the mount-time closure kept firing
-    // until restart — meaningful for a tray-resident app).
-    if (!autoCheckUpdate) return;
-    const t = window.setTimeout(() => {
-      checkForUpdate();
-    }, 3000);
-    const iv = window.setInterval(() => {
-      checkForUpdate();
-    }, 4 * 60 * 60 * 1000);
-    return () => {
-      clearTimeout(t);
-      clearInterval(iv);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoCheckUpdate]);
-
-  // 가이드 사이트를 진행도와 함께 연다. 사이트의 sync.js 가 주소 해시(#sync=base64 JSON)를 읽어 완료 퀘스트를
-  // 반영하므로, 브라우저가 127.0.0.1 접근을 막는 환경에서도 연동이 된다. 실패하면 그냥 가이드만 연다.
   const openGuideWithProgress = async () => {
     // 11-04: 진행도를 못 읽으면 #sync-fail=<이유> 로 열어 사이트가 GA4(sync_fail_hash)로 센다 — 전엔 그냥 열려 실패가 안 보였다
     let hash = "#sync-fail=sidecar";
@@ -5370,11 +4896,10 @@ function App() {
       // 11-03 퀘스트 연동 켬 여부·경로 유효·퀘스트 수(세션당 1회) — 실제로 켜는 사람 수를 처음 재는 것
       if (!questCfgReportedRef.current) {
         questCfgReportedRef.current = true;
-        // 11-11 ac=업데이트 자동 확인·ai=자동 설치(받아 두기) — 받아 둔 업데이트가 설치 안 되는 원인이 설정 탓인지 가르려고
         // 11-12 ws=지도 나란히 보기 0(꺼짐)·L/R(지도 왼쪽/오른쪽, 외부 PR #2) — 켠 사람 수와 왼쪽을 고르는 비율
         // 11-15 T/B(지도 위/아래, 피드백 #62) 추가 — 고른 값 그대로(왼쪽·오른쪽인데 세로 창이라 쌓인 경우는 L/R)
         const ws = localStorage.getItem(WIDE_KEY) === "1" ? wideSideCode(loadWideMapSide(localStorage)) : "0";
-        reportEvent("config", `qs=${data.enabled ? 1 : 0};qp=${data.effective_path_valid ? 1 : 0};qn=${Number(data.quest_count) || 0};ac=${loadAutoCheckUpdate() ? 1 : 0};ai=${autoInstallRef.current ? 1 : 0};ws=${ws};msn=${localStorage.getItem(MINI_SNAP_KEY) === "0" ? 0 : 1};mww=${localStorage.getItem(MINI_WITH_WIDE_KEY) === "1" ? 1 : 0};mts=${loadMapTextScale()}`);
+        reportEvent("config", `qs=${data.enabled ? 1 : 0};qp=${data.effective_path_valid ? 1 : 0};qn=${Number(data.quest_count) || 0};ws=${ws};msn=${localStorage.getItem(MINI_SNAP_KEY) === "0" ? 0 : 1};mww=${localStorage.getItem(MINI_WITH_WIDE_KEY) === "1" ? 1 : 0};mts=${loadMapTextScale()}`);
         // 11-27 시즌 2 대비: 모드를 모르는 로그 폴더 수(하루 요약 umf, 있을 때만) — 새 시즌·새 모드 이름표를 당일 알려고.
         // config 상세는 서버가 64자에서 자르므로(넘으면 통째로 버림) 거기 붙이지 않는다. 이름표 원문은 엔진 /quests/status unknown_mode_words.
         const umf = Number(data.unknown_mode_folders) || 0;
@@ -6697,55 +6222,14 @@ function App() {
               {t.forcedUpdateBody.replace("{cur}", APP_VERSION).replace("{min}", forcedMinVersion)}
             </div>
             <div className="forced-update-actions">
-              {!updateInfo ? (
-                <button
-                  className="reset-btn update-btn"
-                  onClick={() => openUrl(RELEASES_PAGE_URL).catch((e) => log(`update: open releases page failed — ${String(e)}`))}
-                >
-                  {t.updateOpenPage}
-                </button>
-              ) : isPortable && (updatePhase === "idle" || updatePhase === "error") ? (
-                <>
-                  <button className="reset-btn update-btn" onClick={startPortableSwitch}>{t.portableSwitchBtn}</button>
-                  <button
-                    className="reset-btn"
-                    onClick={() => openUrl(RELEASES_PAGE_URL).catch((e) => log(`update: open releases page failed — ${String(e)}`))}
-                  >
-                    {t.updateOpenPage}
-                  </button>
-                </>
-              ) : updatePhase === "downloaded" ? (
-                <button className="reset-btn update-btn" onClick={applyDownloadedUpdate}>{t.updateApplyNow}</button>
-              ) : updatePhase === "downloading" ? (
-                <span>{t.updateDownloading} {updateProgress}%</span>
-              ) : updatePhase === "ready" ? (
-                <span>{t.updateRestarting}</span>
-              ) : (
-                <button className="reset-btn update-btn" onClick={installUpdate}>{t.updateInstall}</button>
-              )}
+              <button className="reset-btn update-btn" onClick={openDownloads}>{t.updateOpenPage}</button>
             </div>
           </div>
         )}
 
-        {/* 배너는 한 번에 하나만(11-02 점검): 통계 안내 > 업데이트 > 관리자 권한 > 서버 공지.
-            첫 실행에 넷이 같이 떠 카드가 배너로 가득 차던 것 — 하나를 닫으면 다음 것이 보인다 */}
         {(() => {
           const adminNeeded = !!adminInfo && adminInfo.is_admin === false && !adminDismissed;
-          const banner = adminFirst && adminNeeded
-            ? "admin"
-            : !statsNoticeShown
-            ? "consent"
-            : isPortable && installedCopy && !installedCopyDismissed
-              ? "installed"
-              : !isPortable && switchedFrom
-                ? "switched"
-            : updateInfo && updateInfo.version !== dismissedUpdate
-              ? "update"
-              : adminNeeded
-                ? "admin"
-                : announcementText
-                  ? "announce"
-                  : null;
+          const banner = adminFirst && adminNeeded ? "admin" : !statsNoticeShown ? "consent" : adminNeeded ? "admin" : announcementText ? "announce" : null;
           // 하루 요약 대신 도움 이벤트(help): admin:shown = 순서대로 보임 · admin:first = 게임 중 F2 0회라 맨 앞으로 · admin:relaunch = 다시 켜기 누름
           if (banner === "announce" && !announceShownRef.current) {
             announceShownRef.current = true;
@@ -6777,177 +6261,6 @@ function App() {
           </div>
         )}
 
-        {banner === "installed" && (
-          <div className="update-banner">
-            <span className="update-text">
-              <Icon name="update" /> {t.portableInstalledFound}
-            </span>
-            <button
-              className="reset-btn update-btn"
-              onClick={() => {
-                reportEvent("update_apply", "portable_open_installed");
-                invoke("launch_installed_copy").catch((e) => log(`portable: launch installed failed — ${String(e)}`));
-              }}
-            >
-              {t.portableOpenInstalled}
-            </button>
-            <button className="settings-btn" onClick={() => setInstalledCopyDismissed(true)} title={t.updateLater}>
-              <Icon name="x" />
-            </button>
-          </div>
-        )}
-
-        {banner === "switched" && switchedFrom && (
-          <div className="update-banner">
-            <span className="update-text">
-              <Icon name="check" /> {t.portableSwitchedDone}
-            </span>
-            <button
-              className="reset-btn"
-              onClick={() => invoke("open_folder", { path: switchedFrom }).catch((e) => log(`portable: open folder failed — ${String(e)}`))}
-              title={switchedFrom}
-            >
-              {t.portableOpenFolder}
-            </button>
-            <button
-              className="settings-btn"
-              onClick={() => {
-                try {
-                  localStorage.removeItem(PORTABLE_SWITCHED_KEY);
-                } catch {}
-                setSwitchedFrom(null);
-              }}
-              title={t.dismiss}
-            >
-              <Icon name="x" />
-            </button>
-          </div>
-        )}
-
-        {banner === "update" && updateInfo && (
-          <div
-            className="update-banner"
-            ref={(el) => {
-              // 11-11 계측: 카드가 보일 때 업데이트 배너가 떠 있었나(버전당 세션 1번) — 노출 → 닫기(banner_dismiss)·설치로 이어지는지
-              if (el && cardVisible && updateBannerSeenRef.current !== updateInfo.version) {
-                updateBannerSeenRef.current = updateInfo.version;
-                reportEvent("update_apply", "banner_shown");
-              }
-            }}
-          >
-            {updatePhase === "idle" && (
-              <>
-                <span className="update-text">
-                  <Icon name="update" /> {t.updateAvailable} <strong>v{updateInfo.version}</strong>
-                  {/* One-line release notes: seeing WHAT the update brings is
-                      the cheapest adoption nudge there is. */}
-                  {updateInfo.notes && (
-                    <span className="update-notes">
-                      {" "}— {updateInfo.notes.split("\n")[0].slice(0, 120)}
-                    </span>
-                  )}
-                  {isPortable && (
-                    <span className="update-portable-hint">
-                      {" "}— {t.updatePortableHint}
-                    </span>
-                  )}
-                </span>
-                {isPortable ? (
-                  // 1.2.7: 포터블도 같은 설치 파일로 '설치판으로 전환'(동의 후). 포터블 폴더는 그대로 남고
-                  // 설정·진행은 이어진다. 새 포터블 ZIP 을 직접 받고 싶은 사람을 위해 페이지 버튼도 남긴다.
-                  <>
-                    <button className="reset-btn update-btn" onClick={startPortableSwitch} title={t.updatePortableHint}>
-                      {t.portableSwitchBtn}
-                    </button>
-                    <button
-                      className="reset-btn"
-                      onClick={() =>
-                        openUrl(RELEASES_PAGE_URL).catch((e) =>
-                          log(`update: open releases page failed — ${String(e)}`)
-                        )
-                      }
-                    >
-                      {t.updateOpenPage}
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    className="reset-btn update-btn"
-                    onClick={installUpdate}
-                  >
-                    {t.updateInstall}
-                  </button>
-                )}
-                <button
-                  className="settings-btn"
-                  onClick={() => dismissUpdate(updateInfo.version)}
-                  title={t.updateLater}
-                >
-                  <Icon name="x" />
-                </button>
-              </>
-            )}
-            {updatePhase === "downloading" && (
-              <span className="update-text update-progress-wrap">
-                <Icon name="download" /> {t.updateDownloading} {updateProgress}%
-                <span className="update-progress-track" aria-hidden="true">
-                  <span
-                    className="update-progress-fill"
-                    style={{ width: `${updateProgress}%` }}
-                  />
-                </span>
-              </span>
-            )}
-            {updatePhase === "downloaded" && (
-              <>
-                <span className="update-text">
-                  <Icon name="check" /> <strong>v{updateInfo.version}</strong> {t.updateDownloaded}
-                </span>
-                <button className="reset-btn update-btn" onClick={applyDownloadedUpdate}>
-                  {t.updateApplyNow}
-                </button>
-                <button
-                  className="settings-btn"
-                  onClick={() => dismissUpdate(updateInfo.version)}
-                  title={t.updateLater}
-                >
-                  <Icon name="x" />
-                </button>
-              </>
-            )}
-            {updatePhase === "ready" && (
-              <span className="update-text"><Icon name="check" /> {t.updateRestarting}</span>
-            )}
-            {updatePhase === "error" && (
-              <>
-                <span className="update-text">
-                  <Icon name="warn" /> {t.updateError}: {updateError}
-                </span>
-                <button
-                  className="reset-btn update-btn"
-                  onClick={isPortable ? startPortableSwitch : installUpdate}
-                >
-                  {t.updateRetry}
-                </button>
-                <button
-                  className="settings-btn"
-                  onClick={() => {
-                    // Dismissable error: reset to idle so periodic checks
-                    // resume, and mute this version's banner.
-                    setUpdatePhase("idle");
-                    setUpdateError(null);
-                    dismissUpdate(updateInfo.version);
-                  }}
-                  title={t.updateLater}
-                >
-                  <Icon name="x" />
-                </button>
-              </>
-            )}
-          </div>
-        )}
-
-        {/* 지도 자료 보내기 — 답할 때까지 카드 맨 위(공지·관리자 안내보다 위). 둘러보기 중엔 안 띄움 */}
         {banner === "admin" && (
           <div className="admin-banner">
             <span className="admin-text">
@@ -8066,52 +7379,8 @@ function App() {
               />
             </div>
             <div className="settings-row">
-              <label>{t.autoCheckUpdate}</label>
-              <input
-                type="checkbox"
-                checked={autoCheckUpdate}
-                onChange={(e) => setAutoCheckUpdate(e.target.checked)}
-              />
-            </div>
-            {!isPortable && (
-              <div className="settings-row">
-                <label>
-                  {t.autoInstallUpdate}
-                  <span className="settings-hint-inline"> {t.autoInstallUpdateHint}</span>
-                </label>
-                <input
-                  type="checkbox"
-                  checked={autoInstallUpdate}
-                  onChange={(e) => setAutoInstallUpdate(e.target.checked)}
-                />
-              </div>
-            )}
-            <div className="settings-row">
-              <label>
-                {t.update}
-                <span className="settings-hint-inline">
-                  {" "}
-                  v{APP_VERSION}
-                </span>
-              </label>
-              <button
-                className="reset-btn"
-                onClick={() => {
-                  // Clear any earlier dismissal: a user who hid an update and
-                  // then explicitly clicks "check" wants to SEE it again —
-                  // otherwise the banner stays muted (updateInfo.version ===
-                  // dismissedUpdate) and the click looks like it did nothing.
-                  setDismissedUpdate(null);
-                  checkForUpdate();
-                }}
-                disabled={updateChecking}
-              >
-                {updateChecking
-                  ? t.updateChecking
-                  : updateCheckedAt && !updateInfo
-                    ? <><Icon name="check" /> {t.updateUpToDate}</>
-                    : t.updateCheckNow}
-              </button>
+              <label>{t.update}<span className="settings-hint-inline"> v{APP_VERSION}</span></label>
+              <button className="reset-btn" onClick={openDownloads}>{t.updateOpenPage}</button>
             </div>
             <div className="copyright">
               <div className="copyright-line">{t.copyright}</div>

@@ -1,6 +1,6 @@
 # Build & Release
 
-베타 .exe 인스톨러를 만드는 절차.
+Windows 포터블 ZIP을 만드는 절차.
 
 ## 사전 준비 (한 번만)
 
@@ -32,15 +32,17 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 1. venv에 의존성 + PyInstaller 설치. `scripts/prepare-native.ps1`에서 Rust DLL을 빌드하고 SHA-256이 고정된 PP-OCRv5 모델과 ONNX Runtime을 준비.
 2. `tarkov-server.spec`로 Python 서버를 `dist-python/tarkov-server/`에 패키징
 3. 결과를 `src-tauri/binaries/`로 복사 + sidecar 이름 규약(`tarkov-server-x86_64-pc-windows-msvc.exe`)에 맞게 rename
-4. `npm run tauri build --bundles nsis` 실행
+4. Tauri EXE를 빌드하고 실행 파일, 사이드카, 런타임 파일을 ZIP으로 압축
 
-산출물: `src-tauri/target/release/bundle/nsis/Tarkov Price Overlay_<version>_x64-setup.exe`
+산출물: `src-tauri/target/release/portable/Tarkov Price Overlay_<version>_portable.zip`
+
+For local development, pass `-SkipBundle` to build the executable without zipping it.
 
 ## GitHub Actions
 
-The **Windows release** workflow runs for app changes pushed to `dev` and can also be started manually in Actions. A successful `dev` build publishes a GitHub prerelease tagged `dev-<run>.<attempt>` with the x64 NSIS installer, portable ZIP, and SHA-256 checksums. The same files are available in the run's `windows-release` artifact.
+The **Windows release** workflow runs for app changes pushed to `dev` and can also be started manually in Actions. A successful `dev` build publishes a GitHub prerelease tagged `dev-<run>.<attempt>` with the portable ZIP and `SHA256SUMS.txt`. The same files are available in the run's `windows-release` artifact.
 
-Push a version tag that matches the package version in the tagged commit to create a draft GitHub Release with the same files. CI builds the installer without Tauri updater signatures. The existing signed release script handles the format required by the in-app updater.
+Push a version tag that matches the package version in the tagged commit to create a draft GitHub Release with the same files. The app opens the Releases page from Settings. For an update, exit the app and extract the new ZIP to a fresh folder.
 
 ## Rust web UI
 
@@ -90,5 +92,5 @@ Remove-Item -Recurse -Force dist-python, build-python, src-tauri\binaries, src-t
 ```
 
 ## 베타 테스터에게 전달
-- 결과 .exe + `installer-readme.txt`를 클라우드 링크(Drive/OneDrive)로 전달
+- 포터블 ZIP을 전달합니다. ZIP 안에 실행 파일과 `READ_ME_FIRST.txt`가 들어 있습니다.
 - 코드 사이닝 미적용이라 SmartScreen 우회 안내 포함

@@ -1,4 +1,4 @@
-# Integrated build for tarkov-price-overlay (PyInstaller -> Tauri NSIS).
+# Integrated build for the portable Tarkov Price Overlay.
 #
 # Run from C:\project root in PowerShell:
 #   pwsh -File scripts\build.ps1
@@ -8,9 +8,7 @@
 # Flags (for faster iteration on the parts you actually changed):
 #   -SkipPython   reuse the already-staged sidecar in src-tauri\binaries\
 #                 (3-5 min saved; safe ONLY when no python-core/* changed)
-#   -SkipBundle   pass --no-bundle to tauri so NSIS isn't built
-#                 (~1 min saved; the local-test loop runs target\release\exe
-#                  directly anyway, so NSIS is only needed for release.ps1)
+#   -SkipBundle   build the EXE without creating the portable ZIP
 #   -SkipDeps     skip `pip install` step (no-op if requirements.txt unchanged
 #                 since last build — kept as an opt-in escape hatch)
 #
@@ -149,23 +147,13 @@ if ($SkipPython) {
     Write-Host "[build] recorded python input hash for the skip cache"
 }
 
-# 4) Tauri build. --no-bundle skips NSIS (we run target\release\*.exe directly
-# during local testing). Full bundle is only needed for release.ps1 / signed
-# updater artifacts.
-if ($SkipBundle) {
-    Write-Host "[build] running tauri build (--no-bundle)"
-    & npm run tauri -- build --no-bundle -- --locked
-} else {
-    Write-Host "[build] running tauri build (NSIS only)"
-    & npm run tauri -- build --bundles nsis -- --locked
-}
+Write-Host "[build] compiling the Tauri EXE"
+& npm run tauri -- build --no-bundle -- --locked
 if ($LASTEXITCODE -ne 0) { throw 'Tauri build failed' }
+
+if (-not $SkipBundle) {
+    & "$PSScriptRoot\portable.ps1"
+}
 
 Write-Host ""
 Write-Host "[build] done."
-if ($SkipBundle) {
-    Write-Host "  exe at: src-tauri\target\release\tarkov-price-overlay.exe"
-    Write-Host "  (launch via scripts\run-local.ps1)"
-} else {
-    Write-Host "  installer at: src-tauri\target\release\bundle\nsis\*.exe"
-}
