@@ -199,6 +199,7 @@ type Props = {
   widthRange?: [number, number];
   onSizeReset?: () => void; // '원래대로' — 카드 폭·패널에 맞춤
   extraTools?: React.ReactNode; // 11-18 도구 줄 끝에 붙일 버튼(파티·미니맵 모드)
+  partyPanel?: React.ReactNode;
   hideBottom?: boolean;
   onToggleBottom?: () => void;
   hideSide?: boolean;
@@ -428,7 +429,7 @@ function hazardPt(h: MapDoc["hazards"][number]): Pt | null {
   return null;
 }
 
-export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onToggleLayer, hiddenQuests, arrowFocusIds, onToggleArrowFocus, onClearArrowFocus, size, fixed, highlightKey, bigMe, mini, mapAlpha = 1, friends, partyQuests, onSize, sizeRange, width, onWidth, widthRange, onSizeReset, extraTools, hideBottom, onToggleBottom, hideSide, onToggleSide, mapAge, onMapClose, autoShot, onToggleAutoShot }: Props) {
+export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onToggleLayer, hiddenQuests, arrowFocusIds, onToggleArrowFocus, onClearArrowFocus, size, fixed, highlightKey, bigMe, mini, mapAlpha = 1, friends, partyQuests, onSize, sizeRange, width, onWidth, widthRange, onSizeReset, extraTools, partyPanel, hideBottom, onToggleBottom, hideSide, onToggleSide, mapAge, onMapClose, autoShot, onToggleAutoShot }: Props) {
   const ts = useMapTextScale(); // 11-22 지도 글자 배율(1 = 100%)
   // 친구 경과 시간·반짝임·흐림 — 그릴 때마다 지금 시각으로 계산하고, 친구가 있으면 1초마다 다시 그린다
   // (시각을 상태로 들고 있으면 처음 그린 시각에 멈춘 채 시작해 '12초 전'이 '8초 전'으로 나왔다 — 11-05 시험에서 발견)
@@ -894,7 +895,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     const el = wrapRef.current;
     if (!el) return;
     const onWheel = (event: WheelEvent) => {
-      if ((event.target as Element | null)?.closest?.(".radar-sizeedit, .radar-rh") || !viewportRef.current || !navigation.current) return;
+      if ((event.target as Element | null)?.closest?.(".radar-sizeedit, .radar-rh, .radar-party-popup") || !viewportRef.current || !navigation.current) return;
       event.preventDefault();
       const bounds = el.getBoundingClientRect();
       const zoom = navigation.current.map_zoom(viewportRef.current, event.clientX - bounds.left, event.clientY - bounds.top, event.deltaY < 0, SPAN_MIN, SPAN_MAX);
@@ -1590,6 +1591,12 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
           }
         }} />
         {hideBottom && selInfo}
+        {!mini && !hideBottom && partyPanel && (
+          <section className="radar-party-popup" aria-label={t.partyTitle}
+            onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
+            {partyPanel}
+          </section>
+        )}
       </div>
       {!mini && !hideBottom && ((doc && slug) || extraTools || onToggleAutoShot) && (
         <div className="radar-xtools">

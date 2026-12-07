@@ -208,15 +208,8 @@ let sideAppliedFor: string | null = null;
 export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onPickMap, onClose, size, onSize, width = 0, onWidth, fill, highlightKey, story, onPickStory, mini, onMini, miniSize = RADAR_MINI_DEFAULT, onMiniSize, mapAlpha = 100, onMapAlpha, textScale = 100, onTextScale, dragRegion, party, companionQuests, onMiniClose, autoShot, onToggleAutoShot }: Props) {
   const [showParty, setShowParty] = useState(false);
   const [showHelp, setShowHelp] = useState(false); // 지도 사용법 — 나란히에선 파티 창과 같은 자리에 떠서 하나를 열면 다른 하나를 닫는다(12-04)
-  // 11-11 파티 창을 열면 그 창이 다 보이게 카드를 필요한 만큼만 스크롤(작은 창·안내 상자가 있으면 아래가 걸쳤다 — 실측 32px).
-  // 나란히 모드에선 이미 보이는 자리라 그대로
-  useEffect(() => {
-    if (!showParty) return;
-    const id = requestAnimationFrame(() => (radarRef.current?.querySelector(".party") as HTMLElement | null)?.scrollIntoView({ block: "nearest" }));
-    return () => cancelAnimationFrame(id);
-  }, [showParty]);
   // 나란히(fill): 지도 높이를 '패널 − 고정값'이 아니라 실제로 그려진 나머지(머리글·경고·칩·아래 조작부·세로면 목록 열) 높이를
-  // 재서 정한다 — 파티 패널을 열거나 경고 줄이 생겨도 패널 밖으로 넘치지 않게(11-05: 고정값이라 아래가 잘렸다)
+  // 재서 정한다 — 경고 줄이 생겨도 패널 밖으로 넘치지 않게(11-05: 고정값이라 아래가 잘렸다)
   const radarRef = useRef<HTMLDivElement>(null);
   const siteSeen = useRef(false); // 11-10 사이트 스토리 체크 줄 노출 지표(ssh)는 패널을 연 동안 한 번만
   const [fitSize, setFitSize] = useState<number | null>(null);
@@ -558,6 +551,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
       {miniBtn}
     </>
   );
+  const partyPanel = party && showParty ? <PartyPanel party={party} t={t} data={data} hidden={hiddenSet} /> : null;
   const toolbarOf = (withBtns: boolean) => (
     <>
       <div className="radar-foot">
@@ -572,7 +566,6 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
           )}
           {withBtns && sideBtns}
         </div>
-        {party && showParty && <PartyPanel party={party} t={t} data={data} hidden={hiddenSet} />}
       </>
   );
   const toolbar = toolbarOf(false); // 지도가 있는 화면 — 버튼은 도구 줄에
@@ -629,6 +622,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
   const controlsNoMap = (
     <>
       {toolbarOf(true)}
+      {partyPanel && <div className="radar-party-inline">{partyPanel}</div>}
       {moreControls}
     </>
   );
@@ -674,6 +668,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
           <div className="radar-leftcol" style={leftW != null ? { flex: "0 0 auto", width: leftW } : undefined}>
             <RadarMap data={data} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} hiddenQuests={hiddenSet} arrowFocusIds={arrowFocusIds} onToggleArrowFocus={toggleArrowFocus} onClearArrowFocus={clearArrowFocus} size={wideSize} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mapAlpha={mapAlpha / 100} friends={friendsHere} partyQuests={partyQuests}
               onSize={pickWideCap} sizeRange={[WIDE_MAP_CAP_MIN, fitSize ?? wideSize]} onWidth={pickWideCapW} widthRange={[WIDE_MAP_CAPW_MIN, fitW ?? WIDE_MAP_CAPW_MIN]} onSizeReset={resetWideMap} extraTools={sideBtns}
+              partyPanel={partyPanel}
               hideBottom={hideBottom} onToggleBottom={() => togglePanel(setHideBottom, true)}
               hideSide={hideSide} onToggleSide={() => togglePanel(setHideSide, false)}
               mapAge={hideSide ? mapAge : null} onMapClose={hideSide ? onClose : undefined}
@@ -699,6 +694,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
             width={width || undefined} widthRange={[RADAR_WIDTH_MIN, RADAR_WIDTH_MAX]}
             onWidth={onWidth ? (px) => { const v = Math.max(RADAR_WIDTH_MIN, Math.min(RADAR_WIDTH_MAX, px)); if (v !== width) onWidth(v); } : undefined}
             onSizeReset={() => { onWidth?.(0); onSize(RADAR_SIZE_DEFAULT); }} extraTools={sideBtns}
+            partyPanel={partyPanel}
             hideBottom={hideBottom} onToggleBottom={() => togglePanel(setHideBottom, true)}
             mapAge={mapAge} onMapClose={onClose}
             autoShot={autoShot ?? data.auto_shot ?? null} onToggleAutoShot={onToggleAutoShot} />

@@ -2257,6 +2257,16 @@ html, body, #root {
 @keyframes radar-friend-flash { 0%, 100% { r: 5.5px; stroke: #000; } 50% { r: 9px; stroke: #fff; } }
 /* 파티 패널 */
 .party { border: 1px solid var(--border-default); border-radius: 6px; padding: 6px 8px; display: flex; flex-direction: column; gap: 5px; font-size: var(--card-fs-xs); background: rgba(0, 0, 0, 0.25); }
+.radar-party-popup {
+  position: absolute; left: 8px; bottom: 8px; z-index: 7;
+  width: min(360px, calc(100% - 16px)); max-height: min(380px, calc(100% - 40px));
+  box-sizing: border-box; background: #141414; border: 1px solid var(--border-emphasis);
+  border-radius: 8px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+  cursor: default; user-select: text;
+}
+.radar-party-popup, .radar-party-inline { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; overflow-wrap: anywhere; }
+.radar-party-popup .party { border: 0; background: none; }
+.radar-party-inline { max-height: min(380px, 55vh); }
 .party-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .party input[type="text"] { background: rgba(0, 0, 0, 0.4); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: 4px; padding: 2px 6px; font: inherit; width: 9em; }
 .party input.code { text-transform: uppercase; letter-spacing: 1px; width: 7em; font-family: Consolas, monospace; }
@@ -2270,7 +2280,7 @@ html, body, #root {
 .party-note { color: var(--text-muted); }
 .party-quests { border-top: 1px solid var(--border-default); padding-top: 5px; }
 .party-quests summary { cursor: pointer; font-weight: 600; }
-.party-quests-body { display: grid; gap: 6px; margin-top: 6px; }
+.party-quests-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 6px; }
 .party-quests p { margin: 0; }
 .party-quests textarea { box-sizing: border-box; width: 100%; resize: vertical; color: var(--text-primary); background: rgba(0, 0, 0, 0.4); border: 1px solid var(--border-default); border-radius: 4px; padding: 4px 6px; font: inherit; }
 .party-quest-dot { width: 7px; height: 7px; margin: 0 1px; border: 1px solid #000; transform: rotate(45deg); flex: none; }
@@ -2282,12 +2292,9 @@ html, body, #root {
 .wide-pane .radar-leftcol .radar-mapblock { flex: none; }
 .radar-under { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
 .radar-under > .radar-foot { flex: 0 1 auto; }
-.radar-under > .party, .radar-under > .radar-help { flex: 1 1 100%; }
 .overlay.wide.portrait .radar-leftcol { flex: none; }
-/* 나란히(11-05 3차): 파티 패널·사용법 안내는 지도 위에 떠 있는 창으로 — 흐름 안에 두면 열고 닫을 때 지도 높이(실측)와
-   패널 폭(긴 안내문)이 바뀌어 지도·왼쪽 시세 카드가 흔들렸다. 버튼 줄(.radar-under) 바로 위에 뜬다 */
+/* 나란히(11-05 3차): 사용법 안내는 버튼 줄(.radar-under) 바로 위에 뜬다. */
 .wide-pane .radar-under { position: relative; }
-.wide-pane .radar-under > .party,
 .wide-pane .radar-under > .radar-help > .radar-help-body {
   position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 7;
   width: min(460px, 100%); max-height: 60vh; overflow-y: auto; box-sizing: border-box;
