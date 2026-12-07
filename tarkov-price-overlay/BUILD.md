@@ -42,6 +42,16 @@ The **Windows release** workflow runs for app changes pushed to `dev` and can al
 
 Push a version tag that matches the package version in the tagged commit to create a draft GitHub Release with the same files. CI builds the installer without Tauri updater signatures. The existing signed release script handles the format required by the in-app updater.
 
+## Rust web UI
+
+The setup check view is in `web-ui` and uses Yew inside the existing WebView2 window. Its WebAssembly and browser loader build directly with Cargo and wasm-bindgen.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build-web-ui.ps1
+```
+
+The script writes to `public/rust-ui`. The current `npm run build` and `npm run dev` commands run it before starting Vite for the rest of the interface.
+
 ## Rust HTTP development
 
 The standalone Rust server is available through the Cargo `server` feature on port `18766`. It supports catalog, manual and OCR price lookup, price alarms, hideout stations, ammo stats, and trader reset times. The desktop app still uses the Python HTTP sidecar for the remaining routes.

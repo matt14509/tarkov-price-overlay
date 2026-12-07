@@ -24,6 +24,8 @@ dist-ssr/
 src-tauri/target/
 native-core/target/
 native-core/models/
+web-ui/target/
+public/rust-ui/
 
 # IDE
 .vscode/*

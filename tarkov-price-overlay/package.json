@@ -4,7 +4,9 @@
   "version": "1.3.8",
   "type": "module",
   "scripts": {
+    "predev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-web-ui.ps1",
     "dev": "vite",
+    "prebuild": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-web-ui.ps1",
     "build": "tsc && vite build",
     "test:layout": "node --test tests/wideLayout.test.mjs tests/miniSnap.test.mjs tests/version.test.mjs tests/captureBox.test.mjs tests/planDone.test.mjs",
     "preview": "vite preview",
