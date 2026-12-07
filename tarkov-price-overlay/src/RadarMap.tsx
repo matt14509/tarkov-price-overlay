@@ -10,9 +10,8 @@ import { loadManualStarted, toggleManualStarted, pruneManualStarted, onManualSta
 import { PYTHON_API } from "./engine";
 import type { RadarState, RadarTarget } from "./Radar";
 import type { Friend } from "./party";
-import { Icon } from "./Icon";
 import { stat } from "./statBus";
-import { WasmPanel } from "./WasmPanel";
+import { loadWebUi, panelStrings, WasmPanel } from "./WasmPanel";
 
 // 11-22 지도 글자 크기 배율(%) — 피드백 #65-1 '4K 모니터에서 지도 글자가 너무 작다'. 이름표·지역명·파티원 이름에만 곱한다(점·아이콘은 그대로).
 // 본 창·미니맵 창이 같은 값을 쓰도록 localStorage 에 두고, 다른 창은 storage 이벤트, 같은 창은 아래 이벤트로 바로 따라온다.
@@ -400,88 +399,14 @@ function useMapDoc(slug: string | null, lang: string, mode = "regular"): { doc: 
   return { doc, err };
 }
 
-/** 지도 그림(tarkov.dev SVG)을 화면에 놓는 아핀 행렬. tarkov.dev 사이트와 같은 식 — (x, z)를 coordinateRotation 만큼 돌린 뒤
- * px = t0·rx + t1, py = −t2·rz + t3. 그림은 bounds 두 모서리의 투영 사각형을 꽉 채우므로 그림 픽셀 (u, v) → 투영 (pxmin+u, pymin+v)
- * → 역변환 → 게임 좌표 → 화면(toScreen). 전부 아핀이라 <image transform="matrix(…)"> 하나로 놓을 수 있다. */
-function imageMatrix(im: NonNullable<MapDoc["img"]>, toScreen: (gx: number, gz: number) => { x: number; y: number }): { W: number; H: number; matrix: string } | null {
-  const [t0, t1, t2, t3] = im.transform;
-  const a = (im.rot * Math.PI) / 180;
-  const ca = Math.cos(a), sa = Math.sin(a);
-  const proj = (gx: number, gz: number) => ({ x: t0 * (gx * ca - gz * sa) + t1, y: -t2 * (gx * sa + gz * ca) + t3 });
-  const p1 = proj(im.bounds[0][0], im.bounds[0][1]);
-  const p2 = proj(im.bounds[1][0], im.bounds[1][1]);
-  const pxmin = Math.min(p1.x, p2.x), pymin = Math.min(p1.y, p2.y);
-  const W = Math.abs(p2.x - p1.x), H = Math.abs(p2.y - p1.y);
-  if (!(W > 0 && H > 0) || !t0 || !t2) return null;
-  const game = (u: number, w: number) => {
-    const rx = (pxmin + u - t1) / t0;
-    const rz = (pymin + w - t3) / -t2;
-    return { gx: rx * ca + rz * sa, gz: -rx * sa + rz * ca };
-  };
-  const scr = (u: number, w: number) => { const g = game(u, w); return toScreen(g.gx, g.gz); };
-  const s0 = scr(0, 0), sx = scr(1, 0), sy = scr(0, 1);
-  return { W, H, matrix: [sx.x - s0.x, sx.y - s0.y, sy.x - s0.x, sy.y - s0.y, s0.x, s0.y].map((n) => n.toFixed(4)).join(" ") };
-}
-
-// 보스 구역 윤곽(11-03 사용자 요청: 사각형 대신 지형처럼, 구역을 모르면 아이콘만).
-// 점마다 반경 BOSS_PAD 원을 두고 그 전체를 감싸는 볼록 껍질 = 점 2개면 캡슐, 여러 개면 모서리가 둥근 다각형.
-// 지도 변환(toScreen)은 회전·확대·뒤집기뿐이라 게임 좌표에서 감싼 모양이 화면에서도 그대로 감싼 모양이다.
-const BOSS_PAD = 14; // 윤곽 여유(m)
-const BOSS_ARC = 14; // 점마다 원을 몇 조각으로 근사할지
 function bossCenter(pts: [number, number][]): [number, number] {
   return [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
 }
 const bossAt = (z: BossZone): [number, number] => z.at ?? bossCenter(z.pts);
-const bossShape = (z: BossZone): [number, number][] => (z.poly && z.pts.length >= 3 ? (z.round ? roundPoly(z.pts, z.round) : z.pts) : bossHull(z.pts));
-/** 다각형 모서리를 반경 r(m)로 둥글게 — CSS border-radius 처럼 꼭짓점만 깎는다(변의 절반을 넘지 않게). 모서리마다 곡선을 6조각으로 근사한 점 목록 */
-function roundPoly(pts: [number, number][], r: number): [number, number][] {
-  const n = pts.length;
-  if (n < 3 || r <= 0) return pts;
-  const out: [number, number][] = [];
-  for (let i = 0; i < n; i++) {
-    const p = pts[i], a = pts[(i + n - 1) % n], b = pts[(i + 1) % n];
-    const la = Math.hypot(a[0] - p[0], a[1] - p[1]), lb = Math.hypot(b[0] - p[0], b[1] - p[1]);
-    const d = Math.min(r, la / 2, lb / 2);
-    if (!(d > 0)) { out.push(p); continue; }
-    const s: [number, number] = [p[0] + ((a[0] - p[0]) / la) * d, p[1] + ((a[1] - p[1]) / la) * d];
-    const e: [number, number] = [p[0] + ((b[0] - p[0]) / lb) * d, p[1] + ((b[1] - p[1]) / lb) * d];
-    for (let k = 0; k <= 6; k++) { const t = k / 6, u = 1 - t; out.push([u * u * s[0] + 2 * u * t * p[0] + t * t * e[0], u * u * s[1] + 2 * u * t * p[1] + t * t * e[1]]); }
-  }
-  return out;
-}
-function bossHull(pts: [number, number][]): [number, number][] {
-  const ring: [number, number][] = [];
-  for (const [x, z] of pts)
-    for (let k = 0; k < BOSS_ARC; k++) {
-      const a = (k / BOSS_ARC) * Math.PI * 2;
-      ring.push([x + Math.cos(a) * BOSS_PAD, z + Math.sin(a) * BOSS_PAD]);
-    }
-  // 모노톤 체인 볼록 껍질
-  ring.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
-  const cross = (o: [number, number], a: [number, number], b: [number, number]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-  const lower: [number, number][] = [], upper: [number, number][] = [];
-  for (const p of ring) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
-    lower.push(p);
-  }
-  for (let i = ring.length - 1; i >= 0; i--) {
-    const p = ring[i];
-    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
-    upper.push(p);
-  }
-  return lower.slice(0, -1).concat(upper.slice(0, -1));
-}
 function bossText(z: NonNullable<MapDoc["bosses"]>[number], max = 9): string {
   return z.bosses.slice(0, max).map((b) => `${b.name} ${Math.round(b.chance * 100)}%`).join(", ");
 }
 // 이름표·팝업 문구: "구역 · 보스 n%" — 구역 이름이 없으면(내부 코드) 보스만, 맵 전역이면 '(맵 전역)' 덧붙임
-// 광신도 표식: 뾰족한 두건(로브 후드)을 뒤집어쓴 머리 — 얼굴은 어둡고 눈 두 점(11-25 사용자 '로브 모자를 뒤집어쓴 암살자의 머리 모양 느낌')
-// 11-25 사용자 '모자가 너무 두꺼워서 로브 모자 같지 않다' → 천 테두리를 얇게(3.6 → 1), 끝은 뾰족하게 한쪽으로, 아래는 어깨로 흘러내리게.
-// HOOD_PATH = 두건 천, HOOD_FACE = 두건 안 그림자(얼굴), HOOD_NECK = 앞섶 트임
-const HOOD_PATH = "M1.2 -9.4 C3.4 -7.2 4.9 -4 4.8 -0.8 C4.7 1.2 4.2 2.6 3.6 3.6 C5.6 4.6 7.2 6 7.8 8 L-7.8 8 C-7.2 6 -5.6 4.6 -3.6 3.6 C-4.2 2.6 -4.7 1.2 -4.8 -0.8 C-4.9 -4.4 -2.6 -7.6 1.2 -9.4 Z";
-const HOOD_FACE = "M0.4 -7.6 C2.6 -5.6 3.9 -3 3.8 -0.6 C3.7 2 2.2 4.2 0 5.2 C-2.2 4.2 -3.7 2 -3.8 -0.6 C-3.9 -3.4 -2.2 -6 0.4 -7.6 Z";
-const HOOD_NECK = "M0 5.2 L-1.5 8 L1.5 8 Z";
-const CULT_COLOR = "#a97cf0";
 function bossLabel(z: NonNullable<MapDoc["bosses"]>[number], t: Strings, max = 9): string {
   const body = `${z.name ? z.name + " · " : ""}${bossText(z, max)}`;
   const tail = [z.anywhere ? t.radarBossAnywhere : "", z.note === "night" ? t.radarNightOnly : z.note === "lv21" ? t.radarLv21Only : ""].filter(Boolean).join(" · ");
@@ -902,8 +827,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
   // 내 화살표도 같은 식으로 heading − eff. (전엔 −heading / heading + eff 로 써서 바라보는 쪽 위 모드가 거울상, 90°·270° 회전에서 화살표가 반대였다)
   const headingUp = !fixed && heading != null;
   const eff = headingUp ? heading! : rot;
-  const effRef = useRef(eff);
-  effRef.current = eff;
+  const viewport = v && { cx: v.cx, cz: v.cz, scale: v.s, width: box.w, height: box.h, rotation: eff };
 
   // 게임 좌표 → 화면. 회전은 중심 기준으로 먼저 돌린다.
   const toScreen = (gx: number, gz: number) => {
@@ -934,37 +858,29 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
   };
   // 휠 확대(커서 위치 고정). React 의 onWheel 은 passive 로 붙어 preventDefault 가 안 먹고 카드가 같이 스크롤되므로
   // 네이티브 리스너를 non-passive 로 단다.
-  const vRef = useRef(v);
-  vRef.current = v;
-  const boxRef = useRef(box);
-  boxRef.current = box;
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
+  const navigation = useRef<Awaited<ReturnType<typeof loadWebUi>> | null>(null);
+  useEffect(() => {
+    let active = true;
+    void loadWebUi().then((module) => {
+      if (active) navigation.current = module;
+    }).catch((error: unknown) => console.error("Could not load Rust map navigation", error));
+    return () => {
+      active = false;
+    };
+  }, []);
   useEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      if ((e.target as Element | null)?.closest?.(".radar-sizeedit, .radar-rh")) return; // 크기 표시·손잡이 위 휠은 지도 확대가 아니다
-      const cur = vRef.current;
-      if (!cur) return;
-      e.preventDefault();
-      const { w, h } = boxRef.current;
-      const rect = el.getBoundingClientRect();
-      const mx = e.clientX - rect.left;
-      const my = e.clientY - rect.top;
-      const f = e.deltaY < 0 ? 1.25 : 0.8;
-      const short = Math.min(w, h);
-      const ns = Math.min(short / SPAN_MIN, Math.max(short / SPAN_MAX, cur.s * f));
-      // 커서 아래 게임 좌표가 그대로 있도록 중심을 보정(회전 역변환)
-      const a = (effRef.current * Math.PI) / 180;
-      const sx = (mx - w / 2) / cur.s;
-      const sy = -(my - h / 2) / cur.s;
-      const gx = cur.cx + sx * Math.cos(a) + sy * Math.sin(a);
-      const gz = cur.cz - sx * Math.sin(a) + sy * Math.cos(a);
-      const nsx = (mx - w / 2) / ns;
-      const nsy = -(my - h / 2) / ns;
-      setView({ cx: gx - (nsx * Math.cos(a) + nsy * Math.sin(a)), cz: gz - (-nsx * Math.sin(a) + nsy * Math.cos(a)), s: ns });
-      const sp = Math.round(short / ns);
-      setSpan(sp);
-      saveSpanFor(spanSlugRef.current, !!mini, sp);
+    const onWheel = (event: WheelEvent) => {
+      if ((event.target as Element | null)?.closest?.(".radar-sizeedit, .radar-rh") || !viewportRef.current || !navigation.current) return;
+      event.preventDefault();
+      const bounds = el.getBoundingClientRect();
+      const zoom = navigation.current.map_zoom(viewportRef.current, event.clientX - bounds.left, event.clientY - bounds.top, event.deltaY < 0, SPAN_MIN, SPAN_MAX);
+      setView(zoom.view);
+      setSpan(zoom.span);
+      saveSpanFor(spanSlugRef.current, Boolean(mini), zoom.span);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
@@ -978,17 +894,14 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
   };
   const onMove = (e: React.PointerEvent) => {
     const d = dragRef.current;
-    if (!d || !v) return;
+    if (!d || !viewport || !navigation.current) return;
     const dx = e.clientX - d.x;
     const dy = e.clientY - d.y;
     if (!d.moved && Math.hypot(dx, dy) < 3) return;
     d.moved = true;
     movedRef.current = true;
     setDragging(true);
-    const a = (eff * Math.PI) / 180;
-    const sx = -dx / v.s;
-    const sy = dy / v.s;
-    setView({ cx: d.cx + sx * Math.cos(a) + sy * Math.sin(a), cz: d.cz - sx * Math.sin(a) + sy * Math.cos(a), s: v.s });
+    setView(navigation.current.map_pan(viewport, d.cx, d.cz, dx, dy));
   };
   const onUp = () => {
     dragRef.current = null;
@@ -1015,16 +928,15 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     }
   };
   const onSvgClick = (e: React.MouseEvent) => {
-    if (labelMode && v && !movedRef.current) {
-      // 화면 → 게임 좌표(toScreen 의 역변환)
-      const rect = (e.currentTarget as Element).getBoundingClientRect();
-      const sx = ((e.clientX - rect.left) * (box.w / rect.width) - box.w / 2) / v.s;
-      const sy = -((e.clientY - rect.top) * (box.h / rect.height) - box.h / 2) / v.s;
-      const a = (eff * Math.PI) / 180;
-      setLabelDraft({ p: [Math.round((v.cx + sx * Math.cos(a) + sy * Math.sin(a)) * 10) / 10, Math.round((v.cz - sx * Math.sin(a) + sy * Math.cos(a)) * 10) / 10], text: "" });
+    if (labelMode && viewport && navigation.current && !movedRef.current) {
+      const bounds = (e.currentTarget as Element).getBoundingClientRect();
+      if (bounds.width > 0 && bounds.height > 0) {
+        const p = navigation.current.map_label_position(viewport, (e.clientX - bounds.left) * box.w / bounds.width, (e.clientY - bounds.top) * box.h / bounds.height);
+        setLabelDraft({ p, text: "" });
+      }
       return;
     }
-    if (!(e.target as Element).closest("g")) pick(null); // 빈 곳 클릭 → 선택 해제
+    if (!(e.target as Element).closest("g:not([data-wasm-host])")) pick(null); // 빈 곳 클릭 → 선택 해제
   };
 
   const dist = (p: Pt) => (me ? Math.hypot(p[0] - me.x, p[2] - me.z) : 0);
@@ -1332,28 +1244,10 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
       placeZones(); // 이름표가 모두 우선순위 0 이하였거나 하나도 없을 때
     }
   }
-  const label = (key: string) => {
-    const l = labels.get(key);
-    return l ? <text x={l.lx} y={l.ly} className={`radar-maplabel${l.cls ? ` ${l.cls}` : ""}`}>{l.text}</text> : null;
-  };
-
-  const poly = (ol: [number, number][]) => ol.map((q) => { const s = toScreen(q[0], q[1]); return `${s.x.toFixed(1)},${s.y.toFixed(1)}`; }).join(" ");
-  // 구멍 있는 영역(붓으로 칠한 고리 모양 등) — 바깥 윤곽 + 구멍들을 한 path 로(evenodd)
-  const ringD = (ol: [number, number][]) => "M" + ol.map((q) => { const s = toScreen(q[0], q[1]); return `${s.x.toFixed(1)} ${s.y.toFixed(1)}`; }).join("L") + "Z";
-  const areaD = (x: { outline: [number, number][]; holes?: [number, number][][] }) => [x.outline, ...(x.holes ?? [])].map(ringD).join("");
 
   // 지도 그림 ↔ 게임 좌표: tarkov.dev 사이트와 같은 식 — (x, z)를 coordinateRotation 만큼 돌린 뒤 px = t0·rx + t1, py = −t2·rz + t3.
   // 그림은 bounds 두 모서리의 투영 사각형을 꽉 채우므로 그림 픽셀 (u, v) → 투영 (pxmin+u, pymin+v) → 역변환 → 게임 좌표 → 화면.
   // 전부 아핀이라 그림을 SVG <image transform="matrix(…)"> 하나로 놓을 수 있다.
-  const imgLayer = (() => {
-    const im = doc?.img;
-    if (!im || !v || !showImg) return null;
-    const mx = imageMatrix(im, toScreen);
-    if (!mx) return null;
-    const href = `${PYTHON_API}${im.url}` + (floorNow ? `&layer=${encodeURIComponent(floorNow)}` : "");
-    return <image href={href} width={mx.W} height={mx.H} preserveAspectRatio="none" transform={`matrix(${mx.matrix})`} opacity={0.9 * mapAlpha} style={{ pointerEvents: "none" }} />;
-  })();
-  const scaleM = v ? [10, 25, 50, 100, 200, 500].find((m) => m * v.s >= 40) ?? 1000 : 0;
   const chip = (on: boolean, id: string, name: string, toggle: () => void, visible = true) => ({ id, name, on, toggle, visible });
   const mapChips = [
     chip(layers.pmc, "pmc", t.radarLayerPmc, () => onToggleLayer("pmc")),
@@ -1382,25 +1276,50 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     option.toggle();
   };
 
+  type MapPick = { name: string; p: Pt; en?: string | null; sw?: SwitchStep[] | null; keyId?: string | null; labelIdx?: number | null };
+  const selectMapPoint = (target: MapPick) => pick({
+    name: target.name, p: target.p, en: target.en ?? undefined, sw: target.sw ?? undefined, keyId: target.keyId ?? undefined, labelIdx: target.labelIdx ?? undefined,
+  });
+  const pin = (target: MapPick, labelKey?: string) => ({ target, opacity: op(...target.p), label: labelKey ? labels.get(labelKey) : undefined });
+  const bossPins = (zones: BossZone[], cult: boolean) => zones.flatMap((zone, index) => {
+    if (zone.anywhere) return [];
+    const [x, z] = bossAt(zone);
+    const prefix = cult ? t.radarLayerCult + " · " : "☠ ";
+    return [{
+      pin: { target: { name: prefix + bossLabel(zone, t) + zoneFloorTail(zone), p: [x, myY, z] }, opacity: zoneOffFloor(zone) ? 0.38 : 1, label: labels.get(cult ? `ct${index}` : `bz${index}`) },
+      cult, badge: zone.main !== false, points: zone.pts, polygon: Boolean(zone.poly), round: zone.round,
+    }];
+  });
   const questPickName = (q: RadarTarget, other: boolean, qf: string | null) =>
     `${q.name}${q.stale ? ` (${t.radarStoryStale})` : ""}${other ? " · " + floorName(qf) : ""}${q.objective ? " · " + q.objective : ""}${q.cand ? " · " + t.radarCand.replace("{n}", String(q.cand)) : ""}${q.keys?.length ? " · 🔑 " + q.keys.join(", ") : ""}`;
-  const selInfo = sel && !mini ? (
-    <div className={`radar-mapsel${hideBottom ? " floating" : ""}`}>
-      <b>{sel.name}</b>
-      {sel.en && <span> ({sel.en})</span>}
-      {sel.sw && sel.sw.length > 0 && <> · ⚡ {sel.sw.map((w, i) => (sel.sw!.length > 1 ? `${i + 1} ` : "") + swKind(w.kind, t)).join(" → ")}</>}
-      {me && <> · {Math.round(dist(sel.p))}m</>}
-      {me && Math.abs(sel.p[1] - myY) >= 2.5 && <> · {sel.p[1] > myY ? "▲" : "▼"}{Math.round(Math.abs(sel.p[1] - myY))}m</>}
-      {sel.labelIdx != null && slug && <button type="button" className="radar-planadd" onClick={() => { saveLabels({ ...myLabels, [slug]: (myLabels[slug] ?? []).filter((_, k) => k !== sel.labelIdx) }); setSel(null); }}>{t.radarLabelDel}</button>}
-      {sel.questId && onToggleArrowFocus && (
-        <button type="button" className="radar-planadd" onClick={() => onToggleArrowFocus(sel.questId!)}>
-          ➤ {arrowFocusSet.has(sel.questId) ? t.radarArrowReset : t.radarArrowPinOn}
-        </button>
-      )}
-      {sel.keyId && <button type="button" className="radar-planadd" onClick={() => toggleMyKey(sel.keyId!)}>{myKeys.includes(sel.keyId) ? t.radarMyKeyOff : t.radarMyKeyOn}</button>}
-      {planOpen && <button type="button" className="radar-planadd" onClick={() => addStop(sel.p, sel.name.split(" · ").slice(0, 2).join(" · "))}>＋ {t.radarPlanAdd}</button>}
-    </div>
-  ) : null;
+  type SelectionAction = { kind: "remove_label"; index: number } | { kind: "arrow" | "key"; id: string } | { kind: "add_stop"; p: Pt; name: string };
+  const selInfo = sel && !mini ? <WasmPanel name="map-selection" data={{
+    t: panelStrings(t, ["radarArrow", "radarMyKey"], ["radarLabelDel", "radarPlanAdd"]),
+    floating: Boolean(hideBottom), name: sel.name, english: sel.en, position: sel.p, player: me ? [me.x, me.y, me.z] : null,
+    switches: sel.sw?.map((step) => swKind(step.kind, t)) ?? [],
+    removeLabel: slug ? sel.labelIdx : null,
+    arrow: sel.questId && onToggleArrowFocus ? { id: sel.questId, focused: arrowFocusSet.has(sel.questId) } : null,
+    key: sel.keyId ? { id: sel.keyId, owned: myKeys.includes(sel.keyId) } : null,
+    addStop: planOpen,
+  }} onAction={(event: SelectionAction) => {
+    switch (event.kind) {
+      case "remove_label":
+        if (slug) {
+          saveLabels({ ...myLabels, [slug]: (myLabels[slug] ?? []).filter((_, index) => index !== event.index) });
+          setSel(null);
+        }
+        break;
+      case "arrow":
+        onToggleArrowFocus?.(event.id);
+        break;
+      case "key":
+        toggleMyKey(event.id);
+        break;
+      case "add_stop":
+        addStop(event.p, event.name);
+        break;
+    }
+  }} /> : null;
 
   return (
     <div className={`radar-mapblock${mini ? " mini" : ""}`}>
@@ -1416,460 +1335,94 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
       >
         {doc && v && (
           <svg className="radar-mapsvg" viewBox={`0 0 ${box.w} ${box.h}`} role="img" aria-label={doc.name} onClick={onSvgClick}>
-            {imgLayer}
-            {layers.hazards &&
-              doc.hazards.map((x, i) => {
-                const p = hazardPt(x);
-                if (!p) return null;
-                const s = toScreen(p[0], p[2]);
-                if (x.type === "zone") {
-                  // 11-28 지도 고침 기록(map_user.json)의 '빨간 박스' — 이름·표시 없이 위험한 곳 영역만
-                  return x.outline.length >= 3 ? <polygon key={`hz${i}`} className="radar-edhz" points={poly(x.outline)} fill="rgba(229,72,77,0.2)" stroke="#e5484d" strokeWidth={1.2} opacity={op(p[0], p[1], p[2])} /> : null;
-                }
-                if (x.type === "sniper" || x.type === "rogue") {
-                  // 저격수 스캐브: tarkov.dev 처럼 조준점 하나(구역 윤곽은 안 그림 — 빨간 표시가 너무 많아진다)
-                  // 로그(11-04): 보스가 아니라 보스 구역에서 빼고 같은 조준점으로 — 색만 달리(노랑)
-                  const c = x.type === "rogue" ? "#ffc94d" : "#f5f5f5";
-                  return (
-                    <g key={`hz${i}`} className="radar-edhz" onClick={() => pick({ name: x.name, p })} opacity={op(p[0], p[1], p[2])}>
-                      <circle cx={s.x} cy={s.y} r={10} fill="transparent" />
-                      <circle cx={s.x} cy={s.y} r={6} fill="rgba(0,0,0,0.35)" stroke={c} strokeWidth={1.2} />
-                      <line x1={s.x - 9} y1={s.y} x2={s.x + 9} y2={s.y} stroke={c} strokeWidth={1.2} />
-                      <line x1={s.x} y1={s.y - 9} x2={s.x} y2={s.y + 9} stroke={c} strokeWidth={1.2} />
-                      <circle cx={s.x} cy={s.y} r={1.5} fill={x.type === "rogue" ? "#ffc94d" : "#ff4d4d"} />
-                      {label(`hz${i}`)}
-                    </g>
-                  );
-                }
-                if (x.nomark && x.outline.length >= 3) {
-                  // 12-04 가장자리 띠로 줄이며 나뉜 조각 — 영역만(표시는 가장 큰 조각에 하나)
-                  return (
-                    <g key={`hz${i}`} className="radar-edhz" opacity={op(p[0], p[1], p[2])}>
-                      <path d={areaD(x)} fillRule="evenodd" fill={x.type === "minefield" ? "rgba(229,72,77,0.36)" : "rgba(229,72,77,0.32)"} stroke="#e5484d" strokeWidth={1.2} strokeDasharray={x.type === "minefield" ? undefined : "5 3"} />
-                    </g>
-                  );
-                }
-                if (x.type === "minefield") {
-                  // 11-30 사용자: '지뢰 구역은 빨간색으로 지뢰 표시' — 빨간 영역 + 가운데 가시 달린 지뢰
-                  return (
-                    <g key={`hz${i}`} className="radar-edhz" onClick={() => pick({ name: x.name, p })} opacity={op(p[0], p[1], p[2])}>
-                      {x.outline.length >= 3 && <path d={areaD(x)} fillRule="evenodd" fill="rgba(229,72,77,0.36)" stroke="#e5484d" strokeWidth={1.2} />}
-                      <circle cx={s.x} cy={s.y} r={11} fill="transparent" />
-                      {/* 가시 — 빨간 영역 위에서도 보이게 검은 테두리를 먼저 깔고 빨간 선(11-30 QA 화면에서 점처럼만 보였음) */}
-                      {[0, 45, 90, 135].map((a) => {
-                        const dx = Math.cos((a * Math.PI) / 180) * 8.5;
-                        const dy = Math.sin((a * Math.PI) / 180) * 8.5;
-                        return (
-                          <g key={a}>
-                            <line x1={s.x - dx} y1={s.y - dy} x2={s.x + dx} y2={s.y + dy} stroke="#1a0000" strokeWidth={3.4} strokeLinecap="round" />
-                            <line x1={s.x - dx} y1={s.y - dy} x2={s.x + dx} y2={s.y + dy} stroke="#ff5a5f" strokeWidth={1.6} strokeLinecap="round" />
-                          </g>
-                        );
-                      })}
-                      <circle cx={s.x} cy={s.y} r={5.2} fill="#e5484d" stroke="#1a0000" strokeWidth={1.2} />
-                      <circle cx={s.x - 1.6} cy={s.y - 1.6} r={1.3} fill="#ffd2d2" />
-                      {label(`hz${i}`)}
-                    </g>
-                  );
-                }
-                if (x.type === "border") {
-                  // 11-30 사용자: '맵 밖으로 나가서 저격 맞는 곳(삼림 왼쪽·기찻길 등)은 그냥 위험 구역 표시로' — 저격수 조준점이 아니라
-                  // 빨간 점선 영역(들어가면 맞는 곳) + '!'(python-core data/hazard_border.json 이 맵 밖 구역만 border 로 줌)
-                  return (
-                    <g key={`hz${i}`} className="radar-edhz" onClick={() => pick({ name: x.name, p })} opacity={op(p[0], p[1], p[2])}>
-                      {x.outline.length >= 3 ? (
-                        <polygon points={poly(x.outline)} fill="rgba(229,72,77,0.32)" stroke="#e5484d" strokeWidth={1.2} strokeDasharray="5 3" />
-                      ) : (
-                        <circle cx={s.x} cy={s.y} r={7} fill="rgba(229,72,77,0.36)" stroke="#e5484d" strokeWidth={1.2} strokeDasharray="3 2" />
-                      )}
-                      <circle cx={s.x} cy={s.y} r={9} fill="transparent" />
-                      <text x={s.x} y={s.y + 3.5} textAnchor="middle" fontSize={10} fill="#ff6b6b" fontWeight={800}>!</text>
-                      {label(`hz${i}`)}
-                    </g>
-                  );
-                }
-                return (
-                  <g key={`hz${i}`} className="radar-edhz" onClick={() => pick({ name: x.name, p })} opacity={op(p[0], p[1], p[2])}>
-                    {x.outline.length >= 3 ? (
-                      <polygon points={poly(x.outline)} fill="rgba(255,120,40,0.18)" stroke="#ff9f1c" strokeWidth={1} strokeDasharray="3 2" />
-                    ) : (
-                      <circle cx={s.x} cy={s.y} r={6} fill="rgba(255,120,40,0.25)" stroke="#ff9f1c" strokeWidth={1} />
-                    )}
-                    <circle cx={s.x} cy={s.y} r={9} fill="transparent" />
-                    <text x={s.x} y={s.y + 3} textAnchor="middle" fontSize={8} fill="#ff9f1c" fontWeight={700}>!</text>
-                    {label(`hz${i}`)}
-                  </g>
-                );
-              })}
-            {layers.transits &&
-              doc.transits.map((x, i) => {
-                const s = toScreen(x.p[0], x.p[2]);
-                return (
-                  <g key={`tr${i}`} className="radar-edtr" onClick={() => pick({ name: x.name, p: x.p })} opacity={op(x.p[0], x.p[1], x.p[2])}>
-                    {x.outline.length >= 3 && <polygon points={poly(x.outline)} fill="rgba(111,168,220,0.15)" stroke="#6fa8dc" strokeWidth={1} />}
-                    <circle cx={s.x} cy={s.y} r={9} fill="transparent" />
-                    <circle cx={s.x} cy={s.y} r={4} fill="#6fa8dc" stroke="#000" strokeWidth={0.8} />
-                    {label(`tr${i}`)}
-                  </g>
-                );
-              })}
-            {layers.btr &&
-              (doc.btr ?? []).map((x, i) => {
-                // 11-28 BTR 정류장: 사용자 '누르면 내리는 위치와 이름이 보이게' — 표식 + 이름표(늘 보임)
-                const s = toScreen(x.p[0], x.p[2]);
-                return (
-                  <g key={`btr${i}`} className="radar-btr" onClick={() => pick({ name: `BTR · ${x.name}`, p: x.p })} opacity={op(x.p[0], x.p[1], x.p[2])}>
-                    <circle cx={s.x} cy={s.y} r={10} fill="transparent" />
-                    <rect x={s.x - 10} y={s.y - 5.5} width={20} height={11} rx={2.5} fill="#d9a86c" stroke="#000" strokeWidth={0.9} />
-                    <text x={s.x} y={s.y + 2.6} textAnchor="middle" fontSize={7} fontWeight={800} fill="#2a1a05">BTR</text>
-                    <text x={s.x + 13} y={s.y + 3.5} className="radar-maplabel radar-btrname">{x.name}</text>
-                  </g>
-                );
-              })}
-            {layers.pmcThreat &&
-              me &&
-              pmcThreats.map((th, i) => {
-                const sp = toScreen(th.p[0], th.p[2]);
-                const mp = toScreen(me.x, me.z);
-                const reachPx = v && th.reachM > 15 ? Math.min(th.reachM, th.distM + 35) * v.s : 0;
-                const col = th.reached ? "#ff4d4d" : "#ff8a80";
-                const etaTxt =
-                  data.raid_started_ts != null
-                    ? th.reached
-                      ? t.radarThreatNow
-                      : `~${th.remainSec}s`
-                    : `${Math.round(th.distM)}m · ~${th.etaSec}s`;
-                return (
-                  <g key={`pt${i}`} opacity={op(th.p[0], th.p[1], th.p[2])} style={{ pointerEvents: "none" }}>
-                    {reachPx > 6 && (
-                      <circle
-                        cx={sp.x}
-                        cy={sp.y}
-                        r={reachPx}
-                        fill="rgba(255,82,82,0.06)"
-                        stroke={col}
-                        strokeWidth={1.1}
-                        strokeDasharray="4 4"
-                        opacity={0.7}
-                      />
-                    )}
-                    <line x1={sp.x} y1={sp.y} x2={mp.x} y2={mp.y} stroke={col} strokeWidth={1.15} strokeDasharray="3 4" opacity={0.72} />
-                    {!mini && (
-                      <text x={sp.x} y={sp.y + 15} textAnchor="middle" className={`radar-threat-label${th.reached ? " now" : ""}`}>
-                        {etaTxt}
-                      </text>
-                    )}
-                  </g>
-                );
-              })}
-            {layers.pmcSpawns &&
-              pmcSpawns.map((sp, i) => {
-                const s = toScreen(sp.p[0], sp.p[2]);
-                const r = pmcSpawnRadius(!!mini);
-                if (s.x < -r - 2 || s.y < -r - 2 || s.x > box.w + r + 2 || s.y > box.h + r + 2) return null;
-                return (
-                  <g
-                    key={`ps${i}`}
-                    className="radar-pmcspn"
-                    onClick={() => pick({ name: t.radarLayerPmcSpawns, p: sp.p })}
-                    opacity={op(sp.p[0], sp.p[1], sp.p[2])}
-                  >
-                    <circle cx={s.x} cy={s.y} r={Math.max(8, r + 3)} fill="transparent" />
-                    <circle cx={s.x} cy={s.y} r={r} fill={PMC_SPAWN_STYLE.fill} stroke={PMC_SPAWN_STYLE.stroke} strokeWidth={mini ? 1 : 1.25} />
-                    <circle cx={s.x} cy={s.y - r * 0.24} r={r * 0.27} fill={PMC_SPAWN_STYLE.inner} />
-                    <path
-                      d={`M ${(s.x - r * 0.48).toFixed(2)} ${(s.y + r * 0.56).toFixed(2)} A ${(r * 0.5).toFixed(2)} ${(r * 0.44).toFixed(2)} 0 0 1 ${(s.x + r * 0.48).toFixed(2)} ${(s.y + r * 0.56).toFixed(2)} Z`}
-                      fill={PMC_SPAWN_STYLE.inner}
-                    />
-                  </g>
-                );
-              })}
-            {doc.extracts.map((x, i) => {
-                  if (!showEx(x)) return null;
-                  const s = toScreen(x.p[0], x.p[2]);
-                  const th = extractFactionTheme(x.faction);
-                  return (
-                    <g key={`ex${i}`} className="radar-edex" onClick={() => pick({ name: x.name, en: x.en && x.en !== x.name ? x.en : undefined, p: x.p, sw: x.sw })} opacity={op(x.p[0], x.p[1], x.p[2])}>
-                      {x.outline.length >= 3 && <polygon points={poly(x.outline)} fill={th.zoneFill} stroke={th.badge} strokeWidth={1} />}
-                      <circle cx={s.x} cy={s.y} r={Math.max(9, badge.h / 2 + 1)} fill="transparent" />
-                      <svg x={s.x - badge.w / 2} y={s.y - badge.h / 2} width={badge.w} height={badge.h} viewBox={EXTRACT_SHIELD.viewBox} className="radar-exicon">
-                        <path d={EXTRACT_SHIELD.outerPath} fill={EXTRACT_SHIELD.outerFill} />
-                        <path d={EXTRACT_SHIELD.innerPath} fill={th.badge} stroke={EXTRACT_SHIELD.innerStroke} strokeWidth={1.2} />
-                        <circle cx={EXTRACT_SHIELD.head.cx} cy={EXTRACT_SHIELD.head.cy} r={EXTRACT_SHIELD.head.r} fill={EXTRACT_SHIELD.runnerFill} />
-                        {EXTRACT_SHIELD.runnerStrokes.map((st, k) => (
-                          <path key={k} d={st.d} fill="none" stroke={EXTRACT_SHIELD.runnerFill} strokeWidth={st.width} strokeLinecap="round" strokeLinejoin="round" />
-                        ))}
-                      </svg>
-                      {label(`ex${i}`)}
-                    </g>
-                  );
-                })}
-            {layers.names &&
-              slug &&
-              (myLabels[slug] ?? []).map((l, i) => {
-                const s = toScreen(l.p[0], l.p[1]);
-                return (
-                  <g key={`ml${i}`} onClick={() => pick({ name: `🏷 ${l.text}`, p: [l.p[0], myY, l.p[1]], labelIdx: i })}>
-                    <circle cx={s.x} cy={s.y} r={2.4} fill="#ffe082" stroke="#000" strokeWidth={0.6} />
-                    <text x={s.x} y={s.y - 5} textAnchor="middle" className="radar-zonename mine">{l.text}</text>
-                  </g>
-                );
-              })}
-            {labelDraft && (() => { const s = toScreen(labelDraft.p[0], labelDraft.p[1]); return <circle cx={s.x} cy={s.y} r={5} fill="none" stroke="#ffe082" strokeWidth={1.6} strokeDasharray="2 2" style={{ pointerEvents: "none" }} />; })()}
-            {layers.trail && trailMemo.pts.length > 1 && (
-              <g style={{ pointerEvents: "none" }}>
-                <polyline points={trailMemo.pts.map((p) => { const s = toScreen(p[0], p[1]); return `${s.x},${s.y}`; }).join(" ")} fill="none" stroke="#9be564" strokeWidth={1.6} strokeOpacity={0.55} strokeLinejoin="round" strokeDasharray="1 4" strokeLinecap="round" />
-                {trailMemo.pts.slice(0, -1).map((p, i) => { const s = toScreen(p[0], p[1]); return <circle key={i} cx={s.x} cy={s.y} r={1.8} fill="#9be564" opacity={0.6} />; })}
-              </g>
-            )}
+            <WasmPanel svg name="map-terrain" data={{
+              viewport, mini: Boolean(mini), shield: EXTRACT_SHIELD, badgeSize: badge, spawnStyle: { ...PMC_SPAWN_STYLE, radius: pmcSpawnRadius(Boolean(mini)) },
+              image: showImg && doc.img ? {
+                href: `${PYTHON_API}${doc.img.url}` + (floorNow ? `&layer=${encodeURIComponent(floorNow)}` : ""),
+                bounds: doc.img.bounds, transform: doc.img.transform, rotation: doc.img.rot, opacity: mapAlpha,
+              } : null,
+              hazards: layers.hazards ? doc.hazards.flatMap((hazard, index) => {
+                const p = hazardPt(hazard);
+                return p ? [{ pin: pin({ name: hazard.name, p }, `hz${index}`), kind: hazard.type, outline: hazard.outline, holes: hazard.holes, unmarked: Boolean(hazard.nomark) }] : [];
+              }) : [],
+              transits: layers.transits ? doc.transits.map((transit, index) => ({ pin: pin({ name: transit.name, p: transit.p }, `tr${index}`), outline: transit.outline })) : [],
+              btr: layers.btr ? (doc.btr ?? []).map((stop) => ({ pin: pin({ name: `BTR · ${stop.name}`, p: stop.p }), name: stop.name })) : [],
+              player: me ? [me.x, me.y, me.z] : null,
+              threats: layers.pmcThreat && me ? pmcThreats.map((threat) => ({
+                p: threat.p, opacity: op(...threat.p), reached: threat.reached, radius: threat.reachM > 15 ? Math.min(threat.reachM, threat.distM + 35) * v.s : 0,
+                caption: data.raid_started_ts == null ? `${Math.round(threat.distM)}m · ~${threat.etaSec}s` : threat.reached ? t.radarThreatNow : `~${threat.remainSec}s`,
+              })) : [],
+              spawns: layers.pmcSpawns ? pmcSpawns.map((spawn) => pin({ name: t.radarLayerPmcSpawns, p: spawn.p })) : [],
+              extracts: doc.extracts.flatMap((exit, index) => {
+                if (!showEx(exit)) return [];
+                const theme = extractFactionTheme(exit.faction);
+                return [{
+                  pin: pin({ name: exit.name, p: exit.p, en: exit.en !== exit.name ? exit.en : undefined, sw: exit.sw }, `ex${index}`),
+                  badge: theme.badge, zone_fill: theme.zoneFill, outline: exit.outline,
+                }];
+              }),
+              customLabels: layers.names && slug ? (myLabels[slug] ?? []).map((tag, index) => ({
+                target: { name: `🏷 ${tag.text}`, p: [tag.p[0], myY, tag.p[1]], labelIdx: index }, text: tag.text,
+              })) : [],
+              draft: labelDraft?.p, trail: layers.trail ? trailMemo.pts : [],
+            }} onAction={selectMapPoint} />
             {plan && plan.stops.length > 0 && <PlanOverlay plan={plan} done={planDone} me={planMe} exit={planEx} warns={planWarn} toScreen={toScreen} />}
-            {(LOOT_ON || Object.keys(kindHits).length > 0) &&
-              (() => {
-                const ordered = lootInDrawOrder(doc.loot ?? []);
-                const regular: LootRow[] = [];
-                const highlighted: LootRow[] = [];
-                for (const x of ordered) {
-                  const xkind = x[4] ?? "";
-                  if (xkind && kindHits[xkind]?.length) highlighted.push(x);
-                  else if (LOOT_ON && lootRowVisible(x, lootG)) regular.push(x);
-                }
-                const drawRow = (x: LootRow, i: number, isHit: boolean) => {
-                  const size = lootBadgeSize(v?.s ?? 1);
-                  const pad = size || 6;
-                  const s = toScreen(x[0], x[2]);
-                  if (s.x < -pad || s.y < -pad || s.x > box.w + pad || s.y > box.h + pad) return null;
-                  const xkind = x[4] ?? "";
-                  const baseName =
-                    (xkind && doc.loot_names?.[xkind]) ||
-                    (xkind === "ground-cache"
-                      ? t.radarLootGroundCache
-                      : xkind === "buried-barrel-cache"
-                        ? t.radarLootBarrelCache
-                        : lootName(x[3], t));
-                  const hits = isHit && xkind ? kindHits[xkind] : undefined;
-                  const pickLabel = hits?.length
-                    ? `${baseName} · ${t.radarLootFindHere}: ${hits.slice(0, 4).map((h) => `${h.name} (${formatLootHitPct(h.pct)})`).join(", ")}`
-                    : baseName;
-                  const color = lootRowColor(x, LOOT_COLOR);
-                  const isRich = !isHit && Boolean(lootG.rich) && isRichLootContainer(x);
-                  const onPick = () => pick({ name: pickLabel, p: [x[0], x[1], x[2]] });
-                  if (!size)
-                    return (
-                      <g key={`lt${isHit ? "h" : "r"}${i}`} className="radar-lootmark" data-loot={x[4] || x[3]} onClick={onPick} opacity={isHit || isRich ? 1 : op(x[0], x[1], x[2])}>
-                        <circle cx={s.x} cy={s.y} r={6} fill="transparent" />
-                        {isHit && <circle cx={s.x} cy={s.y} r={5.4} fill="rgba(0,229,255,0.22)" stroke="#00e5ff" strokeWidth={1.3} className="radar-loot-hit-ring" />}
-                        {isRich && <circle cx={s.x} cy={s.y} r={4.6} fill="rgba(255,212,59,0.2)" stroke="#ffd43b" strokeWidth={1.1} />}
-                        {x[4] === "buried-barrel-cache" ? (
-                          <circle cx={s.x} cy={s.y} r={2.8} fill={color} stroke="#0b0e12" strokeWidth={0.8} />
-                        ) : x[4] === "ground-cache" ? (
-                          <rect x={s.x - 2.5} y={s.y - 2.5} width={5} height={5} rx={1} fill={color} stroke="#0b0e12" strokeWidth={0.8} />
-                        ) : (
-                          <rect x={s.x - 1.5} y={s.y - 1.5} width={3} height={3} rx={1} fill={isHit ? "#00e5ff" : color} stroke="#000" strokeWidth={0.3} />
-                        )}
-                      </g>
-                    );
-                  return (
-                    <g key={`lt${isHit ? "h" : "r"}${i}`} className="radar-lootmark" data-loot={x[4] || x[3]} onClick={onPick} opacity={isHit || isRich ? 1 : op(x[0], x[1], x[2])} transform={`translate(${s.x - size / 2} ${s.y - size / 2})`}>
-                      <rect x={-3} y={-3} width={size + 6} height={size + 6} fill="transparent" />
-                      {isHit && (
-                        <rect
-                          x={-2.5}
-                          y={-2.5}
-                          width={size + 5}
-                          height={size + 5}
-                          rx={size * 0.34}
-                          fill="none"
-                          stroke="#00e5ff"
-                          strokeWidth={1.7}
-                          className="radar-loot-hit-ring"
-                        />
-                      )}
-                      <rect width={size} height={size} rx={size * 0.24} fill={color} stroke={isHit ? "#00e5ff" : isRich ? "#ffd43b" : "#0b0e12"} strokeWidth={isHit || isRich ? 1.3 : 0.8} />
-                      <path d={LOOT_ICON_PATH[lootIconOf(x[4], x[3])]} transform={`translate(${size * 0.12} ${size * 0.12}) scale(${(size * 0.76) / 24})`} fill={LOOT_INK} fillRule="evenodd" />
-                    </g>
-                  );
+            {(LOOT_ON || Object.keys(kindHits).length > 0) && (() => {
+              const size = lootBadgeSize(v.s);
+              const visible = (center: { x: number; y: number }, pad: number) => center.x >= -pad && center.y >= -pad && center.x <= box.w + pad && center.y <= box.h + pad;
+              const container = (row: LootRow, hits: (typeof kindHits)[string] | undefined, center: { x: number; y: number }) => {
+                const kind = row[4] ?? "";
+                const baseName = (kind && doc.loot_names?.[kind]) || (kind === "ground-cache" ? t.radarLootGroundCache : kind === "buried-barrel-cache" ? t.radarLootBarrelCache : lootName(row[3], t));
+                const name = hits?.length ? `${baseName} · ${t.radarLootFindHere}: ${hits.slice(0, 4).map((hit) => `${hit.name} (${formatLootHitPct(hit.pct)})`).join(", ")}` : baseName;
+                return {
+                  center, target: { name, p: [row[0], row[1], row[2]] },
+                  tag: kind || row[3], icon: LOOT_ICON_PATH[lootIconOf(row[4], row[3])], color: lootRowColor(row, LOOT_COLOR),
+                  opacity: op(row[0], row[1], row[2]), rich: !hits?.length && Boolean(lootG.rich) && isRichLootContainer(row),
                 };
-                const looseRows = LOOT_ON && lootG.loose ? filterRichLoose(doc.loose, richLooseMin) : [];
-                const drawLoose = (x: LooseLootRow, i: number) => {
-                  const size = lootBadgeSize(v?.s ?? 1);
-                  const pad = size || 7;
-                  const s = toScreen(x[0], x[2]);
-                  if (s.x < -pad || s.y < -pad || s.x > box.w + pad || s.y > box.h + pad) return null;
-                  const st = richLooseStyle(x[3]);
-                  const summary = x[4].map(([nm, pr]) => `${nm} (${formatLoosePriceShort(pr, lang)} ₽)`).join(", ");
-                  const onPick = () => pick({ name: `${t.radarLootRichLoose} · ${summary}`, p: [x[0], x[1], x[2]] });
-                  if (!size) {
-                    return (
-                      <g key={`ll${i}`} className="radar-lootmark" data-loot-loose="1" onClick={onPick} opacity={op(x[0], x[1], x[2])}>
-                        <circle cx={s.x} cy={s.y} r={6} fill="transparent" />
-                        {st.high && <circle cx={s.x} cy={s.y} r={4.8} fill={st.glow} stroke="#fff3bf" strokeWidth={0.9} />}
-                        <rect
-                          x={s.x - 2.6}
-                          y={s.y - 2.6}
-                          width={5.2}
-                          height={5.2}
-                          rx={0.9}
-                          transform={`rotate(45 ${s.x} ${s.y})`}
-                          fill={st.fill}
-                          stroke={st.stroke}
-                          strokeWidth={0.8}
-                        />
-                      </g>
-                    );
-                  }
-                  const d = Math.round(size * 0.72);
-                  return (
-                    <g key={`ll${i}`} className="radar-lootmark" data-loot-loose="1" onClick={onPick} opacity={op(x[0], x[1], x[2])} transform={`translate(${s.x} ${s.y})`}>
-                      <rect x={-d} y={-d} width={d * 2} height={d * 2} fill="transparent" />
-                      {st.high && <circle cx={0} cy={0} r={d * 0.88} fill={st.glow} stroke="#fff3bf" strokeWidth={1} />}
-                      <rect
-                        x={-d / 2}
-                        y={-d / 2}
-                        width={d}
-                        height={d}
-                        rx={1.8}
-                        transform="rotate(45)"
-                        fill={st.fill}
-                        stroke={st.stroke}
-                        strokeWidth={1.15}
-                      />
-                      <circle cx={0} cy={0} r={Math.max(1.4, d * 0.2)} fill={st.high ? "#fff9db" : "#1c1400"} />
-                    </g>
-                  );
-                };
-                return (
-                  <>
-                    {regular.map((x, i) => drawRow(x, i, false))}
-                    {looseRows.map((x, i) => drawLoose(x, i))}
-                    {highlighted.map((x, i) => drawRow(x, i, true))}
-                  </>
-                );
-              })()}
-            {/* 11-09 고른 탈출구가 레버·전원 식이면 눌러야 하는 스위치를 순서 번호로 강조 + 탈출구까지 점선 */}
-            {sel?.sw &&
-              sel.sw.map((w, i) => {
-                const a = toScreen(sel.p[0], sel.p[2]);
-                const b = toScreen(w.p[0], w.p[2]);
-                const many = sel.sw!.length > 1;
-                return (
-                  <g key={`sw${i}`} onClick={() => pick({ name: `${swKind(w.kind, t)} → ${sel.name}`, p: w.p, sw: sel.sw })} opacity={op(w.p[0], w.p[1], w.p[2])}>
-                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#ffa726" strokeWidth={1.3} strokeDasharray="4 3" opacity={0.75} />
-                    <circle cx={b.x} cy={b.y} r={9} fill="#ffa726" stroke="#3a2000" strokeWidth={1.4} className="radar-keyring" />
-                    <text x={b.x} y={b.y + 4} textAnchor="middle" fontSize={many ? 11 : 12} fontWeight={700} fill="#1c1200">{many ? i + 1 : "⚡"}</text>
-                    <text x={b.x + 12} y={b.y + 4} fontSize={10 * ts} fontWeight={700} fill="#ffa726" stroke="rgba(0,0,0,0.85)" strokeWidth={2.6} paintOrder="stroke">
-                      {swKind(w.kind, t)}
-                    </text>
-                  </g>
-                );
-              })}
-            {layers.locks &&
-              doc.locks.map((x, i) => {
-                const own = !!x.key && myKeys.includes(x.key);
-                if (myKeysOnly && !own) return null;
-                const s = toScreen(x.p[0], x.p[2]);
-                const lootTxt = LOCK_LOOT_ON ? lockLootText(x.loot, t) : "";
-                const nearLoot = LOCK_LOOT_ON && !!x.loot;
-                // 이름: 잠긴 문 · 열쇠 이름 · 문 근처 상자(10m 안 어림)
-                const nm = `${t.radarLayerLocks}${x.type && x.type !== "door" ? " · " + x.type : ""}${x.kn ? ` · 🔑 ${x.kn}` : ""}${lootTxt ? ` · ${t.radarLockLoot}: ${lootTxt}` : ""}`;
-                return (
-                  <g key={`lk${i}`} onClick={() => pick({ name: nm, p: x.p, keyId: x.key ?? undefined })} opacity={op(x.p[0], x.p[1], x.p[2])}>
-                    <circle cx={s.x} cy={s.y} r={8} fill="transparent" />
-                    <rect x={s.x - 3} y={s.y - 3} width={6} height={6} fill={own ? "#7dff9a" : "#c08cff"} stroke={nearLoot ? "#fff" : "#000"} strokeWidth={nearLoot ? 1 : 0.7} transform={`rotate(45 ${s.x} ${s.y})`} />
-                  </g>
-                );
-              })}
-            {layers.spawns &&
-              (doc.bosses ?? []).map((z, i) => {
-                // 11-24 사용자 '보스 빨간 상자 위치를 세밀하게': 스폰 점(게임 좌표)을 60m 무리로 나눠(서버) 무리마다 점 둘레 BOSS_PAD 를
-                // 둥글게 감싼 작은 윤곽 + 가운데 배지 하나. 점 1개면 원, 2개면 짧은 캡슐(60m 안이라 길게 늘어지지 않는다).
-                // 맵 전역(anywhere)은 정해진 자리가 없으니 지도 왼쪽 맨 위 모서리에 따로(11-25 사용자 '맵 전역은 왼쪽 위에') — 아래 anyAt
-                if (z.anywhere) return null;
-                const [cx, cz] = bossAt(z);
-                const c = toScreen(cx, cz);
-                const badges = z.main === false ? [] : [c]; // 11-25 배지는 구역마다 main 무리 하나(나머지 무리는 윤곽만)
-                return (
-                  <g key={`bz${i}`} className="radar-bosszone" opacity={zoneOffFloor(z) ? 0.38 : 1} onClick={() => pick({ name: `☠ ${bossLabel(z, t)}${zoneFloorTail(z)}`, p: [cx, myY, cz] })}>
-                    <polygon points={poly(bossShape(z))} fill="rgba(229,57,53,0.17)" stroke="#e53935" strokeWidth={1.2} strokeLinejoin="round" />
-                    {badges.map((b, k) => (
-                      <g key={k}>
-                        <circle cx={b.x} cy={b.y} r={9} fill="#e53935" stroke="#3a0606" strokeWidth={1.4} />
-                        <text x={b.x} y={b.y + 4.3} textAnchor="middle" fontSize={12} fill="#1c0303" fontWeight={700}>☠</text>
-                      </g>
-                    ))}
-                    {label(`bz${i}`)}
-                  </g>
-                );
-              })}
-            {layers.cult &&
-              (doc.cultists ?? []).map((z, i) => {
-                // 11-25 광신도: 보랏빛 윤곽 + main 무리에만 두건 표식. 맵 전역(GZ21+·야간 공장 아무 스캐브 스폰)은 지도 왼쪽 맨 위 모서리(anyAt)
-                if (z.anywhere) return null;
-                const [cx, cz] = bossAt(z);
-                const c = toScreen(cx, cz);
-                return (
-                  <g key={`ct${i}`} className="radar-bosszone" opacity={zoneOffFloor(z) ? 0.38 : 1} onClick={() => pick({ name: `${t.radarLayerCult} · ${bossLabel(z, t)}${zoneFloorTail(z)}`, p: [cx, myY, cz] })}>
-                    <polygon points={poly(bossShape(z))} fill="rgba(150,100,230,0.16)" stroke={CULT_COLOR} strokeWidth={1.2} strokeLinejoin="round" />
-                    {z.main !== false && (
-                      <g transform={`translate(${c.x} ${c.y})`}>
-                        <circle r={10} fill="#24122f" stroke={CULT_COLOR} strokeWidth={1.4} />
-                        <path d={HOOD_PATH} fill="#d9c6ff" />
-                        <path d={HOOD_FACE} fill="#0b0610" />
-                        <path d={HOOD_NECK} fill="#0b0610" />
-                        <circle cx={-1.35} cy={-0.4} r={0.7} fill="#ff4d4d" />
-                        <circle cx={1.35} cy={-0.4} r={0.7} fill="#ff4d4d" />
-                      </g>
-                    )}
-                    {label(`ct${i}`)}
-                  </g>
-                );
-              })}
-            {/* 맵 전역 보스·광신도 — 지도 왼쪽 맨 위 모서리에 아이콘(점선 테 = 정해진 자리 없음) + 이름 */}
-            {anyAt &&
-              anyZones.map((x, i) => {
-                const p = anyAt(i);
-                return (
-                  <g key={`any${i}`} className="radar-bosszone">
-                    <circle cx={p.x} cy={p.y} r={12.5} fill="none" stroke={x.cult ? CULT_COLOR : "#e53935"} strokeWidth={1.1} strokeDasharray="3 2" />
-                    {x.cult ? (
-                      <g transform={`translate(${p.x} ${p.y})`}>
-                        <circle r={10} fill="#24122f" stroke={CULT_COLOR} strokeWidth={1.4} />
-                        <path d={HOOD_PATH} fill="#d9c6ff" />
-                        <path d={HOOD_FACE} fill="#0b0610" />
-                        <path d={HOOD_NECK} fill="#0b0610" />
-                        <circle cx={-1.35} cy={-0.4} r={0.7} fill="#ff4d4d" />
-                        <circle cx={1.35} cy={-0.4} r={0.7} fill="#ff4d4d" />
-                      </g>
-                    ) : (
-                      <g>
-                        <circle cx={p.x} cy={p.y} r={9} fill="#e53935" stroke="#3a0606" strokeWidth={1.4} />
-                        <text x={p.x} y={p.y + 4.3} textAnchor="middle" fontSize={12} fill="#1c0303" fontWeight={700}>☠</text>
-                      </g>
-                    )}
-                    <text x={p.x + 17} y={p.y + 3.5} className="radar-maplabel">{bossLabel(x.z, t, 3)}</text>
-                  </g>
-                );
-              })}
-            {/* 11-24 지역명은 보스 배지 위에(배지를 피하지 않는다 — 위 자리 잡기 참고), 열쇠 문·퀘스트 점보다는 아래 */}
-            {layers.names &&
-              v && v.s >= ZONE_NAME_MIN_S &&
-              (doc.zones ?? []).map((z, i) => {
-                const dy = zoneShown.get(i);
-                if (dy === undefined) return null; // 11-23 이름표와 겹치는 지역명은 뺀다(위 이름표 자리 잡기) · 11-24 막히면 위·아래로 비킴
-                const s = toScreen(z.p[0], z.p[2]);
-                return <text key={`zn${i}`} x={s.x} y={s.y + dy} textAnchor="middle" className="radar-zonename">{z.name}</text>;
-              })}
-            {highlightKey &&
-              doc.locks.map((x, i) => {
-                if (x.key !== highlightKey) return null;
-                const s = toScreen(x.p[0], x.p[2]);
-                return (
-                  <g key={`kl${i}`} onClick={() => pick({ name: `🔑 ${t.radarKeyDoor}${x.type === "trunk" ? " · " + t.radarLockTrunk : ""}`, p: x.p })} opacity={op(x.p[0], x.p[1], x.p[2])}>
-                    <circle cx={s.x} cy={s.y} r={11} fill="none" stroke="#ffd34d" strokeWidth={1.6} className="radar-keyring" />
-                    <rect x={s.x - 4.5} y={s.y - 4.5} width={9} height={9} fill="#ffd34d" stroke="#000" strokeWidth={0.8} transform={`rotate(45 ${s.x} ${s.y})`} />
-                    {label(`kl${i}`)}
-                  </g>
-                );
-              })}
+              };
+              const regular: ReturnType<typeof container>[] = [];
+              const highlighted: ReturnType<typeof container>[] = [];
+              for (const row of lootInDrawOrder(doc.loot ?? [])) {
+                const hits = row[4] ? kindHits[row[4]] : undefined;
+                if (!hits?.length && !(LOOT_ON && lootRowVisible(row, lootG))) continue;
+                const center = toScreen(row[0], row[2]);
+                if (!visible(center, size || 6)) continue;
+                (hits?.length ? highlighted : regular).push(container(row, hits, center));
+              }
+              const loose = LOOT_ON && lootG.loose ? filterRichLoose(doc.loose, richLooseMin).flatMap((row) => {
+                const center = toScreen(row[0], row[2]);
+                if (!visible(center, size || 7)) return [];
+                const summary = row[4].map(([name, price]) => `${name} (${formatLoosePriceShort(price, lang)} ₽)`).join(", ");
+                return [{
+                  center, target: { name: `${t.radarLootRichLoose} · ${summary}`, p: [row[0], row[1], row[2]] },
+                  opacity: op(row[0], row[1], row[2]), style: richLooseStyle(row[3]),
+                }];
+              }) : [];
+              return <WasmPanel svg name="map-loot" data={{ size, regular, loose, highlighted }} onAction={selectMapPoint} />;
+            })()}
+            <WasmPanel svg name="map-features" data={{
+              viewport, textScale: ts, switchExit: sel?.sw?.length ? sel.p : null,
+              switches: sel?.sw?.map((step) => ({
+                pin: pin({ name: `${swKind(step.kind, t)} → ${sel.name}`, p: step.p, sw: sel.sw }),
+                text: swKind(step.kind, t),
+              })) ?? [],
+              locks: layers.locks ? doc.locks.flatMap((lock) => {
+                const owned = Boolean(lock.key && myKeys.includes(lock.key));
+                if (myKeysOnly && !owned) return [];
+                const lootText = LOCK_LOOT_ON ? lockLootText(lock.loot, t) : "";
+                const name = `${t.radarLayerLocks}${lock.type && lock.type !== "door" ? " · " + lock.type : ""}${lock.kn ? ` · 🔑 ${lock.kn}` : ""}${lootText ? ` · ${t.radarLockLoot}: ${lootText}` : ""}`;
+                return [{ pin: pin({ name, p: lock.p, keyId: lock.key }), owned, has_loot: LOCK_LOOT_ON && Boolean(lock.loot) }];
+              }) : [],
+              bosses: [...bossPins(layers.spawns ? doc.bosses ?? [] : [], false), ...bossPins(layers.cult ? doc.cultists ?? [] : [], true)],
+              roamingBosses: anyAt ? anyZones.map((boss, index) => ({ center: anyAt(index), cult: boss.cult, text: bossLabel(boss.z, t, 3) })) : [],
+              zones: layers.names && v.s >= ZONE_NAME_MIN_S ? (doc.zones ?? []).flatMap((zone, index) => {
+                const offset = zoneShown.get(index);
+                return offset === undefined ? [] : [{ p: zone.p, name: zone.name, offset }];
+              }) : [],
+              matchingLocks: highlightKey ? doc.locks.flatMap((lock, index) => lock.key === highlightKey ? [
+                pin({ name: `🔑 ${t.radarKeyDoor}${lock.type === "trunk" ? " · " + t.radarLockTrunk : ""}`, p: lock.p }, `kl${index}`),
+              ] : []) : [],
+            }} onAction={selectMapPoint} />
             {(() => {
               const quests = layers.quests ? questTargets.map((quest, index) => {
                 const other = qOtherFloor(quest);
@@ -1932,62 +1485,46 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
             {onWidth && <div className="radar-rh rb" onPointerDown={onHandleDown("rb")} onPointerMove={onHandleMove} onPointerUp={onHandleUp} onPointerCancel={onHandleUp} onDoubleClick={(e) => e.stopPropagation()} data-tool="size-rb" aria-hidden="true" />}
           </>
         )}
-        <div className="radar-maptools">
-          {!mini && hideBottom && shotView.active && onToggleAutoShot && (
-            <button
-              type="button"
-              className={`radar-autoshot ${shotView.state}`}
-              aria-pressed={shotView.active}
-              onClick={onToggleAutoShot}
-              onDoubleClick={(e) => e.stopPropagation()}
-              title={shotView.title}
-              data-tool="auto-shot-compact"
-            >
-              <span className="radar-shot-dot" aria-hidden="true" />
-              {shotView.label}
-            </button>
-          )}
-          {!mini && mapAge && <span className={`radar-age${mapAge.stale ? " stale" : ""}`}>{mapAge.text}</span>}
-          <button type="button" className={hold ? "on" : undefined} aria-pressed={hold} onClick={() => { stat("mth"); toggleHold(); }} onDoubleClick={(e) => e.stopPropagation()} title={hold ? t.radarMapHoldOn : t.radarMapHoldOff} aria-label={t.radarMapHold}><Icon name="lock" /></button>
-          {view && <button type="button" onClick={() => { stat("mtc"); centerMe(); }} title={t.radarMapMe}><Icon name="target" /> {t.radarMapMe}</button>}
-          <button type="button" onClick={() => { stat("mtf"); fit(); }} title={t.radarMapFit}>{t.radarMapFit}</button>
-          {!headingUp && <button type="button" onClick={() => { stat("mtr"); rotate(); }} title={t.radarMapRotate} aria-label={t.radarMapRotate}><Icon name="rotate" /></button>}
-          {!mini && onMapClose && <button type="button" className="radar-map-close" onClick={onMapClose} onDoubleClick={(e) => e.stopPropagation()} title={t.radarClose} aria-label={t.radarClose}><Icon name="back" /></button>}
-        </div>
-        {v && <div className="radar-mapscale">━ {scaleM}m</div>}
-        {headingUp && <div className="radar-mapup">▲ {t.radarMapHeadingUp}</div>}
-        {doc?.img && showImg && <div className="radar-mapcredit">{doc.img.credit}</div>}
-        {raidLeft != null && !mini && <div className="radar-raidleft" title={t.radarRaidLeftHint}>⏱ {Math.max(1, Math.round(raidLeft / 60))}{t.radarMinShort}</div>}
-        {doc?.img && showImg && floorNow && <div className="radar-mapfloor">{floorName(floorNow)}</div>}
+        <WasmPanel name="map-toolbar" data={{
+          t: panelStrings(t, ["radarMap", "radarExpand", "radarCollapse"], ["radarClose", "radarMinShort", "radarRaidLeftHint"]),
+          hold, center: Boolean(view), rotate: !headingUp, close: Boolean(!mini && onMapClose), scale: v?.s,
+          age: mini ? null : mapAge, shot: !mini && hideBottom && shotView.active && onToggleAutoShot ? shotView : null,
+          credit: showImg ? doc?.img?.credit : null, floor: doc?.img && showImg && floorNow ? floorName(floorNow) : null,
+          raidLeft: mini ? null : raidLeft, hideBottom: !mini && onToggleBottom ? Boolean(hideBottom) : null,
+          hideSide: !mini && onToggleSide ? Boolean(hideSide) : null,
+        }} onAction={(action: "shot" | "hold" | "center" | "fit" | "rotate" | "close" | "bottom" | "side") => {
+          switch (action) {
+            case "shot":
+              onToggleAutoShot?.();
+              break;
+            case "hold":
+              stat("mth");
+              toggleHold();
+              break;
+            case "center":
+              stat("mtc");
+              centerMe();
+              break;
+            case "fit":
+              stat("mtf");
+              fit();
+              break;
+            case "rotate":
+              stat("mtr");
+              rotate();
+              break;
+            case "close":
+              onMapClose?.();
+              break;
+            case "bottom":
+              onToggleBottom?.();
+              break;
+            case "side":
+              onToggleSide?.();
+              break;
+          }
+        }} />
         {hideBottom && selInfo}
-        {!mini && onToggleBottom && (
-          <button
-            type="button"
-            className="radar-edge-btn bottom"
-            data-tool="toggle-bottom"
-            onClick={onToggleBottom}
-            onPointerDown={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => e.stopPropagation()}
-            title={hideBottom ? t.radarExpandBottom : t.radarCollapseBottom}
-            aria-label={hideBottom ? t.radarExpandBottom : t.radarCollapseBottom}
-          >
-            {hideBottom ? "▴" : "▾"}
-          </button>
-        )}
-        {!mini && onToggleSide && (
-          <button
-            type="button"
-            className="radar-edge-btn right"
-            data-tool="toggle-side"
-            onClick={onToggleSide}
-            onPointerDown={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => e.stopPropagation()}
-            title={hideSide ? t.radarExpandSide : t.radarCollapseSide}
-            aria-label={hideSide ? t.radarExpandSide : t.radarCollapseSide}
-          >
-            {hideSide ? "‹" : "›"}
-          </button>
-        )}
       </div>
       {!mini && !hideBottom && ((doc && slug) || extraTools || onToggleAutoShot) && (
         <div className="radar-xtools">

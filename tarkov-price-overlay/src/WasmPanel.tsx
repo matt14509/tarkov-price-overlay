@@ -5,11 +5,16 @@ type View<T> = {
   update(data: T): void;
   free(): void;
 };
+type MapView = { cx: number; cz: number; s: number };
+type MapViewport = { cx: number; cz: number; scale: number; width: number; height: number; rotation: number };
 
 type WebUi = {
   default(): Promise<unknown>;
   mount_setup_check(host: HTMLElement, strings: Strings, endpoint: () => string, record: (key: string) => void): View<Strings>;
   mount_panel<Input, Event>(name: string, host: Element, data: Input, onAction: (event: Event) => unknown): View<Input>;
+  map_zoom(view: MapViewport, x: number, y: number, inward: boolean, minSpan: number, maxSpan: number): { view: MapView; span: number };
+  map_pan(view: MapViewport, startX: number, startZ: number, dx: number, dy: number): MapView;
+  map_label_position(view: MapViewport, x: number, y: number): [number, number];
 };
 
 let wasm: Promise<WebUi> | undefined;
@@ -58,5 +63,5 @@ export function WasmPanel<Input, Event = never>({ name, data, onAction, svg = fa
   }, [data, name]);
 
   const attach = useCallback((element: HTMLDivElement | SVGGElement | null) => { host.current = element; }, []);
-  return svg ? <g ref={attach} /> : <div ref={attach} className="wasm-panel" style={{ display: "contents" }} />;
+  return svg ? <g ref={attach} data-wasm-host="" /> : <div ref={attach} className="wasm-panel" style={{ display: "contents" }} />;
 }

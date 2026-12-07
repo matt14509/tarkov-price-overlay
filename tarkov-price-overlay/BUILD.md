@@ -46,13 +46,13 @@ Push a version tag that matches the package version in the tagged commit to crea
 
 ## Rust web UI
 
-Yew renders setup checks, capture calibration, the first-run tour, display settings, price rows, lookup history, price alerts, the ammo table, hideout levels, raid prep, loot-plan controls, party controls, and parts of the map inside the existing WebView2 windows. The map uses Yew for selectors, layer toggles, the quest list, minimap controls, SVG routes, and player, squad, and quest markers. The WebAssembly and browser loader build directly with Cargo and wasm-bindgen from `web-ui`.
+Yew renders setup checks, capture calibration, the first-run tour, display settings, price rows, lookup history, price alerts, the ammo table, hideout levels, raid prep, loot-plan controls, and party controls inside the existing WebView2 windows. The map uses Yew for its SVG layers, toolbar, selected-point details, selectors, quest list, and minimap controls. Rust calculates the map image projection, boss outlines, zoom, panning, and placement of custom labels. The WebAssembly and browser loader build directly with Cargo and wasm-bindgen from `web-ui`.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/build-web-ui.ps1
 ```
 
-The script writes to `public/rust-ui`. The `npm run build` and `npm run dev` commands run it before Vite builds the React app shell, interactive map, and remaining controls.
+The script writes to `public/rust-ui`. The `npm run build` and `npm run dev` commands run it before Vite builds the React app shell, map state and data loading, and remaining panels.
 
 ## Rust HTTP development
 

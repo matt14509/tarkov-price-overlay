@@ -1,15 +1,8 @@
 use serde::{Deserialize, Serialize};
 use yew::prelude::*;
 
+use crate::map_scene::MapLabel;
 use crate::panels::{emit, Props};
-
-#[derive(Clone, PartialEq, Deserialize)]
-struct MapLabel {
-    text: String,
-    lx: f64,
-    ly: f64,
-    cls: Option<String>,
-}
 
 #[derive(Clone, PartialEq, Deserialize)]
 struct Quest {
@@ -95,9 +88,7 @@ pub fn MapMarkers(props: &Props<Markers>) -> Html {
                         } else {
                             <circle cx={quest.x.to_string()} cy={quest.y.to_string()} r="5" fill={quest_color(quest.story)} stroke="#000" stroke-width="0.8" />
                         }
-                        if let Some(label) = &quest.label {
-                            <text x={label.lx.to_string()} y={label.ly.to_string()} class={classes!("radar-maplabel", label.cls.clone())}>{ &label.text }</text>
-                        }
+                        { quest.label.as_ref().map(MapLabel::view) }
                     </g>
                     if let Some(floor) = &quest.floor {
                         <text x={(quest.x + 7.0).to_string()} y={(quest.y - 5.0).to_string()} class="radar-qfloor">{ floor }</text>

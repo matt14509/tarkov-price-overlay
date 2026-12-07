@@ -7,7 +7,7 @@ use web_sys::Element;
 use yew::prelude::*;
 use yew::AppHandle;
 
-use crate::{alarms, capture, display_settings, history, item_panels, loot_plan, map_controls, map_markers, map_quests, party_panel, plan_overlay, prices, raid_prep, settings, tour};
+use crate::{alarms, capture, display_settings, history, item_panels, loot_plan, map_controls, map_features, map_loot, map_markers, map_quests, map_terrain, map_toolbar, party_panel, plan_overlay, prices, raid_prep, settings, tour};
 
 pub type Text = HashMap<String, String>;
 
@@ -118,8 +118,13 @@ pub fn mount_panel(name: &str, host: Element, data: JsValue, action: Function) -
         "map-share" => Panel::new::<settings::MapShare, _>(host, data, action),
         "map-picker" => Panel::new::<map_controls::MapPicker, _>(host, data, action),
         "map-chips" => Panel::new::<map_controls::MapChips, _>(host, data, action),
+        "map-features" => Panel::new::<map_features::MapFeatures, _>(host, data, action),
+        "map-loot" => Panel::new::<map_loot::MapLoot, _>(host, data, action),
         "map-markers" => Panel::new::<map_markers::MapMarkers, _>(host, data, action),
         "map-quests" => Panel::new::<map_quests::MapQuests, _>(host, data, action),
+        "map-terrain" => Panel::new::<map_terrain::MapTerrain, _>(host, data, action),
+        "map-toolbar" => Panel::new::<map_toolbar::MapToolbar, _>(host, data, action),
+        "map-selection" => Panel::new::<map_toolbar::MapSelection, _>(host, data, action),
         "mini-controls" => Panel::new::<map_controls::MiniControls, _>(host, data, action),
         "arrow-picker" => Panel::new::<map_controls::ArrowPicker, _>(host, data, action),
         "party" => Panel::new::<party_panel::PartyPanel, _>(host, data, action),

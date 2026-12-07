@@ -13,9 +13,21 @@ mod loot_plan;
 #[cfg(target_arch = "wasm32")]
 mod map_controls;
 #[cfg(target_arch = "wasm32")]
+mod map_features;
+#[cfg(target_arch = "wasm32")]
+mod map_loot;
+#[cfg(target_arch = "wasm32")]
 mod map_markers;
 #[cfg(target_arch = "wasm32")]
+mod map_navigation;
+#[cfg(target_arch = "wasm32")]
 mod map_quests;
+#[cfg(target_arch = "wasm32")]
+mod map_scene;
+#[cfg(target_arch = "wasm32")]
+mod map_terrain;
+#[cfg(target_arch = "wasm32")]
+mod map_toolbar;
 #[cfg(target_arch = "wasm32")]
 mod panels;
 #[cfg(target_arch = "wasm32")]
