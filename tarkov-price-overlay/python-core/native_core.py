@@ -60,6 +60,8 @@ def _library():
     library = ctypes.CDLL(str(dll_path))
     library.dact_free.argtypes = [ctypes.c_void_p]
     library.dact_free.restype = None
+    library.dact_read_quest_log.argtypes = [ctypes.c_char_p, ctypes.c_uint64]
+    library.dact_read_quest_log.restype = ctypes.c_void_p
     library.dact_ocr_init.argtypes = [ctypes.c_char_p]
     library.dact_ocr_init.restype = ctypes.c_void_p
     library.dact_ocr_read.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_float, ctypes.c_uint32]
@@ -104,6 +106,10 @@ def _call(operation, *args):
     if "error" in response:
         raise RuntimeError(response["error"])
     return response["value"]
+
+
+def read_quest_log(path, offset):
+    return _call(_library().dact_read_quest_log, str(path).encode("utf-8"), offset)
 
 
 @lru_cache(maxsize=1)

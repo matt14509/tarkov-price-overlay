@@ -3,6 +3,7 @@ pub mod capture;
 mod hazards;
 mod map_tiles;
 pub mod ocr;
+mod quest_log;
 mod raster;
 pub mod screenshots;
 pub mod tooltip;
@@ -25,6 +26,19 @@ fn reply<T: Serialize>(operation: impl FnOnce() -> Result<T, String>) -> *mut c_
         Err(_) => serde_json::json!({"error": "native engine panicked"}),
     };
     CString::new(response.to_string()).expect("serialized JSON contains no NUL bytes").into_raw()
+}
+
+/// # Safety
+/// `path` points to a NUL-terminated UTF-8 path for the duration of this call.
+#[no_mangle]
+pub unsafe extern "C" fn dact_read_quest_log(path: *const c_char, offset: u64) -> *mut c_char {
+    reply(|| {
+        if path.is_null() {
+            return Err("missing quest log path".into());
+        }
+        let path = unsafe { CStr::from_ptr(path) }.to_str().map_err(|error| error.to_string())?;
+        Ok(quest_log::read(Path::new(path), offset).ok())
+    })
 }
 
 /// # Safety

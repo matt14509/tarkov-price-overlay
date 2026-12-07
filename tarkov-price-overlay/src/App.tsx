@@ -37,7 +37,6 @@ import { isPermissionGranted, requestPermission, sendNotification } from "@tauri
 import { loadAlarms, saveAlarms, upsertAlarm, removeAlarm, evaluate, type Alarm } from "./priceAlarm";
 import { AlarmLine, AlarmList } from "./AlarmPanels";
 import { loadLead, loadTraders, minutesLeft, notifyKey, planAlerts, refetchInSec, RST_LEAD_KEY, RST_LEADS, RST_ON_KEY, RST_TRADERS_KEY, type ResetRow } from "./traderReset";
-import "./App.css";
 
 declare const __APP_VERSION__: string;
 const APP_VERSION = __APP_VERSION__;
@@ -3475,9 +3474,7 @@ function App() {
       return;
     }
     let cancelled = false;
-    // Crosshair marker dimension — must match the preview-anchor window
-    // declared in tauri.conf.json. Centered on the reference point so the
-    // dot in its middle sits exactly at the simulated cursor pixel.
+    // Keep the crosshair centered on the simulated cursor position.
     const ANCHOR_SIZE = 24;
     // Anchor-center path: pin the reference to the primary monitor center
     // once and show the rectangles + the crosshair marker. No polling
@@ -3499,6 +3496,7 @@ function App() {
             width: ANCHOR_SIZE,
             height: ANCHOR_SIZE,
           });
+          if (cancelled) return;
           await invoke("show_preview_rect", {
             label: "preview-primary",
             x: ref.x + region.offsetX,
@@ -3506,6 +3504,7 @@ function App() {
             width: region.width,
             height: region.height,
           });
+          if (cancelled) return;
           await invoke("show_preview_rect", {
             label: "preview-ground",
             x: ref.x + region.groundOffsetX,
@@ -3595,6 +3594,7 @@ function App() {
           width: ANCHOR_SIZE,
           height: ANCHOR_SIZE,
         });
+        if (cancelled) return;
         await invoke("show_preview_rect", {
           label: "preview-primary",
           x: ref.x + region.offsetX,
@@ -3602,6 +3602,7 @@ function App() {
           width: region.width,
           height: region.height,
         });
+        if (cancelled) return;
         await invoke("show_preview_rect", {
           label: "preview-ground",
           x: ref.x + region.groundOffsetX,
@@ -4086,6 +4087,7 @@ function App() {
     let dead = false;
     (async () => {
       try {
+        await invoke("prepare_minimap");
         const mw = await TauriWindow.getByLabel(MINI_LABEL);
         if (!mw || dead) return;
         const mons = await availableMonitors();

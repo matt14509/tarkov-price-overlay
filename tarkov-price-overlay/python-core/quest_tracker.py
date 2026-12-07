@@ -51,14 +51,12 @@ import time
 from pathlib import Path
 from typing import Literal, Optional
 
-# Quest event message type codes (from EFT push-notifications schema).
-MSG_STARTED = 10
+from native_core import read_quest_log
+
 # 11-27 초기화 자동 감지(_apply_detected_restart): 완료 → 다시 시작이 6시간 안에 3개 이상이면
 RESTART_MIN_QUESTS = 3
 RESTART_WINDOW_SEC = 6 * 3600
 RESTART_SLACK_SEC = 300
-MSG_FAILED = 11
-MSG_COMPLETED = 12
 
 # How often the background watcher re-checks the log folder for new entries.
 POLL_INTERVAL_SEC = 2.5
@@ -485,66 +483,6 @@ def _mode_at(segs: list[tuple[int, SessionMode]], ts: int) -> SessionMode:
         else:
             break
     return mode
-
-
-# A push-notifications log is a sequence of JSON objects pretty-printed with
-# braces on their own lines. We track brace depth to find complete blocks.
-def _iter_json_blocks(text: str):
-    """Yield each top-level JSON object found in `text`. Tolerates the
-    multi-line pretty format EFT writes."""
-    depth = 0
-    start = -1
-    in_string = False
-    escape = False
-    for i, ch in enumerate(text):
-        if in_string:
-            if escape:
-                escape = False
-            elif ch == "\\":
-                escape = True
-            elif ch == '"':
-                in_string = False
-            continue
-        if ch == '"':
-            in_string = True
-            continue
-        if ch == "{":
-            if depth == 0:
-                start = i
-            depth += 1
-        elif ch == "}":
-            if depth > 0:
-                depth -= 1
-                if depth == 0 and start >= 0:
-                    yield text[start : i + 1]
-                    start = -1
-
-
-def _parse_quest_event(block: str) -> Optional[dict]:
-    """Return {quest_id, status, timestamp} for a single JSON block if it
-    represents a quest event, else None."""
-    try:
-        obj = json.loads(block)
-    except json.JSONDecodeError:
-        return None
-    if obj.get("type") != "new_message":
-        return None
-    msg = obj.get("message")
-    if not isinstance(msg, dict):
-        return None
-    msg_type = msg.get("type")
-    if msg_type not in (MSG_STARTED, MSG_FAILED, MSG_COMPLETED):
-        return None
-    template_id = msg.get("templateId")
-    if not isinstance(template_id, str) or not template_id:
-        return None
-    quest_id = template_id.split(" ", 1)[0]
-    status = {
-        MSG_STARTED: "started",
-        MSG_FAILED: "failed",
-        MSG_COMPLETED: "completed",
-    }[msg_type]
-    return {"quest_id": quest_id, "status": status, "ts": msg.get("dt", 0)}
 
 
 def _normalize_request_mode(mode: Optional[str]) -> GameMode:
@@ -1052,41 +990,14 @@ class QuestTracker:
                 continue
             for log_file in _push_notification_files(folder):
                 key = str(log_file)
-                try:
-                    size = log_file.stat().st_size
-                except OSError:
+                scan = read_quest_log(log_file, self._file_offsets.get(key, 0))
+                if scan is None:
                     continue
-                offset = self._file_offsets.get(key, 0)
-                # File rotated/truncated → restart from 0.
-                if offset > size:
-                    offset = 0
-                if offset == size:
-                    continue
-                try:
-                    with log_file.open("rb") as f:
-                        f.seek(offset)
-                        chunk = f.read()
-                except OSError:
-                    continue
-                # Decode tolerantly — game logs are UTF-8 but we don't want a
-                # stray byte to wipe out our progress.
-                text = chunk.decode("utf-8", errors="replace")
-                # Find the last complete `}` so we don't half-parse a record
-                # that's still being written.
-                last_brace = text.rfind("}")
-                if last_brace < 0:
-                    # No complete object in this chunk — wait for more.
-                    continue
-                consumable = text[: last_brace + 1]
-                consumed_bytes = len(consumable.encode("utf-8"))
-                self._file_offsets[key] = offset + consumed_bytes
-                for block in _iter_json_blocks(consumable):
-                    event = _parse_quest_event(block)
-                    if not event:
-                        continue
+                self._file_offsets[key] = scan["offset"]
+                for event in scan["events"]:
                     qid = event["quest_id"]
                     new_status = event["status"]
-                    new_ts = int(event.get("ts") or 0)
+                    new_ts = event["ts"]
                     # 이벤트 시각에 유효했던 캐릭터(모드)로 넣는다 — 한 세션에서
                     # PVE↔시즌을 오가도 각자 버킷으로 간다. 미인식 구간은 버림.
                     mode = _mode_at(segs, new_ts)

@@ -15,6 +15,8 @@ use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 mod update_cache;
 mod build_proof;
 mod run_marker;
+#[cfg(windows)]
+mod capture_preview;
 use tauri_plugin_shell::ShellExt;
 
 #[derive(Serialize, Clone)]
@@ -228,6 +230,17 @@ fn show_overlay_passive(app: tauri::AppHandle, label: Option<String>) {
     if let Some(window) = app.get_webview_window(label.as_deref().unwrap_or("main")) {
         reveal_overlay_no_activate(&window);
     }
+}
+
+#[tauri::command]
+async fn prepare_minimap(app: tauri::AppHandle) -> Result<(), String> {
+    static CREATION: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
+    let _creation = CREATION.lock().await;
+    if app.get_webview_window("minimap").is_none() {
+        let config = app.config().app.windows.iter().find(|window| window.label == "minimap").ok_or("minimap window configuration not found")?;
+        tauri::WebviewWindowBuilder::from_config(&app, config).and_then(|builder| builder.build()).map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 /// 11-17 나란히 보기 전환의 최대화 허용 바꾸기 — 바꾸는 동안 창이 숨겨지면 포커스 없이 다시 보이게 한다.
@@ -969,14 +982,7 @@ fn hide_to_tray(app: tauri::AppHandle) {
         hide_window_hard(&window);
         println!("[tray] window hidden to tray");
     }
-    // Also hide the capture-region preview rectangles. They live in
-    // separate always-on-top windows, so hiding the main overlay alone
-    // leaves them floating with no UI to dismiss them.
-    for label in ["preview-primary", "preview-ground", "preview-anchor", "minimap"] {
-        if let Some(w) = app.get_webview_window(label) {
-            hide_window_hard(&w);
-        }
-    }
+    hide_secondary_windows(&app);
     notify_minimized_to_tray(&app);
 }
 
@@ -984,11 +990,7 @@ fn hide_to_tray(app: tauri::AppHandle) {
 /// 창을 잠깐 최소화했다가 활성화 없이 되돌려 키보드 포커스를 아래 창(게임)에 돌려준다.
 #[tauri::command]
 fn hide_to_taskbar(app: tauri::AppHandle) {
-    for label in ["preview-primary", "preview-ground", "preview-anchor", "minimap"] {
-        if let Some(w) = app.get_webview_window(label) {
-            hide_window_hard(&w);
-        }
-    }
+    hide_secondary_windows(&app);
     if let Some(window) = app.get_webview_window("main") {
         #[cfg(windows)]
         if let Ok(hwnd) = window.hwnd() {
@@ -1005,50 +1007,42 @@ fn hide_to_taskbar(app: tauri::AppHandle) {
     }
 }
 
-/// Show + position a preview-rect window (preview-primary / preview-ground).
-/// Used by the settings panel: while the user is editing capture-region
-/// offsets, a translucent red/yellow rectangle follows the cursor on screen
-/// so they can see exactly where the capture box lands. Click-through is
-/// enabled the first time the window is shown so the rectangle never blocks
-/// clicks on the game underneath.
-#[tauri::command]
-fn show_preview_rect(
-    app: tauri::AppHandle,
-    label: String,
-    x: i32,
-    y: i32,
-    width: u32,
-    height: u32,
-) -> Result<(), String> {
-    let Some(window) = app.get_webview_window(&label) else {
-        return Err(format!("preview window '{label}' not found"));
-    };
-    // Click-through so the user can interact with the game beneath the
-    // rectangle. Idempotent on Windows, safe to call every move.
-    let _ = window.set_ignore_cursor_events(true);
-    // Only do the z-order bump on the transition from hidden -> shown.
-    // The frontend polls show_preview_rect at 10Hz; toggling alwaysOnTop
-    // 20 times/sec is wasted OS work when the window is already topmost
-    // and visible. Re-asserting on every show-from-hidden is still
-    // required so the rectangle ends up above the main overlay even if
-    // the main was focused after the previous preview session.
-    let was_visible = window.is_visible().unwrap_or(false);
-    window
-        .set_position(tauri::PhysicalPosition::new(x, y))
-        .map_err(|e| e.to_string())?;
-    window
-        .set_size(tauri::PhysicalSize::new(width, height))
-        .map_err(|e| e.to_string())?;
-    window.show().map_err(|e| e.to_string())?;
-    if !was_visible {
-        let _ = window.set_always_on_top(false);
-        let _ = window.set_always_on_top(true);
+fn hide_secondary_windows(app: &tauri::AppHandle) {
+    #[cfg(windows)]
+    let _ = app.run_on_main_thread(capture_preview::hide_all);
+    if let Some(window) = app.get_webview_window("minimap") {
+        hide_window_hard(&window);
     }
-    Ok(())
+}
+
+/// Show the capture frame or its anchor in physical desktop pixels.
+#[cfg(windows)]
+#[tauri::command]
+async fn show_preview_rect(app: tauri::AppHandle, label: String, x: i32, y: i32, width: u32, height: u32) -> Result<(), String> {
+    let kind = capture_preview::Kind::from_label(&label).ok_or_else(|| format!("unknown capture preview '{label}'"))?;
+    let bounds = capture_preview::Bounds::new(x, y, width, height).map_err(|error| error.to_string())?;
+    let main = app.get_webview_window("main").ok_or("main window not found")?;
+    let (reply, mut response) = tauri::async_runtime::channel(1);
+    app.run_on_main_thread(move || {
+        let result = if os_window_visible(&main) { capture_preview::show(kind, bounds).map_err(|error| error.to_string()) } else { Ok(()) };
+        let _ = reply.try_send(result);
+    }).map_err(|error| error.to_string())?;
+    response.recv().await.ok_or_else(|| "capture preview was not drawn".to_owned())?
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+fn show_preview_rect(label: String, x: i32, y: i32, width: u32, height: u32) -> Result<(), String> {
+    let _ = (label, x, y, width, height);
+    Err("native capture previews require Windows".into())
 }
 
 #[tauri::command]
 fn hide_preview_rect(app: tauri::AppHandle, label: String) -> Result<(), String> {
+    #[cfg(windows)]
+    if let Some(kind) = capture_preview::Kind::from_label(&label) {
+        return app.run_on_main_thread(move || capture_preview::hide(kind)).map_err(|error| error.to_string());
+    }
     if let Some(window) = app.get_webview_window(&label) {
         hide_window_hard(&window);
     }
@@ -2160,6 +2154,7 @@ pub fn run() {
             recover_window_position,
             show_preview_rect,
             hide_preview_rect,
+            prepare_minimap,
             is_portable_install,
             mark_portable_switch,
             take_portable_switch,
@@ -2295,17 +2290,13 @@ pub fn run() {
                 if let Some(window) = app_handle.get_webview_window("main") {
                     hide_window_hard(&window); // 11-17 hide_to_tray 와 같은 이유
                 }
-                // Hide preview rectangles too (same reason as hide_to_tray:
-                // they're independent windows that survive main-window hide).
-                for label in ["preview-primary", "preview-ground", "preview-anchor", "minimap"] {
-                    if let Some(w) = app_handle.get_webview_window(label) {
-                        hide_window_hard(&w);
-                    }
-                }
+                hide_secondary_windows(app_handle);
                 notify_minimized_to_tray(app_handle);
             }
         }
         RunEvent::Exit => {
+            #[cfg(windows)]
+            capture_preview::destroy_all();
             run_marker::end();
             if let Some(state) = app_handle.try_state::<MouseHotkeyStop>() {
                 state.0.store(true, Ordering::SeqCst);
