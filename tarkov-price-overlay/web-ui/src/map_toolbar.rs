@@ -3,18 +3,13 @@ use yew::prelude::*;
 
 use crate::map_scene::Position;
 use crate::panels::{emit, icon, label, Props, Text};
+use crate::screenshot::shot_button;
+use crate::shot_state::{shot_view, Status};
 
 #[derive(Clone, PartialEq, Deserialize)]
 struct MapAge {
     text: String,
     stale: bool,
-}
-
-#[derive(Clone, PartialEq, Deserialize)]
-struct Shot {
-    state: String,
-    title: String,
-    label: String,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -27,7 +22,7 @@ pub struct Toolbar {
     close: bool,
     scale: Option<f64>,
     age: Option<MapAge>,
-    shot: Option<Shot>,
+    shot: Option<Status>,
     credit: Option<String>,
     floor: Option<String>,
     raid_left: Option<f64>,
@@ -48,10 +43,7 @@ pub fn MapToolbar(props: &Props<Toolbar>) -> Html {
         <>
             <div class="radar-maptools">
                 if let Some(shot) = &props.data.shot {
-                    <button type="button" class={classes!("radar-autoshot", shot.state.clone())} aria-pressed="true" onclick={click("shot")}
-                        ondblclick={stop_double_click.clone()} title={shot.title.clone()} data-tool="auto-shot-compact">
-                        <span class="radar-shot-dot" aria-hidden="true" />{ &shot.label }
-                    </button>
+                    { shot_button(&shot_view(Some(shot), t), click("shot"), Some("auto-shot-compact")) }
                 }
                 if let Some(age) = &props.data.age {
                     <span class={classes!("radar-age", age.stale.then_some("stale"))}>{ &age.text }</span>

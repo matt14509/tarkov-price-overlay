@@ -8,6 +8,8 @@ mod display_settings;
 mod history;
 #[cfg(target_arch = "wasm32")]
 mod item_panels;
+#[cfg(any(target_arch = "wasm32", test))]
+mod lookup_state;
 #[cfg(target_arch = "wasm32")]
 mod loot_plan;
 #[cfg(target_arch = "wasm32")]
@@ -17,6 +19,8 @@ mod map_features;
 #[cfg(target_arch = "wasm32")]
 mod map_loot;
 #[cfg(target_arch = "wasm32")]
+mod map_loot_controls;
+#[cfg(target_arch = "wasm32")]
 mod map_markers;
 #[cfg(target_arch = "wasm32")]
 mod map_navigation;
@@ -25,9 +29,17 @@ mod map_quests;
 #[cfg(target_arch = "wasm32")]
 mod map_scene;
 #[cfg(target_arch = "wasm32")]
+mod map_settings;
+#[cfg(target_arch = "wasm32")]
 mod map_terrain;
 #[cfg(target_arch = "wasm32")]
 mod map_toolbar;
+#[cfg(any(target_arch = "wasm32", test))]
+mod minimap_geometry;
+#[cfg(target_arch = "wasm32")]
+mod minimap_window;
+#[cfg(target_arch = "wasm32")]
+mod overlay_frame;
 #[cfg(target_arch = "wasm32")]
 mod panels;
 #[cfg(target_arch = "wasm32")]
@@ -39,8 +51,16 @@ mod prices;
 #[cfg(target_arch = "wasm32")]
 mod raid_prep;
 #[cfg(target_arch = "wasm32")]
+mod screenshot;
+#[cfg(target_arch = "wasm32")]
 mod settings;
 #[cfg(target_arch = "wasm32")]
 mod setup_check;
+#[cfg(any(target_arch = "wasm32", test))]
+mod shot_state;
+#[cfg(target_arch = "wasm32")]
+mod startup;
 #[cfg(target_arch = "wasm32")]
 mod tour;
+#[cfg(any(target_arch = "wasm32", test))]
+mod window_layout;

@@ -115,10 +115,12 @@ test("RICH_CONTAINER_KEYS includes only high-value container kinds and excludes 
 
 test("Rich containers toggle lives in the container chip row rather than xtools", async () => {
   const radarMap = await readFile(new URL("../src/RadarMap.tsx", import.meta.url), "utf8");
-  const lootRowIdx = radarMap.indexOf('className="radar-layers radar-lootrow"');
-  const richChipIdx = radarMap.indexOf('data-chip="loot-rich"');
-  const looseChipIdx = radarMap.indexOf('data-chip="loot-loose"');
-  const priceSelIdx = radarMap.indexOf('data-tool="loot-rich-price"');
+  const controls = await readFile(new URL("../web-ui/src/map_loot_controls.rs", import.meta.url), "utf8");
+  const lootRowIdx = controls.indexOf('class="radar-layers radar-lootrow"');
+  const richChipIdx = controls.indexOf("layer_chip(rich, action)");
+  const looseChipIdx = controls.indexOf("layer_chip(&loose.chip, action)");
+  const priceSelIdx = controls.indexOf('data-tool="loot-rich-price"');
+  assert.match(radarMap, /name="map-loot-controls"/);
   assert.ok(lootRowIdx > 0 && richChipIdx > lootRowIdx, "loot-rich chip must render inside radar-lootrow");
   assert.ok(looseChipIdx > richChipIdx, "dedicated loot-loose toggle must sit right beside loot-rich");
   assert.ok(priceSelIdx > looseChipIdx, "loot-rich-price selector must render right beside loot-loose");

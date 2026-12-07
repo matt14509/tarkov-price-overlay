@@ -14,45 +14,6 @@ try {
   mod = {};
 }
 
-const strings = {
-  radarAutoShotOff: "Auto shot [{key}]",
-  radarAutoShotOn: "Auto-shot 3s",
-  radarAutoShotWait: "Wait game ({key})",
-  radarAutoShotErr: "Run as admin",
-  radarAutoShotHint: "Press {key}",
-};
-
-test("autoShotView classifies off, firing, wait, and uipi error states", () => {
-  assert.deepEqual(mod.autoShotView(null, strings), {
-    state: "off",
-    active: false,
-    label: "Auto shot [Pause]",
-    title: "Press Pause",
-  });
-  assert.equal(mod.autoShotView(null, {}).label, "Pause");
-  assert.deepEqual(mod.autoShotView({ enabled: true, in_game: true, count: 4, error: null }, strings), {
-    state: "on",
-    active: true,
-    label: "Auto-shot 3s",
-    title: "Press Pause",
-  });
-  assert.deepEqual(mod.autoShotView({ enabled: true, in_game: false, count: 0, error: null }, strings), {
-    state: "wait",
-    active: true,
-    label: "Wait game (Pause)",
-    title: "Press Pause",
-  });
-  const rebound = { enabled: true, in_game: false, count: 0, error: null, key: "F10" };
-  assert.equal(mod.autoShotView(rebound, strings).label, "Wait game (F10)");
-  assert.equal(mod.autoShotView(rebound, strings).title, "Press F10");
-  assert.deepEqual(mod.autoShotView({ enabled: true, in_game: true, count: 0, error: "uipi" }, strings), {
-    state: "err",
-    active: true,
-    label: "Run as admin",
-    title: "Run as admin",
-  });
-});
-
 test("sameAutoShot compares state fields safely", () => {
   const a = { enabled: true, in_game: true, count: 1, error: null };
   assert.equal(mod.sameAutoShot(null, null), true);

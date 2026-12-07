@@ -10,9 +10,8 @@ import { SetupCheck, SafetyNote } from "./SetupCheck";
 import type { Layers } from "./RadarMap";
 import { Icon } from "./Icon";
 import { type useParty, type Friend, defaultPartyName } from "./party";
-import { panelStrings, WasmPanel } from "./WasmPanel";
+import { currentWebUi, panelStrings, WasmPanel } from "./WasmPanel";
 import { stat } from "./statBus";
-import { RADAR_HIDE_BOTTOM_KEY, RADAR_HIDE_SIDE_KEY, calcWideSideReserve, loadPanelCollapsed, savePanelCollapsed } from "./wideLayout";
 import type { AutoShotStatus } from "./autoShot";
 import { activeArrowFocusSet, loadArrowFocusMap, saveArrowFocusMap, toggleArrowFocusList } from "./questArrowFocus";
 
@@ -276,12 +275,12 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
     }, 400); // 첫 그리기·높이 맞춤이 끝난 뒤
     return () => window.clearTimeout(id);
   }, []);
-  const [hideBottom, setHideBottom] = useState<boolean>(() => loadPanelCollapsed(localStorage, RADAR_HIDE_BOTTOM_KEY));
-  const [hideSide, setHideSide] = useState<boolean>(() => loadPanelCollapsed(localStorage, RADAR_HIDE_SIDE_KEY));
-  const togglePanel = (setter: React.Dispatch<React.SetStateAction<boolean>>, key: string) =>
+  const [hideBottom, setHideBottom] = useState<boolean>(() => currentWebUi()?.load_map_collapsed(true) ?? false);
+  const [hideSide, setHideSide] = useState<boolean>(() => currentWebUi()?.load_map_collapsed(false) ?? false);
+  const togglePanel = (setter: React.Dispatch<React.SetStateAction<boolean>>, bottom: boolean) =>
     setter((v) => {
       const n = !v;
-      savePanelCollapsed(localStorage, key, n);
+      currentWebUi()?.save_map_collapsed(bottom, n);
       return n;
     });
   const measureFit = () => {
@@ -313,7 +312,8 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
     const want = Math.max(160, Math.floor(avail - extra - 2));
     setFitSize((cur) => (cur != null && Math.abs(cur - want) <= 1 ? cur : want));
     if (row) {
-      const wMax = Math.max(WIDE_MAP_CAPW_MIN, Math.floor(row.clientWidth - calcWideSideReserve(vertical, hideSide, WIDE_SIDE_W)));
+      const sideWidth = currentWebUi()?.wide_side_reserve(vertical, hideSide, WIDE_SIDE_W) ?? WIDE_SIDE_W;
+      const wMax = Math.max(WIDE_MAP_CAPW_MIN, Math.floor(row.clientWidth - sideWidth));
       setFitW((cur) => (cur != null && Math.abs(cur - wMax) <= 1 ? cur : wMax));
     }
   };
@@ -671,8 +671,8 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
           <div className="radar-leftcol" style={leftW != null ? { flex: "0 0 auto", width: leftW } : undefined}>
             <RadarMap data={data} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} hiddenQuests={hiddenSet} arrowFocusIds={arrowFocusIds} onToggleArrowFocus={toggleArrowFocus} onClearArrowFocus={clearArrowFocus} size={wideSize} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mapAlpha={mapAlpha / 100} friends={friendsHere}
               onSize={pickWideCap} sizeRange={[WIDE_MAP_CAP_MIN, fitSize ?? wideSize]} onWidth={pickWideCapW} widthRange={[WIDE_MAP_CAPW_MIN, fitW ?? WIDE_MAP_CAPW_MIN]} onSizeReset={resetWideMap} extraTools={sideBtns}
-              hideBottom={hideBottom} onToggleBottom={() => togglePanel(setHideBottom, RADAR_HIDE_BOTTOM_KEY)}
-              hideSide={hideSide} onToggleSide={() => togglePanel(setHideSide, RADAR_HIDE_SIDE_KEY)}
+              hideBottom={hideBottom} onToggleBottom={() => togglePanel(setHideBottom, true)}
+              hideSide={hideSide} onToggleSide={() => togglePanel(setHideSide, false)}
               mapAge={hideSide ? mapAge : null} onMapClose={hideSide ? onClose : undefined}
               autoShot={autoShot ?? data.auto_shot ?? null} onToggleAutoShot={onToggleAutoShot} />
             {!hideBottom && <div className="radar-under">{controls}</div>}
@@ -696,7 +696,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
             width={width || undefined} widthRange={[RADAR_WIDTH_MIN, RADAR_WIDTH_MAX]}
             onWidth={onWidth ? (px) => { const v = Math.max(RADAR_WIDTH_MIN, Math.min(RADAR_WIDTH_MAX, px)); if (v !== width) onWidth(v); } : undefined}
             onSizeReset={() => { onWidth?.(0); onSize(RADAR_SIZE_DEFAULT); }} extraTools={sideBtns}
-            hideBottom={hideBottom} onToggleBottom={() => togglePanel(setHideBottom, RADAR_HIDE_BOTTOM_KEY)}
+            hideBottom={hideBottom} onToggleBottom={() => togglePanel(setHideBottom, true)}
             mapAge={mapAge} onMapClose={onClose}
             autoShot={autoShot ?? data.auto_shot ?? null} onToggleAutoShot={onToggleAutoShot} />
           {!hideBottom && (

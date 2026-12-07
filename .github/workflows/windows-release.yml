@@ -64,6 +64,8 @@ jobs:
           npm ci
       - name: Run frontend tests
         run: npm run test:layout
+      - name: Run Rust web UI tests
+        run: cargo test --locked --manifest-path web-ui/Cargo.toml
       - name: Build portable ZIP
         run: |
           ./scripts/build.ps1

@@ -5,9 +5,9 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { availableMonitors, getCurrentWindow, LogicalSize, PhysicalPosition } from "@tauri-apps/api/window";
-import { RadarPanel, type RadarState, RADAR_MAP_ALPHA_KEY, RADAR_MINI_SIZE_KEY, RADAR_PIP_POS_KEY, loadMapAlpha, loadMiniSize } from "./Radar";
+import { RadarPanel, type RadarState, RADAR_MAP_ALPHA_KEY, RADAR_MINI_SIZE_KEY, loadMapAlpha, loadMiniSize } from "./Radar";
 import { T, type Lang } from "./i18n";
-import { snapToWorkArea } from "./miniSnap";
+import { loadWebUi, type MinimapSession } from "./WasmPanel";
 
 export const MINI_LABEL = "minimap";
 
@@ -26,6 +26,7 @@ export function MiniWindow() {
   const [p, setP] = useState<MiniPayload | null>(null);
   const [miniSize, setMiniSize] = useState<number>(loadMiniSize);
   const [mapAlpha, setMapAlpha] = useState<number>(loadMapAlpha);
+  const session = useRef<MinimapSession | null>(null);
   const snapRef = useRef(true);
   snapRef.current = p?.snap ?? true;
 
@@ -42,58 +43,38 @@ export function MiniWindow() {
     getCurrentWindow().setSize(new LogicalSize(miniSize, miniSize)).catch(() => {});
   }, [miniSize]);
 
-  // 끌기가 멈추면(0.25초, 버튼을 놓은 뒤) 자리 저장 + 자석 — 본 창 미니맵과 같은 자리 키(RADAR_PIP_POS_KEY)
   useEffect(() => {
     const win = getCurrentWindow();
-    let timer = 0;
-    let armedAt = 0;
-    const settle = async () => {
-      try {
-        const cur = await invoke<{ left?: boolean }>("get_cursor_position").catch(() => ({ left: false }));
-        if (cur.left) {
-          timer = window.setTimeout(() => void settle(), 250);
-          return;
-        }
-        const [pos, size] = await Promise.all([win.outerPosition(), win.outerSize()]);
-        const at = snapRef.current ? snapToWorkArea(pos, size, await availableMonitors()) : { x: pos.x, y: pos.y };
-        if (at.x !== pos.x || at.y !== pos.y) {
-          armedAt = Date.now() + 400;
-          await win.setPosition(new PhysicalPosition(at.x, at.y));
-          void emitTo("main", "mini-snapped"); // 계측(하루 요약 msn)은 본 창이 센다
-        }
-        localStorage.setItem(RADAR_PIP_POS_KEY, JSON.stringify(at));
-      } catch {}
-    };
-    const un = win.onMoved(() => {
-      if (Date.now() < armedAt) return;
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => void settle(), 250);
-    });
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void loadWebUi().then(async (wasm) => {
+      if (!active) return;
+      session.current = wasm.start_minimap_window({
+        cursor: () => invoke("get_cursor_position"),
+        bounds: async () => {
+          const [position, size] = await Promise.all([win.outerPosition(), win.outerSize()]);
+          return { position, size };
+        },
+        monitors: availableMonitors,
+        setPosition: ({ x, y }) => win.setPosition(new PhysicalPosition(x, y)),
+        setClickThrough: (ignore) => invoke("set_click_through", { ignore, label: MINI_LABEL }),
+        reportSnap: () => emitTo("main", "mini-snapped"),
+      }, snapRef.current);
+      const stop = await win.onMoved(() => session.current?.moved());
+      if (active) unlisten = stop;
+      else stop();
+    }).catch((error: unknown) => console.error("Could not initialize the Rust minimap window", error));
     return () => {
-      window.clearTimeout(timer);
-      un.then((f) => f());
+      active = false;
+      unlisten?.();
+      session.current?.free();
+      session.current = null;
     };
   }, []);
 
-  // 클릭 투과 — 커서가 이 창 위일 때만 마우스를 받는다(0.1초마다 커서·창 자리 비교, 값이 바뀔 때 + 0.5초마다 다시 맞춤)
   useEffect(() => {
-    const win = getCurrentWindow();
-    let last: boolean | null = null;
-    let since = 0;
-    const iv = window.setInterval(async () => {
-      try {
-        const [c, pos, size] = await Promise.all([invoke<{ x: number; y: number }>("get_cursor_position"), win.outerPosition(), win.outerSize()]);
-        const ignore = !(c.x >= pos.x && c.x < pos.x + size.width && c.y >= pos.y && c.y < pos.y + size.height);
-        since++;
-        if (ignore !== last || since >= 5) {
-          last = ignore;
-          since = 0;
-          await invoke("set_click_through", { ignore, label: MINI_LABEL });
-        }
-      } catch {}
-    }, 100);
-    return () => window.clearInterval(iv);
-  }, []);
+    session.current?.set_snap(p?.snap ?? true);
+  }, [p?.snap]);
 
   if (!p) return null;
   const t = T[p.lang];

@@ -78,7 +78,7 @@ import {
 import { computeQuestArrows } from "./questArrows";
 import { activeArrowFocusSet, filterQuestsForArrows, questArrowId, uniqueArrowQuests } from "./questArrowFocus";
 import { EXTRACT_SHIELD, extractBadgeSize, extractFactionTheme, isExtractVisible } from "./extractIcon";
-import { autoShotView, type AutoShotStatus } from "./autoShot";
+import type { AutoShotStatus } from "./autoShot";
 import { clusterPmcSpawns, PMC_SPAWN_STYLE, pmcSpawnRadius } from "./pmcSpawns";
 import { PMC_THREAT_MAX_WINDOW_SEC, computePmcThreats } from "./pmcThreat";
 import {
@@ -319,13 +319,12 @@ const lockLootText = (l: Record<string, number> | undefined, t: Strings): string
 export const LOOT_ORDER = ["w", "t", "m", "v", "j", "s", "f", "c", "b", "d"] as const;
 export const LOOT_COLOR: Record<string, string> = { w: "#ff8a65", t: "#4fc3f7", m: "#81c784", v: "#ffd54f", j: "#f48fb1", s: "#4db6ac", f: "#d4e157", c: "#b39ddb", b: "#bcaaa4", d: "#90a4ae" };
 const lootName = (g: string, t: Strings): string => t[`radarLoot_${g}`] ?? t.radarLayerLoot;
-const LOOT_INK = "#11151b"; // 아이콘 안 그림 색(묶음 색이 모두 밝다)
-const LootChipIcon = ({ icon, color }: { icon: string; color: string }) => (
-  <svg className="radar-lootbadge" width={14} height={14} viewBox="0 0 24 24" aria-hidden="true">
-    <rect width={24} height={24} rx={6} fill={color} />
-    <path d={LOOT_ICON_PATH[icon]} transform="translate(3 3) scale(0.75)" fill={LOOT_INK} fillRule="evenodd" />
-  </svg>
-);
+
+type LootControlAction =
+  | { kind: "toggle_layer" | "toggle_pick"; id: string }
+  | { kind: "minimum_price" | "minimum_chance"; value: number }
+  | { kind: "query"; value: string }
+  | { kind: "close_search" | "clear_picks" | "toggle_caches" };
 
 export function loadJson<T>(key: string, fallback: T): T {
   try {
@@ -429,7 +428,6 @@ function hazardPt(h: MapDoc["hazards"][number]): Pt | null {
 }
 
 export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onToggleLayer, hiddenQuests, arrowFocusIds, onToggleArrowFocus, onClearArrowFocus, size, fixed, highlightKey, bigMe, mini, mapAlpha = 1, friends, onSize, sizeRange, width, onWidth, widthRange, onSizeReset, extraTools, hideBottom, onToggleBottom, hideSide, onToggleSide, mapAge, onMapClose, autoShot, onToggleAutoShot }: Props) {
-  const shotView = autoShotView(autoShot, t);
   const ts = useMapTextScale(); // 11-22 지도 글자 배율(1 = 100%)
   // 친구 경과 시간·반짝임·흐림 — 그릴 때마다 지금 시각으로 계산하고, 친구가 있으면 1초마다 다시 그린다
   // (시각을 상태로 들고 있으면 처음 그린 시각에 멈춘 채 시작해 '12초 전'이 '8초 전'으로 나왔다 — 11-05 시험에서 발견)
@@ -498,10 +496,9 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
       window.clearTimeout(tid);
     };
   }, [findQuery, findOpen, slug, lang]);
-  const toggleFindPick = (item: LootFindItem) => {
+  const toggleFindPick = (id: string) => {
     setFindIds((prev) => {
-      const exists = prev.includes(item.id);
-      const next = exists ? prev.filter((id) => id !== item.id) : [...prev, item.id];
+      const next = prev.includes(id) ? prev.filter((pick) => pick !== id) : [...prev, id];
       saveLootIds(localStorage, next);
       return next;
     });
@@ -646,6 +643,21 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
         } catch {}
         return n;
       });
+    }
+  };
+  const handleLootControl = (event: LootControlAction) => {
+    switch (event.kind) {
+      case "toggle_layer":
+        stat("lto");
+        toggleLoot(event.id);
+        break;
+      case "minimum_price": changeRichLooseMin(event.value); break;
+      case "query": setFindQuery(event.value); break;
+      case "close_search": setFindOpen(false); break;
+      case "toggle_pick": toggleFindPick(event.id); break;
+      case "clear_picks": clearFindLoot(); break;
+      case "toggle_caches": toggleHideCaches(); break;
+      case "minimum_chance": changeMinFindPct(event.value); break;
     }
   };
   const [myExitsOnly, setMyExitsOnly] = useState<boolean>(() => {
@@ -1511,9 +1523,9 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
           </>
         )}
         <WasmPanel name="map-toolbar" data={{
-          t: panelStrings(t, ["radarMap", "radarExpand", "radarCollapse"], ["radarClose", "radarMinShort", "radarRaidLeftHint"]),
+          t: panelStrings(t, ["radarMap", "radarExpand", "radarCollapse", "radarAutoShot"], ["radarClose", "radarMinShort", "radarRaidLeftHint"]),
           hold, center: Boolean(view), rotate: !headingUp, close: Boolean(!mini && onMapClose), scale: v?.s,
-          age: mini ? null : mapAge, shot: !mini && hideBottom && shotView.active && onToggleAutoShot ? shotView : null,
+          age: mini ? null : mapAge, shot: !mini && hideBottom && autoShot?.enabled && onToggleAutoShot ? autoShot : null,
           credit: showImg ? doc?.img?.credit : null, floor: doc?.img && showImg && floorNow ? floorName(floorNow) : null,
           raidLeft: mini ? null : raidLeft, hideBottom: !mini && onToggleBottom ? Boolean(hideBottom) : null,
           hideSide: !mini && onToggleSide ? Boolean(hideSide) : null,
@@ -1575,17 +1587,9 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
           )}
           </>)}
           {onToggleAutoShot && (
-            <button
-              type="button"
-              className={`radar-autoshot ${shotView.state}`}
-              aria-pressed={shotView.active}
-              onClick={onToggleAutoShot}
-              title={shotView.title}
-              data-tool="auto-shot"
-            >
-              <span className="radar-shot-dot" aria-hidden="true" />
-              {shotView.label}
-            </button>
+            <WasmPanel name="auto-shot-button" data={{
+              t: panelStrings(t, ["radarAutoShot"]), status: autoShot ?? null,
+            }} onAction={onToggleAutoShot} />
           )}
           {extraTools}
         </div>
@@ -1600,216 +1604,82 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
           hint: t.radarSideHint, floors: false, chips: mapChips.map(({ id, name, on }) => ({ id, name, on })),
         }} onAction={toggleChip} />
       )}
-      {LOOT_ON && !mini && !hideBottom && ((doc?.loot?.length ?? 0) > 0 || (doc?.loose?.length ?? 0) > 0) && (() => {
+      {!mini && !hideBottom && (() => {
         const lootRows = doc?.loot ?? [];
         const looseRows = doc?.loose ?? [];
-        const stashCounts = countStashKinds(lootRows);
-        const richCount = countRichContainers(lootRows);
-        const looseActiveCount = filterRichLoose(looseRows, richLooseMin).length;
-        return (
-          <div className="radar-layers radar-lootrow">
-            {richCount > 0 && (
-              <button
-                key="rich"
-                type="button"
-                className={`radar-chip radar-rich-chip${lootG.rich ? " on" : ""}`}
-                aria-pressed={!!lootG.rich}
-                title={t.radarLootRichHint}
-                onClick={() => { stat("lto"); toggleLoot("rich"); }}
-                data-chip="loot-rich"
-              >
-                <LootChipIcon icon="safe" color="#ffd43b" /> {t.radarLootRich} {richCount}
-              </button>
-            )}
-            {looseRows.length > 0 && (
-              <>
-                <button
-                  key="loose"
-                  type="button"
-                  className={`radar-chip radar-loose-chip${lootG.loose ? " on" : ""}`}
-                  aria-pressed={!!lootG.loose}
-                  title={t.radarLootLooseHint}
-                  onClick={() => { stat("lto"); toggleLoot("loose"); }}
-                  data-chip="loot-loose"
-                >
-                  <svg className="radar-lootbadge" width={11} height={11} viewBox="0 0 12 12" aria-hidden="true">
-                    <rect x={3} y={3} width={6} height={6} rx={1.1} transform="rotate(45 6 6)" fill="#ff922b" stroke="#fff3bf" strokeWidth={0.9} />
-                  </svg>
-                  {t.radarLootLoose} {looseActiveCount}
-                </button>
-                <select
-                  className={`radar-rich-price${lootG.loose ? " on" : ""}`}
-                  value={richLooseMin}
-                  title={t.radarLootRichPriceHint}
-                  aria-label={t.radarLootRichPriceHint}
-                  onChange={(e) => changeRichLooseMin(Number(e.target.value))}
-                  data-tool="loot-rich-price"
-                >
-                  {RICH_LOOSE_PRICE_OPTIONS.map((v) => {
-                    const cnt = filterRichLoose(looseRows, v).length;
-                    return (
-                      <option key={v} value={v}>
-                        {`≥${formatLoosePriceShort(v, lang)} ₽ (${cnt})`}
-                      </option>
-                    );
-                  })}
-                </select>
-              </>
-            )}
-            {stashCounts.ground > 0 && (
-              <button key="gc" type="button" className={`radar-chip${lootG.gc ? " on" : ""}`} aria-pressed={!!lootG.gc} onClick={() => { stat("lto"); toggleLoot("gc"); }} data-chip="loot-gc">
-                <LootChipIcon icon="cache" color={STASH_KIND_COLOR["ground-cache"]} /> {t.radarLootGroundCache} {stashCounts.ground}
-              </button>
-            )}
-            {stashCounts.barrel > 0 && (
-              <button key="bb" type="button" className={`radar-chip${lootG.bb ? " on" : ""}`} aria-pressed={!!lootG.bb} onClick={() => { stat("lto"); toggleLoot("bb"); }} data-chip="loot-bb">
-                <LootChipIcon icon="barrel" color={STASH_KIND_COLOR["buried-barrel-cache"]} /> {t.radarLootBarrelCache} {stashCounts.barrel}
-              </button>
-            )}
-            {LOOT_ORDER.map((g) => {
-              const n = g === "c" ? stashCounts.other : lootRows.reduce((a, x) => a + (x[3] === g ? 1 : 0), 0);
-              if (!n) return null;
-              return (
-                <button key={g} type="button" className={`radar-chip${lootG[g] ? " on" : ""}`} aria-pressed={!!lootG[g]} onClick={() => { stat("lto"); toggleLoot(g); }} data-chip={`loot-${g}`}>
-                  <LootChipIcon icon={LOOT_GROUP_ICON[g]} color={LOOT_COLOR[g]} /> {lootName(g, t)} {n}
-                </button>
-              );
-            })}
-          </div>
-        );
-      })()}
-      {!mini && !hideBottom && (findOpen || findIds.length > 0) && (() => {
-        const docKinds = new Set((doc?.loot ?? []).map((x) => x[4]).filter((k): k is string => !!k));
-        const unfilteredContainersOf = (item: LootFindItem) =>
-          filterVisibleLootContainers(item.containers, docKinds);
-        const mapContainersOf = (item: LootFindItem) =>
-          filterVisibleLootContainers(item.containers, docKinds, excludedFindKinds, minFindPct);
-        const activeContainersMap = new Map<string, { key: string; name: string; pct: number }>();
-        let hasAnyUnfiltered = false;
-        for (const item of findPicks) {
-          if (unfilteredContainersOf(item).length > 0) hasAnyUnfiltered = true;
-          for (const c of mapContainersOf(item)) {
-            const cur = activeContainersMap.get(c.key);
-            if (!cur || c.pct > cur.pct) activeContainersMap.set(c.key, c);
-          }
-        }
-        const activeContainers = [...activeContainersMap.values()].sort((a, b) => b.pct - a.pct);
-        const cacheBtn = (
-          <button
-            type="button"
-            className={`radar-findloot-caches${hideFindCaches ? " on" : ""}`}
-            aria-pressed={hideFindCaches}
-            title={t.radarLootNoCachesHint}
-            onClick={toggleHideCaches}
-          >
-            {t.radarLootNoCachesBtn}
-          </button>
-        );
-        const minPctSel = (
-          <select
-            className={`radar-findloot-minpct${minFindPct > 0 ? " on" : ""}`}
-            value={minFindPct}
-            title={t.radarLootMinPctHint}
-            onChange={(e) => changeMinFindPct(Number(e.target.value))}
-          >
-            {FIND_LOOT_PCT_OPTIONS.map((v) => (
-              <option key={v} value={v}>
-                {v === 0 ? t.radarLootMinPctAll : `≥ ${v}%`}
-              </option>
-            ))}
-          </select>
-        );
-        return (
-          <div className="radar-findloot">
-            {findOpen && (
-              <div className="radar-findloot-bar">
-                <input
-                  autoFocus
-                  type="text"
-                  value={findQuery}
-                  onChange={(e) => setFindQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") setFindOpen(false);
-                  }}
-                  placeholder={t.radarLootFindPlaceholder}
-                />
-                {minPctSel}
-                {cacheBtn}
-                {findIds.length > 0 && (
-                  <button type="button" className="radar-findloot-clear" onClick={clearFindLoot}>
-                    {t.radarLootFindClear}
-                  </button>
-                )}
-              </div>
-            )}
-            {findPicks.length > 0 && (
-              <>
-                <div className="radar-findloot-picks">
-                  {findPicks.map((item) => {
-                    const cs = mapContainersOf(item);
-                    const emptyText =
-                      unfilteredContainersOf(item).length > 0 ? t.radarLootFilteredOut : t.radarLootFindNone;
-                    const hint = cs.length
-                      ? cs.map((c) => `${c.name} (${formatLootHitPct(c.pct)})`).join(", ")
-                      : emptyText;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className="radar-findloot-chip"
-                        title={hint}
-                        onClick={() => toggleFindPick(item)}
-                      >
-                        {item.icon && <img src={item.icon} alt="" />}
-                        <span>{item.short_name || item.name}</span>
-                        <span>✕</span>
-                      </button>
-                    );
-                  })}
-                  {!findOpen && minPctSel}
-                  {!findOpen && cacheBtn}
-                  {!findOpen && (
-                    <button type="button" className="radar-findloot-clear" onClick={clearFindLoot}>
-                      {t.radarLootFindClear}
-                    </button>
-                  )}
-                </div>
-                <div className="radar-findloot-summary">
-                  {activeContainers.length
-                    ? `${t.radarLootFindHere}: ${activeContainers.map((c) => `${c.name} ${formatLootHitPct(c.pct)}`).join(" · ")}`
-                    : hasAnyUnfiltered
-                      ? t.radarLootFilteredOut
-                      : t.radarLootFindNone}
-                </div>
-              </>
-            )}
-            {findOpen && findResults.length > 0 && (
-              <div className="radar-findloot-list">
-                {findResults.map((item) => {
-                  const active = findIds.includes(item.id);
-                  const cs = mapContainersOf(item);
-                  const meta = cs.length
-                    ? cs.map((c) => `${c.name} ${formatLootHitPct(c.pct)}`).join(" · ")
-                    : unfilteredContainersOf(item).length > 0
-                      ? t.radarLootFilteredOut
-                      : t.radarLootFindNone;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className={`radar-findloot-opt${active ? " on" : ""}`}
-                      onClick={() => toggleFindPick(item)}
-                    >
-                      {item.icon && <img src={item.icon} alt="" />}
-                      <span>{item.name}</span>
-                      <span className="radar-findloot-meta">{meta}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        );
+        const filters = LOOT_ON && (lootRows.length > 0 || looseRows.length > 0) ? (() => {
+          const chip = (id: string, label: string, count: number, color: string, icon?: string, title?: string) => ({
+            id, label, count, color, icon: icon ? LOOT_ICON_PATH[icon] : null,
+            title: title ?? null, active: Boolean(lootG[id]),
+          });
+          const stashCounts = countStashKinds(lootRows);
+          const richCount = countRichContainers(lootRows);
+          return {
+            rich: richCount > 0 ? chip("rich", t.radarLootRich, richCount, "#ffd43b", "safe", t.radarLootRichHint) : null,
+            loose: looseRows.length > 0 ? {
+              chip: chip("loose", t.radarLootLoose, filterRichLoose(looseRows, richLooseMin).length, "#ff922b", undefined, t.radarLootLooseHint),
+              minimum: richLooseMin,
+              options: RICH_LOOSE_PRICE_OPTIONS.map((value) => ({
+                value, label: `≥${formatLoosePriceShort(value, lang)} ₽ (${filterRichLoose(looseRows, value).length})`,
+              })),
+            } : null,
+            regular: [
+              chip("gc", t.radarLootGroundCache, stashCounts.ground, STASH_KIND_COLOR["ground-cache"], "cache"),
+              chip("bb", t.radarLootBarrelCache, stashCounts.barrel, STASH_KIND_COLOR["buried-barrel-cache"], "barrel"),
+              ...LOOT_ORDER.map((g) => {
+                const count = g === "c" ? stashCounts.other : lootRows.reduce((n, row) => n + (row[3] === g ? 1 : 0), 0);
+                return chip(g, lootName(g, t), count, LOOT_COLOR[g], LOOT_GROUP_ICON[g]);
+              }),
+            ].filter(({ count }) => count > 0),
+          };
+        })() : null;
+        const search = findOpen || findIds.length > 0 ? (() => {
+          const docKinds = new Set(lootRows.map((row) => row[4]).filter((kind): kind is string => !!kind));
+          const unfilteredContainersOf = (item: LootFindItem) => filterVisibleLootContainers(item.containers, docKinds);
+          const mapContainersOf = (item: LootFindItem) =>
+            filterVisibleLootContainers(item.containers, docKinds, excludedFindKinds, minFindPct);
+          const containerText = (container: { name: string; pct: number }) => `${container.name} ${formatLootHitPct(container.pct)}`;
+          const activeContainers = new Map<string, { key: string; name: string; pct: number }>();
+          let hasAnyUnfiltered = false;
+          const picks = findPicks.map((item) => {
+            const containers = mapContainersOf(item);
+            const hasUnfiltered = unfilteredContainersOf(item).length > 0;
+            hasAnyUnfiltered ||= hasUnfiltered;
+            for (const container of containers) {
+              const existing = activeContainers.get(container.key);
+              if (!existing || container.pct > existing.pct) activeContainers.set(container.key, container);
+            }
+            const hint = containers.length
+              ? containers.map((container) => `${container.name} (${formatLootHitPct(container.pct)})`).join(", ")
+              : hasUnfiltered ? t.radarLootFilteredOut : t.radarLootFindNone;
+            return { id: item.id, name: item.short_name || item.name, icon: item.icon ?? null, hint };
+          });
+          const results = findOpen ? findResults.map((item) => {
+            const containers = mapContainersOf(item);
+            const meta = containers.length
+              ? containers.map(containerText).join(" · ")
+              : unfilteredContainersOf(item).length > 0 ? t.radarLootFilteredOut : t.radarLootFindNone;
+            return { id: item.id, name: item.name, icon: item.icon ?? null, active: findIds.includes(item.id), meta };
+          }) : [];
+          const containerNames = [...activeContainers.values()].sort((a, b) => b.pct - a.pct).map(containerText);
+          return {
+            open: findOpen, query: findQuery, hasSelection: findIds.length > 0, hideCaches: hideFindCaches,
+            minimumChance: minFindPct,
+            chanceOptions: FIND_LOOT_PCT_OPTIONS.map((value) => ({
+              value, label: value === 0 ? t.radarLootMinPctAll : `≥ ${value}%`,
+            })),
+            picks, results,
+            summary: containerNames.length ? `${t.radarLootFindHere}: ${containerNames.join(" · ")}`
+              : hasAnyUnfiltered ? t.radarLootFilteredOut : t.radarLootFindNone,
+          };
+        })() : null;
+        return filters || search ? <WasmPanel name="map-loot-controls" data={{
+          filters, search,
+          t: panelStrings(t, [], [
+            "radarLootRichPriceHint", "radarLootMinPctHint", "radarLootNoCachesHint",
+            "radarLootNoCachesBtn", "radarLootFindPlaceholder", "radarLootFindClear",
+          ]),
+        }} onAction={handleLootControl} /> : null;
       })()}
       {!mini && !hideBottom && questNote && <div className="radar-note">{questNote}</div>}
       {!mini && !hideBottom && questModeNote && <div className="radar-note">{questModeNote}</div>}

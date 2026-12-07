@@ -2233,14 +2233,16 @@ html, body, #root {
    예전엔 .card 전체에 opacity 를 줬는데, 그러면 안쪽 요소를 더 진하게 할 수 없다. 이제 --card-op 를 카드 바로 아래 자식
    (머리글은 그 안의 항목, 설정 패널은 각 줄)에 준다. 설정 버튼과 설정의 '전체/배경 불투명도' 두 줄은 최소 50% —
    너무 낮췄을 때도 설정을 다시 찾아 되돌릴 수 있게(사용자 요청). 배경·테두리·그림자·흐림은 .card 규칙에서 같은 값으로 곱한다. */
-.card > :not(.header):not(.settings) { opacity: var(--card-op, 1); }
-.card > .header > :not(.header-actions),
-.card > .header > .header-actions > * { opacity: var(--card-op, 1); }
-.card > .header > .header-actions > .settings-gear { opacity: max(var(--card-op, 1), 0.5); }
+.card > :not(.settings):not([data-panel="overlay-header"]):not([data-panel="overlay-notices"]),
+.card > [data-panel="overlay-notices"] > * { opacity: var(--card-op, 1); }
+.card > [data-panel="overlay-header"] > .header > :not(.header-actions),
+.card > [data-panel="overlay-header"] > .header > .header-actions > * { opacity: var(--card-op, 1); }
+.card > [data-panel="overlay-header"] > .header > .header-actions > .settings-gear { opacity: max(var(--card-op, 1), 0.5); }
 .card > .settings > * { opacity: var(--card-op, 1); }
+.card > .settings > [data-panel="map-settings"] > * { opacity: var(--card-op, 1); }
 .card > .settings > .settings-row.op-row,
 .card > .settings > .wasm-panel > .settings-row.op-row { opacity: max(var(--card-op, 1), 0.5); }
-.card > .header { border-bottom-color: rgba(200, 170, 100, calc(0.3 * var(--card-op, 1))); }
+.card > [data-panel="overlay-header"] > .header { border-bottom-color: rgba(200, 170, 100, calc(0.3 * var(--card-op, 1))); }
 /* PiP: 창 = 지도 크기 그대로(오버레이 여백 없음) */
 .overlay.pip { padding: 0; }
 .overlay.pip > .card { max-height: none !important; height: auto; }

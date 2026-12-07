@@ -20,21 +20,18 @@ import { buildProofFor, setPartyIdent } from "./buildIdent";
 import { SetupCheck, SafetyNote } from "./SetupCheck";
 import { MAP_SHARE_ASKED_KEY, MAP_SHARE_KEY, MapShareSettings, fetchMapShareClosed, loadMapShareAsked, loadMapShareOn, useMapShareAuto } from "./MapShare";
 import { Icon } from "./Icon";
-import { viewAfterLookup, shotAction, nomatchCategory, pressView, isUnexaminedText } from "./lookupOutcome";
 import { chooseHelpMode, captureScale, boxMismatch, refitBox, refitStreak, defaultScaleOf, nextScanStreak, scanFitBox, resetGeo, SCAN_STREAK_N, SCAN_STREAK_USER, type HelpMode, type PrimaryBox, type ScanStreak } from "./captureHelp";
-import { fitWideRect, loadWideMapSide, saveWideMapSide, wideMapOnTop, wideSideCode, wideStacked, type WideMapSide } from "./wideLayout";
 import { CARD_FONT_BUMP_KEY, CARD_FONT_DEFAULT, cardFontOptions, resolveCardFontSize } from "./cardFont";
 import { PLAYER_LEVEL_MAX, PLAYER_LEVEL_MIN, loadPlayerLevel, parsePlayerLevelInput, savePlayerLevel } from "./fleaLevel";
 import { itemPriceColorTier } from "./priceColor";
-import { autoShotView, sameAutoShot, DEFAULT_AUTO_SHOT_KEY, SCREENSHOT_KEYS, type AutoShotStatus } from "./autoShot";
-import { snapToWorkArea } from "./miniSnap";
+import { sameAutoShot, type AutoShotAction, type AutoShotStatus } from "./autoShot";
 import { cmpVersion } from "./version";
 import { MINI_LABEL, type MiniPayload } from "./MiniWindow";
 import { sellAdvice, stillNeeded, WEAK_ALTERNATIVES, type AdviceQuest, type AdviceHideout } from "./sellAdvice";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { loadAlarms, saveAlarms, upsertAlarm, removeAlarm, evaluate, type Alarm } from "./priceAlarm";
 import { AlarmLine, AlarmList } from "./AlarmPanels";
-import { panelStrings, WasmPanel } from "./WasmPanel";
+import { currentWebUi, loadWebUi, panelStrings, WasmPanel, type MapFolder, type MapPreference, type WideMapSide } from "./WasmPanel";
 import { loadLead, loadTraders, minutesLeft, notifyKey, planAlerts, refetchInSec, RST_LEAD_KEY, RST_LEADS, RST_ON_KEY, RST_TRADERS_KEY, type ResetRow } from "./traderReset";
 
 declare const __APP_VERSION__: string;
@@ -170,6 +167,17 @@ const DODGE_MOD_BIT: Record<string, number> = { ctrl: 1, shift: 2, alt: 4, none:
 // 꼬리표 = SHA-256("reply-id:"+설치ID) 앞 16자, 키 = SHA-256("reply-key:"+설치ID)(AES-GCM). 본 것(n = 답장 시각)은 기억.
 const REPLIES_SEEN_KEY = "tarkov.repliesSeen";
 type DevReply = { n: number; text: string; at: number; msg: string };
+type OverlayHeaderAction = "drag" | "reset" | "history" | "radar" | "wide" | "settings" | "hide";
+type MapSettingsAction =
+  | { kind: "check"; setting: "wide" | MapPreference; enabled: boolean }
+  | { kind: "side"; value: WideMapSide }
+  | { kind: "prune"; keep: number }
+  | { kind: "pick_folder" | "open_folder" | "auto_folder" };
+type OverlayNoticeAction =
+  | { kind: "downloads" | "announcement_shown" | "accept_consent" | "relaunch" | "dismiss_admin" | "dismiss_announcement" }
+  | { kind: "admin_shown"; first: boolean }
+  | { kind: "reply"; id: number }
+  | { kind: "announcement_link"; url: string };
 async function openDevReplies(list: unknown): Promise<DevReply[]> {
   if (!Array.isArray(list) || !list.length || !crypto?.subtle) return [];
   const iid = ensureInstallId();
@@ -1283,7 +1291,6 @@ const DEFAULT_REGION: Region = {
 
 const STORAGE_KEY = "tarkov.captureRegion";
 const POSITION_KEY = "tarkov.windowPosition";
-const RADAR_ENABLED_KEY = "tarkov.radar.enabled";
 const RADAR_SCAV_KEY = "tarkov.radar.showScav";
 const RADAR_STORY_KEY = "tarkov.radar.story"; // 지도에 띄울 스토리 챕터 id("" = 안 띄움, "all" = 전부) — 게임이 스토리 진행을 로그에 안 남겨 사용자가 고른다
 // 새 스크린샷이 이보다 오래됐으면 지도를 자동으로 띄우지 않는다(앱을 늦게 켰을 때 옛 스크린샷으로 뜨지 않게)
@@ -1291,10 +1298,7 @@ const RADAR_POPUP_MAX_AGE_SEC = 60;
 const RADAR_MIN_OPACITY = 90;
 // 지도 나란히 모드: 창을 지금 있는 모니터에 꽉 채우고 왼쪽 카드 + 오른쪽 전체 지도. 끄면 저장해 둔 위치·원래 크기로
 const WIDE_KEY = "tarkov.wideMode";
-const MINI_WITH_WIDE_KEY = "tarkov.radar.miniWithWide"; // "1" = 나란히 보기 중에 게임 화면에도 미니맵 창(11-12 피드백 #61-5, 기본 끔)
-const MINI_SNAP_KEY = "tarkov.radar.miniSnap"; // "0" = 미니맵 자석 끔(기본 켬, 11-12 피드백 #61)
 // 11-28 피드백 #67: "0" = 레이드가 끝나도 미니맵 그대로(기본 = 레이드 끝에 숨기고 다음 레이드 로딩 때 다시 띄움)
-const MINI_AUTO_HIDE_KEY = "tarkov.radar.miniAutoHide";
 const WIDE_PREV_POS_KEY = "tarkov.wideMode.prevPos";
 // 나란히 모드 창을 사용자가 끌어서 바꾼 크기·위치(물리 px). 없으면 모니터 전체(11-04 피드백 #54)
 const WIDE_RECT_KEY = "tarkov.wideMode.rect"; // 지도 표시 중 카드 전체 불투명도 하한(%)
@@ -1648,12 +1652,7 @@ function eventToAccelerator(e: KeyboardEvent): string | null {
 function App() {
   const [status, setStatus] = useState<Status>("idle");
   const [result, setResult] = useState<LookupResult | null>(null);
-  // F2 리스너는 한 번만 등록되는 클로저라 최신 상태를 ref 로 읽는다(키 공유 시 '조회 중' 되돌리기용, lookupOutcome.ts)
-  const statusRef = useRef<Status>("idle");
-  statusRef.current = status;
-  const hasResultRef = useRef(false);
-  hasResultRef.current = result != null;
-  // 같은 키(조회 키를 게임에도 전달)로 마지막에 누른 시각 — 그 누름이 만든 스크린샷이 시세 카드를 덮지 않게(lookupOutcome.shotAction)
+  // 같은 키로 찍힌 스크린샷이 시세 카드를 덮지 않도록 마지막 조회 시각을 보관한다.
   const sharedPressAtRef = useRef(-1e12);
   const toggleAtRef = useRef(-1e12); // 마지막 Shift+F2(숨기기 토글) 시각 — 같은 키면 그 누름도 게임 스크린샷을 만든다
   const [error, setError] = useState<string>("");
@@ -2253,7 +2252,7 @@ function App() {
     const yaw = d.shot.heading == null ? 0 : (d.shot.heading * Math.PI) / 180; // 방위(도) → 라디안
     if (p.sendPos(d.map.id, d.shot.x, d.shot.z, yaw, Date.now() - d.shot.age * 1000)) partySentRef.current = d.shot.id;
   };
-  const [radarEnabled, setRadarEnabled] = useState<boolean>(() => localStorage.getItem(RADAR_ENABLED_KEY) !== "false");
+  const [radarEnabled, setRadarEnabled] = useState(() => currentWebUi()?.load_map_preference("radar_enabled") ?? true);
   // 시세로 조회한 아이템이 열쇠면, 지금 맵에서 그 열쇠로 여는 문·트렁크(사이드카 /radar/keylocks) — 카드 한 줄 + 지도 강조
   type KeyLocks = { map: { id: string; name: string } | null; locks: { p: [number, number, number]; type: string; dist: number | null; rel: number | null; dy: number | null }[] };
   const [keyLocks, setKeyLocks] = useState<KeyLocks | null>(null);
@@ -2278,7 +2277,7 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, result?.item_id, radarEnabled]);
   // 지도가 보는 스크린샷 폴더(사이드카가 기억; 자동 탐색 또는 사용자 지정)
-  const [radarFolder, setRadarFolder] = useState<{ folder: string | null; source: "auto" | "manual"; auto: string | null; ok: boolean; prune_keep: number | null } | null>(null);
+  const [radarFolder, setRadarFolder] = useState<MapFolder | null>(null);
   const [radarFolderMsg, setRadarFolderMsg] = useState("");
   const [hotkeyPassthrough, setHotkeyPassthrough] = useState<boolean>(() => localStorage.getItem(HOTKEY_PASSTHROUGH_KEY) === "true");
   const hotkeyPassthroughRef = useRef(hotkeyPassthrough);
@@ -2292,11 +2291,11 @@ function App() {
   const [miniSize, setMiniSize] = useState<number>(loadMiniSize);
   const [mapAlpha, setMapAlpha] = useState<number>(loadMapAlpha);
   // 11-12 피드백 #61: 미니맵을 끌어 화면 모서리·가장자리 가까이 놓으면 자석처럼 붙는다(기본 켬, 설정에서 끄면 자유 이동)
-  const [miniSnap, setMiniSnap] = useState<boolean>(() => localStorage.getItem(MINI_SNAP_KEY) !== "0");
+  const [miniSnap, setMiniSnap] = useState(() => currentWebUi()?.load_map_preference("mini_snap") ?? true);
   const miniSnapRef = useRef(miniSnap);
   miniSnapRef.current = miniSnap;
   // 11-12 피드백 #61-5: 나란히 보기(옆 모니터 큰 지도)를 켠 채 게임 화면 위에도 작은 미니맵 — 따로 띄운 창(MiniWindow.tsx)
-  const [miniWithWide, setMiniWithWide] = useState<boolean>(() => localStorage.getItem(MINI_WITH_WIDE_KEY) === "1");
+  const [miniWithWide, setMiniWithWide] = useState(() => currentWebUi()?.load_map_preference("mini_with_wide") ?? false);
   // 11-29 지도 층 단축키(설정 › 단축키) — 본 창만 등록한다(전역 단축키는 앱에 하나)
   const [floorHotkey, setFloorHotkey] = useState<string>(() => {
     const v = localStorage.getItem(FLOOR_HOTKEY_KEY) || "";
@@ -2321,7 +2320,7 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [floorHotkey]);
   // 11-28 피드백 #67 레이드가 끝나면 미니맵 숨기기(기본 켬) · miniAutoHiddenRef = 지금 미니맵이 '우리가 숨긴' 상태(다음 레이드에 다시 띄움)
-  const [miniAutoHide, setMiniAutoHide] = useState<boolean>(() => localStorage.getItem(MINI_AUTO_HIDE_KEY) !== "0");
+  const [miniAutoHide, setMiniAutoHide] = useState(() => currentWebUi()?.load_map_preference("mini_auto_hide") ?? true);
   const miniAutoHideRef = useRef(miniAutoHide);
   miniAutoHideRef.current = miniAutoHide;
   const miniAutoHiddenRef = useRef(false);
@@ -2353,12 +2352,6 @@ function App() {
     if (!miniAutoHide) dailyAdd("mao"); // 하루 요약: 이 설정을 끈 채 켠 세션
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const pickMiniWithWide = (v: boolean) => {
-    setMiniWithWide(v);
-    try {
-      localStorage.setItem(MINI_WITH_WIDE_KEY, v ? "1" : "0");
-    } catch {}
-  };
   const pickRadarMini = (v: boolean) => {
     dailyAdd(v ? "mmn" : "mmf"); // 11-10 통계: 미니 지도로 줄임·다시 펼침
     if (!v) miniReturnRef.current = false;
@@ -2401,7 +2394,7 @@ function App() {
     const t = window.setTimeout(() => setWideSettling(false), 2500); // 안전장치: 어떤 경로로든 감춤이 남지 않게
     return () => window.clearTimeout(t);
   }, [wideSettling]);
-  const [wideMapSide, setWideMapSide] = useState<WideMapSide>(() => loadWideMapSide(localStorage));
+  const [wideMapSide, setWideMapSide] = useState<WideMapSide>(() => currentWebUi()?.load_wide_side() ?? "right");
   const wideModeRef = useRef(wideMode);
   wideModeRef.current = wideMode;
   // PiP(11-05 피드백 '진짜 아무것도 안 뜨고 미니맵만 게임 위에'): 미니맵일 때 창 자체를 지도 크기로 줄여 화면 오른쪽에.
@@ -2996,7 +2989,7 @@ function App() {
             `l=${r.lang}`,
             `g=${r.gameLang ?? "-"}`,
             `m=${r.gameMode}`,
-            `map=${localStorage.getItem(RADAR_ENABLED_KEY) !== "false" ? 1 : 0}`,
+            `map=${Number(currentWebUi()?.load_map_preference("radar_enabled") ?? true)}`,
             `w=${localStorage.getItem(WIDE_KEY) === "1" ? 1 : 0}`,
             `hk=${hotkeyKind(loadHotkey())}`,
             `s=${localStorage.getItem(HOTKEY_PASSTHROUGH_KEY) === "true" ? 1 : 0}`,
@@ -3603,68 +3596,45 @@ function App() {
   // 스크린샷 폴더 설정(사이드카에 저장) — 설정 패널을 열 때 읽고, 선택/초기화 때 보낸다
   const loadRadarFolder = async () => {
     try {
-      const res = await fetch(`${PYTHON_API}/radar/folder`);
-      if (res.ok) setRadarFolder(await res.json());
+      const wasm = await loadWebUi();
+      setRadarFolder(await wasm.request_map_folder(PYTHON_API, { kind: "load" }));
     } catch {}
   };
   const setRadarFolderPath = async (path: string) => {
     setRadarFolderMsg("");
     try {
-      const res = await fetch(`${PYTHON_API}/radar/folder`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path }),
-      });
-      if (!res.ok) {
-        const d = await res.json().catch(() => ({}));
-        setRadarFolderMsg(t.radarFolderInvalid + (d?.detail ? ` (${d.detail})` : ""));
-        return;
-      }
-      setRadarFolder(await res.json());
+      const wasm = await loadWebUi();
+      setRadarFolder(await wasm.request_map_folder(PYTHON_API, { kind: "set_path", path }));
       radarLastShotRef.current = undefined; // 새 폴더의 옛 스크린샷으로 지도가 튀지 않게 기준 다시 잡기
       log(`radar: folder set to "${path || "(auto)"}"`);
     } catch (e) {
-      setRadarFolderMsg(t.radarFolderInvalid);
-      log(`radar: folder set failed ${e instanceof Error ? e.message : String(e)}`);
+      const detail = e && typeof e === "object" && "detail" in e && typeof e.detail === "string" ? e.detail : "";
+      setRadarFolderMsg(t.radarFolderInvalid + (detail ? ` (${detail})` : ""));
+      log(`radar: folder set failed ${detail || String(e)}`);
     }
   };
   const setRadarPrune = async (keep: number) => {
     try {
-      const res = await fetch(`${PYTHON_API}/radar/prune`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ keep }),
-      });
-      if (res.ok) {
-        const d = (await res.json()) as { prune_keep: number | null };
-        setRadarFolder((f) => (f ? { ...f, prune_keep: d.prune_keep } : f));
-        log(`radar: prune keep = ${d.prune_keep ?? "off"}`);
-      }
+      const wasm = await loadWebUi();
+      const { prune_keep } = await wasm.request_map_folder(PYTHON_API, { kind: "set_prune", keep });
+      setRadarFolder((folder) => folder ? { ...folder, prune_keep } : folder);
+      log(`radar: prune keep = ${prune_keep ?? "off"}`);
     } catch (e) {
       log(`radar: prune set failed ${e instanceof Error ? e.message : String(e)}`);
     }
   };
   const toggleAutoShot = async () => {
     try {
-      const res = await fetch(`${PYTHON_API}/radar/auto_shot`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      });
-      if (res.ok) setAutoShot((await res.json()) as AutoShotStatus);
+      const wasm = await loadWebUi();
+      setAutoShot(await wasm.request_auto_shot(PYTHON_API, { kind: "toggle" }));
     } catch {}
   };
   const saveScreenshotKeys = async (key: string, manualKey: string | null) => {
     setScreenshotKeysSaving(true);
     setScreenshotKeysFailed(false);
     try {
-      const res = await fetch(`${PYTHON_API}/radar/auto_shot/keys`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key, manual_key: manualKey }),
-      });
-      if (!res.ok) throw new Error(String(res.status));
-      setAutoShot((await res.json()) as AutoShotStatus);
+      const wasm = await loadWebUi();
+      setAutoShot(await wasm.request_auto_shot(PYTHON_API, { kind: "set_keys", key, manual_key: manualKey }));
     } catch (e) {
       setScreenshotKeysFailed(true);
       log(`radar: failed to save screenshot keys: ${String(e)}`);
@@ -3680,6 +3650,41 @@ function App() {
       log(`radar: folder dialog failed ${e instanceof Error ? e.message : String(e)}`);
     }
   };
+  const handleMapSettings = (action: MapSettingsAction) => {
+    switch (action.kind) {
+      case "side":
+        setWideMapSide(action.value);
+        currentWebUi()?.save_wide_side(action.value);
+        return;
+      case "pick_folder": return pickRadarFolder();
+      case "auto_folder": return setRadarFolderPath("");
+      case "open_folder":
+        return loadWebUi().then((wasm) => wasm.request_map_folder(PYTHON_API, { kind: "open" }))
+          .catch((e) => log(`radar: open folder failed ${String(e)}`));
+      case "prune": return setRadarPrune(action.keep);
+      case "check": {
+        const { setting, enabled } = action;
+        if (setting === "wide") return toggleWide();
+        currentWebUi()?.save_map_preference(setting, enabled);
+        switch (setting) {
+          case "mini_snap": setMiniSnap(enabled); break;
+          case "mini_auto_hide":
+            setMiniAutoHide(enabled);
+            if (!enabled) {
+              miniAutoHiddenRef.current = false;
+              companionAutoShow("setting off");
+            }
+            break;
+          case "mini_with_wide": setMiniWithWide(enabled); break;
+          case "radar_enabled":
+            setRadarEnabled(enabled);
+            if (!enabled) radarLastShotRef.current = undefined;
+            break;
+        }
+        break;
+      }
+    }
+  };
   useEffect(() => {
     if (showSettings) void loadRadarFolder();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3690,9 +3695,11 @@ function App() {
     setScreenshotKeysFailed(false);
     void (async () => {
       try {
-        const res = await fetch(`${PYTHON_API}/radar/auto_shot`, { signal: controller.signal });
-        if (!res.ok) throw new Error(String(res.status));
-        setAutoShot((await res.json()) as AutoShotStatus);
+        const wasm = await loadWebUi();
+        if (!controller.signal.aborted) {
+          const status = await wasm.request_auto_shot(PYTHON_API, { kind: "load" }, controller.signal);
+          if (!controller.signal.aborted) setAutoShot(status);
+        }
       } catch {
         if (!controller.signal.aborted) setScreenshotKeysFailed(true);
       }
@@ -3941,9 +3948,7 @@ function App() {
     const close = listen("mini-close", () => {
       dailyAdd("mwx"); // 11-12 통계: 미니맵 창의 ✕ 로 끔
       setMiniWithWide(false);
-      try {
-        localStorage.setItem(MINI_WITH_WIDE_KEY, "0");
-      } catch {}
+      currentWebUi()?.save_map_preference("mini_with_wide", false);
     });
     const snapped = listen("mini-snapped", () => dailyAdd("msn")); // 미니맵 창이 모서리에 붙음(본 창 미니맵과 같은 키)
     // 11-20 미니맵 창(RadarMap 의 stat 등)이 센 하루 요약 — 본 창의 dailyAcc 에 더한다
@@ -4069,12 +4074,12 @@ function App() {
       if (!r || ![r.x, r.y, r.w, r.h].every(Number.isFinite) || r.w < 200 || r.h < 150) return null;
       const mons = await availableMonitors();
       // 모니터 작업 영역(작업표시줄 제외) 안으로 맞춘다 — 창을 모니터 끝 너머로 끌어 저장하면(11-05 실측: 1920 모니터에 폭 1951)
-      // 오른쪽 아래 크기 손잡이가 화면 밖으로 나가 다시 줄일 방법이 없었다. 기준 모니터·맞추는 법은 fitWideRect(11-18)
+      // 오른쪽 아래 크기 손잡이가 화면 밖으로 나가 다시 줄일 방법이 없었다.
       const areas = mons.map((m) => {
         const wa = m.workArea ?? { position: m.position, size: m.size };
         return { x: wa.position.x, y: wa.position.y, w: wa.size.width, h: wa.size.height };
       });
-      const fit = fitWideRect(r, areas);
+      const fit = (await loadWebUi()).fit_wide_rect(r, areas);
       if (!fit) return null;
       const { x, y, w, h } = fit;
       if (x !== r.x || y !== r.y || w !== r.w || h !== r.h) {
@@ -4291,13 +4296,10 @@ function App() {
               if (wideModeRef.current) showCard();
               void loadRadar();
             } else {
-              const act = shotAction({
-                wideMode: wideModeRef.current,
-                passthrough: hotkeyPassthroughRef.current,
-                lookupInFlight: lookupInFlightRef.current,
-                msSincePress: performance.now() - sharedPressAtRef.current,
-                msSinceToggle: performance.now() - toggleAtRef.current,
-              });
+              const act = currentWebUi()?.lookup_screenshot(
+                wideModeRef.current, hotkeyPassthroughRef.current, lookupInFlightRef.current,
+                performance.now() - sharedPressAtRef.current, performance.now() - toggleAtRef.current,
+              ) ?? "popup";
               if (act === "quiet") {
                 // 방금 Shift+F2 로 숨기거나 띄운 누름이 만든 스크린샷 — 화면은 그대로, 지도 데이터만
                 void loadRadar();
@@ -4933,8 +4935,11 @@ function App() {
         questCfgReportedRef.current = true;
         // 11-12 ws=지도 나란히 보기 0(꺼짐)·L/R(지도 왼쪽/오른쪽, 외부 PR #2) — 켠 사람 수와 왼쪽을 고르는 비율
         // 11-15 T/B(지도 위/아래, 피드백 #62) 추가 — 고른 값 그대로(왼쪽·오른쪽인데 세로 창이라 쌓인 경우는 L/R)
-        const ws = localStorage.getItem(WIDE_KEY) === "1" ? wideSideCode(loadWideMapSide(localStorage)) : "0";
-        reportEvent("config", `qs=${data.enabled ? 1 : 0};qp=${data.effective_path_valid ? 1 : 0};qn=${Number(data.quest_count) || 0};ws=${ws};msn=${localStorage.getItem(MINI_SNAP_KEY) === "0" ? 0 : 1};mww=${localStorage.getItem(MINI_WITH_WIDE_KEY) === "1" ? 1 : 0};mts=${loadMapTextScale()}`);
+        const layout = currentWebUi();
+        const ws = localStorage.getItem(WIDE_KEY) === "1" ? layout?.wide_side_code(layout.load_wide_side()) ?? "R" : "0";
+        const snap = Number(layout?.load_map_preference("mini_snap") ?? true);
+        const mini = Number(layout?.load_map_preference("mini_with_wide") ?? false);
+        reportEvent("config", `qs=${data.enabled ? 1 : 0};qp=${data.effective_path_valid ? 1 : 0};qn=${Number(data.quest_count) || 0};ws=${ws};msn=${snap};mww=${mini};mts=${loadMapTextScale()}`);
         // 11-27 시즌 2 대비: 모드를 모르는 로그 폴더 수(하루 요약 umf, 있을 때만) — 새 시즌·새 모드 이름표를 당일 알려고.
         // config 상세는 서버가 64자에서 자르므로(넘으면 통째로 버림) 거기 붙이지 않는다. 이름표 원문은 엔진 /quests/status unknown_mode_words.
         const umf = Number(data.unknown_mode_folders) || 0;
@@ -5235,7 +5240,9 @@ function App() {
           return;
         }
         const [pos, size] = await Promise.all([win.outerPosition(), win.outerSize()]);
-        const p = miniSnapRef.current ? snapToWorkArea(pos, size, await availableMonitors()) : { x: pos.x, y: pos.y };
+        const p = miniSnapRef.current
+          ? (await loadWebUi()).snap_minimap({ position: pos, size }, await availableMonitors())
+          : { x: pos.x, y: pos.y };
         if (p.x !== pos.x || p.y !== pos.y) {
           pipMoveArmedAtRef.current = Date.now() + 400; // 붙이는 이동은 다시 받지 않는다
           await win.setPosition(new PhysicalPosition(p.x, p.y));
@@ -5481,8 +5488,11 @@ function App() {
         };
         // F2는 시세 카드로. 단, 게임 스크린샷 키와 공유 중이면 지도를 띄워 둔 채 조회한다 —
         // 인벤토리 밖에서 누른 F2는 '스크린샷+지도 갱신'이 목적이라 빈 조회로 지도를 덮지 않게.
-        // 11-07: 공유 중이면 누르는 순간 '조회 중'·숨은 카드 띄우기도 안 한다(lookupOutcome.pressView) — 읽었을 때만 카드
-        const atPress = auto ? { reveal: false, loading: false } : pressView({ passthrough: hotkeyPassthroughRef.current, mapShown: radarActiveRef.current, wideMode: wideModeRef.current });
+        // 공유 중이면 읽었을 때만 카드에 시세를 띄운다.
+        const wasm = currentWebUi();
+        const atPress = auto ? { reveal: false, loading: false }
+          : wasm?.lookup_press(hotkeyPassthroughRef.current, radarActiveRef.current, wideModeRef.current)
+            ?? { reveal: true, loading: true };
         if (atPress.reveal) await reveal();
         diag(auto ? "auto lookup" : "f2");
         // 12-02 하루 요약: als 자동 조회 시작 · alf 자동 카드가 뜨고 5초 안에 F2(자동 카드가 부족했다는 신호)
@@ -5498,7 +5508,6 @@ function App() {
           // 지도·공유 키 상태는 읽었을 때만 바꾼다
         } else if (!hotkeyPassthroughRef.current) setRadarActive(false);
         else sharedPressAtRef.current = performance.now();
-        const prevStatus = statusRef.current; // 키 공유로 결과를 숨기게 되면 이 상태로 되돌린다
         if (atPress.loading) {
           setStatus("loading");
           setError("");
@@ -5568,9 +5577,7 @@ function App() {
             return;
           }
           if (auto && pipActiveRef.current) miniReturnRef.current = true;
-          // 화면 결정(lookupOutcome.viewAfterLookup): 읽었거나 키가 따로면 결과 카드. 같은 키 + 못 읽음(인벤토리 밖
-          // 스크린샷용 누름)이면 보통 모드는 지도, 나란히 모드는 화면 그대로 — 둘 다 상태는 조회 직전으로 되돌린다
-          // (11-03: 예전엔 "loading" 에 남아 '조회 중…'이 멈췄고, 보통 모드는 스크린샷 감지 속도에 따라 지도·못 찾음이 갈렸다).
+          // 같은 키로 눌러 읽지 못했으면 일반 모드에서만 지도를 열고 시세 카드는 대기 상태로 돌린다.
           if (data.item_name != null) {
             if (!atPress.reveal) {
               await reveal(); // 공유 키로 읽은 아이템 — 이제 카드를 띄운다
@@ -5578,14 +5585,8 @@ function App() {
             }
             setRadarActive(false);
           }
-          const view = viewAfterLookup({
-            passthrough: hotkeyPassthroughRef.current,
-            matched: data.item_name != null,
-            wideMode: wideModeRef.current,
-            prev: prevStatus,
-            hasResult: hasResultRef.current,
-          });
-          if (view.kind === "result") {
+          const view = wasm?.lookup_target(hotkeyPassthroughRef.current, data.item_name != null, wideModeRef.current) ?? "result";
+          if (view === "result") {
             setResult(data);
             setStatus("success");
             if (data.item_name != null) {
@@ -5593,8 +5594,8 @@ function App() {
               pauseTourRef.current();
             }
           } else {
-            setStatus(view.status);
-            if (view.kind === "map") void openRadarRef.current(true, false);
+            setStatus("idle");
+            if (view === "map") void openRadarRef.current(true, false);
           }
           // Wide-rescue matches stay OUT of history: the enlarged box can
           // read static UI captions ("BODY ARMOR", trader names…) that the
@@ -5676,9 +5677,10 @@ function App() {
             // "share_" = 게임 스크린샷 키와 공유 중인 누름 — 인벤토리 밖에서 누른 게 대부분이라
             // 대시보드의 '캡처 영역 빗나감(empty)' 비율에 섞이지 않게 따로 표시
             const pfx = (hotkeyPassthroughRef.current ? "share_" : "") + (data.attempt === "wide" ? "wide_" : "");
-            reportEvent("lookup_nomatch", pfx + nomatchCategory(data.raw_text));
+            const category = wasm?.lookup_miss(data.raw_text ?? "") ?? "no_match";
+            reportEvent("lookup_nomatch", pfx + category);
             // 스크린샷 키 공유 중엔 인벤토리 밖 누름이 대부분이라 도움 판단에서 뺀다
-            if (!hotkeyPassthroughRef.current) trackF2Outcome(false, nomatchCategory(data.raw_text));
+            if (!hotkeyPassthroughRef.current) trackF2Outcome(false, category);
             // 11-19 실패 원인(하루 요약): 툴팁 판정 fwp 있음 · fwn 끝내 없음 · fwo 판정 꺼짐 / fbk 넓은 캡처가 새까맣다 /
             // fwm 게임이 창 모드 · ffm 모니터를 꽉 채운 창. 빈 화면 반복 실패가 '툴팁 없는 곳에서 누름'인지 '화면을 못 찍음'인지 가른다.
             if (!hotkeyPassthroughRef.current) {
@@ -5874,7 +5876,7 @@ function App() {
       // "manual_" prefix: a manual-input typo is NOT an OCR misread signal —
       // mixing them into the same buckets polluted the failure diagnostics.
       if (data.item_name == null) {
-        reportEvent("lookup_nomatch", "manual_" + nomatchCategory(data.raw_text));
+        reportEvent("lookup_nomatch", "manual_" + (currentWebUi()?.lookup_miss(data.raw_text ?? "") ?? "no_match"));
       } else if (data.flea_price == null && data.trader_price == null) {
         reportEvent("lookup_noprice", data.item_id ?? undefined);
       } else {
@@ -6003,19 +6005,96 @@ function App() {
   // internal_toggle_maximize 를 걸고, 그 명령은 resizable 이면 maximizable 과 무관하게 창을 최대화한다 → 나란히 모드에서
   // 머리글을 두 번 누르면 창이 모니터 크기로 커졌다가(최대화) 크기 기억 로직·복원에 되돌아와 '커졌다 바로 줄어드는' 현상.
   // 첫 클릭(detail 1)만 끌기, 더블클릭은 아무것도 안 함. 머리글 안 버튼·입력칸은 제외.
-  const onHeaderDown = (e: React.MouseEvent) => {
-    if (pinned || e.button !== 0) return;
-    if ((e.target as Element).closest("button, input, select, a, textarea")) return;
-    if (e.detail === 2) {
-      // 더블클릭: 나란히 = 이 모니터 채우기(모서리 더블클릭과 같음) / 보통 = 카드 크기 초기화
-      if (wideModeRef.current) void resetWideRect();
-      else resetCardSize();
-      return;
+  const handleOverlayHeader = (action: OverlayHeaderAction) => {
+    switch (action) {
+      case "drag":
+        void getCurrentWindow().startDragging().catch((err) => log(`header drag failed: ${String(err)}`));
+        break;
+      case "reset":
+        if (wideModeRef.current) void resetWideRect();
+        else resetCardSize();
+        break;
+      case "history":
+        setHistoryVisible((visible) => {
+          if (!visible) {
+            setShowSettings(false);
+            setShowDonate(false);
+            dailyAdd("hist");
+          }
+          return !visible;
+        });
+        break;
+      case "radar":
+        if (radarActive) setRadarActive(false);
+        else void openRadar(false);
+        break;
+      case "wide":
+        toggleWide();
+        break;
+      case "settings":
+        setShowSettings((shown) => {
+          if (shown) setShowDonate(false);
+          else setHistoryVisible(false);
+          return !shown;
+        });
+        break;
+      case "hide":
+        // Close settings and calibration before hiding so their preview loop also stops.
+        setCardVisible(false);
+        userLoweredRef.current = true;
+        loweredInRaidRef.current = raidStateRef.current === "raid";
+        setShowSettings(false);
+        setCaptureModalOpen(false);
+        if (showInTaskbar) {
+          dailyAdd("tbm");
+          window.setTimeout(() => invoke("hide_to_taskbar").catch(() => {}), 180);
+        } else {
+          hideToTray();
+        }
+        break;
     }
-    if (e.detail !== 1) return;
-    getCurrentWindow()
-      .startDragging()
-      .catch((err) => log(`header drag failed: ${String(err)}`));
+  };
+  const handleOverlayNotice = (action: OverlayNoticeAction) => {
+    switch (action.kind) {
+      case "downloads":
+        openDownloads();
+        break;
+      case "announcement_shown":
+        if (!announceShownRef.current) {
+          announceShownRef.current = true;
+          dailyAdd("ans");
+        }
+        break;
+      case "admin_shown":
+        if (!adminShownRef.current) {
+          adminShownRef.current = true;
+          reportEvent("help", action.first ? "admin:first" : "admin:shown");
+        }
+        break;
+      case "accept_consent":
+        localStorage.setItem(STATS_NOTICE_KEY, "true");
+        setStatsNoticeShown(true);
+        break;
+      case "relaunch":
+        reportEvent("help", "admin:relaunch");
+        void invoke("relaunch_as_admin").catch((error) => log(`relaunch_as_admin failed: ${String(error)}`));
+        break;
+      case "dismiss_admin":
+        localStorage.setItem(ADMIN_BANNER_DISMISS_KEY, "true");
+        setAdminDismissed(true);
+        break;
+      case "reply":
+        ackDevReply(action.id);
+        break;
+      case "announcement_link":
+        if (action.url.startsWith("https://tarkov.aquapado.com/")) {
+          void openUrl(action.url).catch((error) => log(`announce: openUrl failed — ${String(error)}`));
+        }
+        break;
+      case "dismiss_announcement":
+        setRemoteAnnounce(null);
+        break;
+    }
   };
   const resetCardSize = () => {
     // Width resets in every mode (the handle drives width everywhere).
@@ -6072,9 +6151,9 @@ function App() {
   // 설정이 열려 있으면 최소 360px — 긴 라벨·셀렉트·버튼 묶음이 좁은 카드에서 서로 밀어내지 않게(11-02 점검)
   // 미니맵 모드는 지도 크기 그대로(카드 기본 폭·사용자가 넓힌 폭 무시 — '어느 선 이하로 안 줄어든다' 피드백)
   const cardW = miniOn ? `${miniSize}px` : `${Math.min(CARD_W_MAX, Math.max(cardWidth ?? Math.round((280 * region.fontSize) / FONT_DEFAULT), radarActive && !showSettings ? (radarWidth > 0 ? radarWidth : radarSize) + 30 : 0, showSettings ? 360 : 0))}px`;
-  const stacked = wideMode && wideStacked(wideMapSide, portrait);
+  const overlayClasses = currentWebUi()?.overlay_classes(wideMode, wideMapSide, portrait, pipActive, dodging, wideSettling) ?? "overlay";
   return (
-    <div className={`overlay${wideMode ? " wide" : ""}${wideMode && wideMapSide === "left" ? " map-left" : ""}${stacked ? " stack" : ""}${stacked && wideMapOnTop(wideMapSide) ? " map-top" : ""}${wideMode && portrait ? " portrait" : ""}${pipActive ? " pip" : ""}${dodging ? " dodge" : ""}${wideSettling ? " settling" : ""}`}
+    <div className={overlayClasses}
       // 세로 창 + 지도 위(피드백 #62): 카드를 대상 목록 띠 왼쪽에 놓는 데 쓰는 값(App.css .map-top.portrait)
       style={wideMode ? ({ ["--wide-card-w" as string]: cardW, ["--side-h" as string]: sideH ? `${sideH}px` : undefined } as React.CSSProperties) : undefined}
     >
@@ -6129,247 +6208,23 @@ function App() {
           if (!recordingHotkey) scheduleHide();
         }}
       >
-        {/* 머리글 끌기 = onHeaderDown(첫 클릭만). 고정이면 안 끌림. data-tauri-drag-region 은 더블클릭 최대화 때문에 안 쓴다(11-07) */}
-        <div className={`header${startCard ? " header-labels" : ""}`} onMouseDown={onHeaderDown}>
-          <span className="title" data-tour="drag">{t.title}</span>
-          <div className="header-actions">
-            <span className="hotkey" data-tour="f2">
-              {/* 키보드 바인딩은 키보드, 마우스 바인딩(휠·X1·X2)은 마우스 아이콘 — 전엔 i18n 문구에 🖱 가 들어 있었다 */}
-              <span className="hotkey-icon" aria-hidden="true">
-                <Icon name={isMouseHotkey(hotkey) ? "mouse" : "keyboard"} />
-              </span>
-              <span className="hotkey-key">{formatHotkeyLabel(hotkey, t)}</span>
-            </span>
-            <button
-              className="settings-btn"
-              onClick={() => {
-                setHistoryVisible((v) => {
-                  // Opening history closes settings (and the donate panel
-                  // beneath it) so the panels never stack.
-                  if (!v) {
-                    setShowSettings(false);
-                    setShowDonate(false);
-                    dailyAdd("hist");
-                  }
-                  return !v;
-                });
-              }}
-              title={t.history}
-              data-tour="hist"
-            >
-              <Icon name="clock" />
-              {startCard && <span className="hdr-lbl">{t.hdrHistory}</span>}
-            </button>
-            {/* 지도 나란히 모드에선 오른쪽 패널이 이미 지도라 카드 안 지도 버튼은 뺀다
-                (눌리면 왼쪽 시세 카드까지 지도로 덮였다 — 11-02 제보) */}
-            {!wideMode && (
-              <button
-                className={`settings-btn${radarActive ? " active" : ""}`}
-                onClick={() => {
-                  if (radarActive) setRadarActive(false);
-                  else void openRadar(false);
-                }}
-                title={t.radarOpen}
-                data-tour="map"
-              >
-                <Icon name="map" />
-                {startCard && <span className="hdr-lbl">{t.hdrMap}</span>}
-              </button>
-            )}
-            <button
-              className={`settings-btn${wideMode ? " active" : ""}`}
-              onClick={toggleWide}
-              title={t.wideModeBtn}
-              data-tour="wide"
-            >
-              <Icon name="wideMap" />
-              {startCard && <span className="hdr-lbl">{t.hdrWide}</span>}
-            </button>
-            <button
-              className="settings-btn settings-gear"
-              onClick={() => setShowSettings((s) => {
-                if (s) {
-                  setShowDonate(false);
-                } else {
-                  // Opening settings closes history so settings appears at
-                  // the top of the card instead of being pushed down.
-                  setHistoryVisible(false);
-                }
-                return !s;
-              })}
-              title={t.settings}
-              data-tour="gear"
-            >
-              <Icon name="gear" />
-              {startCard && <span className="hdr-lbl">{t.hdrSettings}</span>}
-            </button>
-            {pinned ? (
-              // Pinned: replace ✕ with an inert 📌 badge so a misclick can't
-              // hide the overlay. Unpin via settings (the ⚙ stays active).
-              <span
-                className="settings-btn pinned-badge"
-                title={t.pinnedBadgeTitle}
-                aria-label={t.pinnedBadgeTitle}
-              >
-                <Icon name="pin" />
-              </span>
-            ) : (
-              <button
-                className="settings-btn"
-                aria-label={showInTaskbar ? t.hideToTaskbarTitle : t.hideToTrayTitle}
-                onClick={() => {
-                  // Tear down React state before invoking the native hide so
-                  // the preview-rect polling loop (which checks cardVisible
-                  // & showSettings on every tick) stops *before* the Rust
-                  // side hides its windows. Otherwise an in-flight tick can
-                  // call show_preview_rect right after Rust hid them and the
-                  // rectangles pop back into view. Reset showSettings too so
-                  // a future re-show doesn't land in mid-edit state.
-                  setCardVisible(false);
-                  userLoweredRef.current = true;
-                  loweredInRaidRef.current = raidStateRef.current === "raid";
-                  setShowSettings(false);
-                  setCaptureModalOpen(false);
-                  // 11-18 '작업표시줄에 표시'를 따른다 — 켜져 있으면 작업표시줄에 남기고, 꺼져 있으면 트레이로
-                  if (showInTaskbar) {
-                    dailyAdd("tbm");
-                    window.setTimeout(() => invoke("hide_to_taskbar").catch(() => {}), 180); // 카드가 투명해진 뒤에
-                  } else {
-                    hideToTray();
-                  }
-                }}
-                title={showInTaskbar ? t.hideToTaskbarTitle : t.hideToTrayTitle}
-                data-tour="hide"
-              >
-                {/* 창 내리기(트레이) — 빨간 ✕ 는 '종료'로 읽혀서 최소화 기호 + 다른 버튼과 같은 금색으로(11-02 사용자 요청) */}
-                <Icon name="minimize" />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* 11-03 최소 버전 레버: 공지 API 의 min_version 보다 낮으면 카드 전체를 덮는다(닫기 없음).
-            시세 API 가 바뀌어 구버전이 깨졌을 때만 서버에서 올리는 용도 */}
-        {forcedMinVersion && (
-          <div className="forced-update" role="dialog" aria-modal="true">
-            <div className="forced-update-title"><Icon name="update" /> {t.forcedUpdateTitle}</div>
-            <div className="forced-update-body">
-              {t.forcedUpdateBody.replace("{cur}", APP_VERSION).replace("{min}", forcedMinVersion)}
-            </div>
-            <div className="forced-update-actions">
-              <button className="reset-btn update-btn" onClick={openDownloads}>{t.updateOpenPage}</button>
-            </div>
-          </div>
-        )}
-
-        {(() => {
-          const adminNeeded = !!adminInfo && adminInfo.is_admin === false && !adminDismissed;
-          const banner = adminFirst && adminNeeded ? "admin" : !statsNoticeShown ? "consent" : adminNeeded ? "admin" : announcementText ? "announce" : null;
-          // 하루 요약 대신 도움 이벤트(help): admin:shown = 순서대로 보임 · admin:first = 게임 중 F2 0회라 맨 앞으로 · admin:relaunch = 다시 켜기 누름
-          if (banner === "announce" && !announceShownRef.current) {
-            announceShownRef.current = true;
-            dailyAdd("ans");
-          }
-          if (banner === "admin" && !adminShownRef.current) {
-            adminShownRef.current = true;
-            reportEvent("help", adminFirst ? "admin:first" : "admin:shown");
-          }
-          return (
-        <>
-        {banner === "consent" && (
-          <div className="consent-banner">
-            <div className="consent-opensource">{t.statsConsentOpenSource}</div>
-            <div className="consent-text">{t.statsConsentBody}</div>
-            <div className="consent-actions">
-              <button
-                className="reset-btn consent-btn-accept"
-                onClick={() => {
-                  // "Got it" — dismiss the one-time notice; stats stay on.
-                  localStorage.setItem(STATS_NOTICE_KEY, "true");
-                  setStatsNoticeShown(true);
-                }}
-              >
-                {t.statsConsentAccept}
-              </button>
-              {/* 11-04: 안내에서 바로 끄는 버튼은 뺌(사용자 결정) — 끄기는 설정의 스위치로만. 안내 자체는 유지 */}
-            </div>
-          </div>
-        )}
-
-        {banner === "admin" && (
-          <div className="admin-banner">
-            <span className="admin-text">
-              <Icon name="warn" /> {t.adminWarning}
-            </span>
-            <button
-              className="settings-btn"
-              onClick={() => {
-                reportEvent("help", "admin:relaunch");
-                invoke("relaunch_as_admin").catch((e) =>
-                  log(`relaunch_as_admin failed: ${e}`)
-                );
-              }}
-              title={t.relaunchAsAdmin}
-            >
-              <Icon name="key" /> {t.relaunchAsAdmin}
-            </button>
-            <button
-              className="settings-btn"
-              onClick={() => {
-                localStorage.setItem(ADMIN_BANNER_DISMISS_KEY, "true");
-                setAdminDismissed(true);
-              }}
-              title={t.adminDismiss}
-            >
-              <Icon name="x" />
-            </button>
-          </div>
-        )}
-
-        {devReplies.length > 0 && (
-          <div className="announce-banner reply-banner">
-            <div className="reply-body">
-              <div className="reply-title">{t.devReplyTitle}</div>
-              {devReplies[0].msg && <div className="reply-about">{t.devReplyAbout.replace("{msg}", devReplies[0].msg)}</div>}
-              <div className="reply-text">{devReplies[0].text}</div>
-            </div>
-            <button className="reset-btn reply-ok" onClick={() => ackDevReply(devReplies[0].n)}>
-              {t.devReplyOk}
-            </button>
-          </div>
-        )}
-        {banner === "announce" && announcementText && (
-            <div className="announce-banner">
-              <span className="announce-text">
-                {/* 11-07 공지 안의 우리 사이트 주소(tarkov.aquapado.com)만 누르면 기본 브라우저로 연다 — 패치 날 '바뀐 퀘스트 공략' 링크용.
-                    다른 주소는 글자 그대로(원격 문구로 아무 사이트나 열리지 않게) */}
-                {announcementText.split(/(https:\/\/tarkov\.aquapado\.com\/[^\s]*)/).map((part, i) =>
-                  /^https:\/\/tarkov\.aquapado\.com\//.test(part) ? (
-                    <button
-                      key={i}
-                      className="announce-link"
-                      data-href={part}
-                      onClick={() => openUrl(part).catch((e) => log(`announce: openUrl failed — ${String(e)}`))}
-                    >
-                      {t.announceOpenLink}
-                    </button>
-                  ) : (
-                    <span key={i}>{part}</span>
-                  )
-                )}
-              </span>
-              <button
-                className="settings-btn"
-                onClick={() => setRemoteAnnounce(null)}
-                title={t.dismiss}
-              >
-                <Icon name="x" />
-              </button>
-            </div>
-          )}
-        </>
-          );
-        })()}
+        <WasmPanel name="overlay-header" data={{
+          t: panelStrings(t, ["hdr"], [
+            "title", "history", "radarOpen", "wideModeBtn", "settings", "pinnedBadgeTitle",
+            "hideToTaskbarTitle", "hideToTrayTitle",
+          ]),
+          labels: startCard, hotkey: formatHotkeyLabel(hotkey, t), mouseHotkey: isMouseHotkey(hotkey),
+          wide: wideMode, radar: radarActive, pinned, taskbar: showInTaskbar,
+        }} onAction={handleOverlayHeader} />
+        <WasmPanel name="overlay-notices" data={{
+          t: panelStrings(t, ["forcedUpdate", "statsConsent", "admin", "devReply"], [
+            "announceOpenLink", "dismiss", "updateOpenPage", "relaunchAsAdmin",
+          ]),
+          version: APP_VERSION, minimumVersion: forcedMinVersion || null,
+          adminNeeded: !!adminInfo && adminInfo.is_admin === false && !adminDismissed, adminFirst,
+          consentNeeded: !statsNoticeShown, announcement: announcementText || null,
+          reply: devReplies.length > 0 ? { id: devReplies[0].n, text: devReplies[0].text, message: devReplies[0].msg } : null,
+        }} onAction={handleOverlayNotice} />
 
         {historyVisible && (
           <WasmPanel name="history" data={{
@@ -6944,175 +6799,19 @@ function App() {
             <div className="settings-hint">
               {hotkeyPassthrough ? t.hotkeyPassthroughOn.replace("{key}", formatHotkeyLabel(hotkey, t)) : t.hotkeyPassthroughHint}
             </div>
-            <div className="settings-section-header">
-              {t.mapSection}
-            </div>
-            <div className="settings-row" title={t.wideModeHint}>
-              <label>{t.wideMode}</label>
-              <input type="checkbox" checked={wideMode} onChange={toggleWide} />
-            </div>
-            <div className="settings-sub">{t.subWideMode}</div>
-            <div className="settings-row" title={t.wideMapSideHint}>
-              <label htmlFor="wide-map-side">{t.wideMapSide}</label>
-              <select
-                id="wide-map-side"
-                value={wideMapSide}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  const side: WideMapSide = v === "left" || v === "top" || v === "bottom" ? v : "right";
-                  setWideMapSide(side);
-                  saveWideMapSide(localStorage, side);
-                }}
-              >
-                <option value="left">{t.wideMapSideLeft}</option>
-                <option value="right">{t.wideMapSideRight}</option>
-                <option value="top">{t.wideMapSideTop}</option>
-                <option value="bottom">{t.wideMapSideBottom}</option>
-              </select>
-            </div>
-            <div className="settings-sub">{t.wideMapSideHint}</div>
-            <div className="settings-row" title={t.radarMiniSnapHint}>
-              <label htmlFor="mini-snap">{t.radarMiniSnap}</label>
-              <input
-                id="mini-snap"
-                type="checkbox"
-                checked={miniSnap}
-                onChange={(e) => {
-                  setMiniSnap(e.target.checked);
-                  try {
-                    localStorage.setItem(MINI_SNAP_KEY, e.target.checked ? "1" : "0");
-                  } catch {}
-                }}
-              />
-            </div>
-            <div className="settings-sub">{t.radarMiniSnapHint}</div>
-            <div className="settings-row" title={t.radarMiniAutoHideHint}>
-              <label htmlFor="mini-autohide">{t.radarMiniAutoHide}</label>
-              <input
-                id="mini-autohide"
-                type="checkbox"
-                checked={miniAutoHide}
-                onChange={(e) => {
-                  setMiniAutoHide(e.target.checked);
-                  if (!e.target.checked) {
-                    miniAutoHiddenRef.current = false;
-                    companionAutoShow("setting off");
-                  }
-                  try {
-                    localStorage.setItem(MINI_AUTO_HIDE_KEY, e.target.checked ? "1" : "0");
-                  } catch {}
-                }}
-              />
-            </div>
-            <div className="settings-sub">{t.radarMiniAutoHideHint}</div>
-            <div className="settings-row" title={t.radarMiniWithWideHint}>
-              <label htmlFor="mini-with-wide">{t.radarMiniWithWide}</label>
-              <input id="mini-with-wide" type="checkbox" checked={miniWithWide} onChange={(e) => pickMiniWithWide(e.target.checked)} />
-            </div>
-            <div className="settings-sub">{t.radarMiniWithWideHint}</div>
-            <div className="settings-row" title={t.radarSettingHint}>
-              <label>{t.radarSettingLabel}</label>
-              <input
-                type="checkbox"
-                checked={radarEnabled}
-                onChange={(e) => {
-                  setRadarEnabled(e.target.checked);
-                  localStorage.setItem(RADAR_ENABLED_KEY, String(e.target.checked));
-                  if (!e.target.checked) radarLastShotRef.current = undefined;
-                }}
-              />
-            </div>
-            <div className="settings-sub">{t.subRadarSetting}</div>
-            <div className="settings-row" title={t.radarFolderHint}>
-              <label>{t.radarFolderLabel}</label>
-              <span style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
-                <button className="reset-btn" onClick={() => void pickRadarFolder()}>{t.radarFolderPick}</button>
-                {radarFolder?.folder && (
-                  <button
-                    className="reset-btn"
-                    title={radarFolder.folder}
-                    onClick={() => {
-                      fetch(`${PYTHON_API}/radar/folder/open`, { method: "POST" }).catch((e) => log(`radar: open folder failed ${String(e)}`));
-                    }}
-                  >
-                    {t.radarFolderOpen}
-                  </button>
-                )}
-                {radarFolder?.source === "manual" && (
-                  <button className="reset-btn" onClick={() => void setRadarFolderPath("")}>{t.radarFolderAuto}</button>
-                )}
-              </span>
-            </div>
-            <div className="settings-hint" style={{ wordBreak: "break-all" }}>
-              {radarFolderMsg ||
-                (radarFolder
-                  ? radarFolder.folder
-                    ? `${radarFolder.source === "manual" ? t.radarFolderManualTag : t.radarFolderAutoTag} ${radarFolder.folder}`
-                    : t.radarNoFolder
-                  : "")}
-            </div>
-            <div className="settings-row" title={t.radarPruneHint}>
-              <label>{t.radarPruneLabel}</label>
-              <select
-                value={String(radarFolder?.prune_keep ?? 0)}
-                onChange={(e) => void setRadarPrune(Number(e.target.value))}
-              >
-                <option value="0">{t.radarPruneOff}</option>
-                {[20, 50, 100, 300].map((n) => (
-                  <option key={n} value={String(n)}>{t.radarPruneKeep.replace("{n}", String(n))}</option>
-                ))}
-              </select>
-            </div>
-            <div className="settings-hint">{t.radarPruneHint}</div>
-            {(() => {
-              const sv = autoShotView(autoShot, t);
-              const autoKey = autoShot?.key ?? DEFAULT_AUTO_SHOT_KEY;
-              const manualKey = autoShot?.manual_key ?? null;
-              const gameKey = autoShot?.game_key ?? "PrintScreen";
-              const effectiveManualKey = manualKey ?? gameKey;
-              const keysDisabled = autoShot?.manual_key === undefined || screenshotKeysSaving;
-              return (
-                <>
-                  <div className="settings-row" title={sv.title}>
-                    <label>{t.radarAutoShotLabel}</label>
-                    <button
-                      type="button"
-                      className={`radar-autoshot ${sv.state}`}
-                      aria-pressed={sv.active}
-                      onClick={() => void toggleAutoShot()}
-                    >
-                      <span className="radar-shot-dot" aria-hidden="true" />
-                      {sv.label}
-                    </button>
-                  </div>
-                  <div className="settings-row">
-                    <label htmlFor="auto-shot-key">{t.radarAutoShotKey}</label>
-                    <select
-                      id="auto-shot-key"
-                      value={autoKey}
-                      disabled={keysDisabled}
-                      onChange={(e) => void saveScreenshotKeys(e.target.value, manualKey)}
-                    >
-                      {SCREENSHOT_KEYS.map((key) => <option key={key} disabled={key === effectiveManualKey}>{key}</option>)}
-                    </select>
-                  </div>
-                  <div className="settings-hint">{sv.title}</div>
-                  <div className="settings-row">
-                    <label htmlFor="manual-shot-key">{t.radarManualShotKey}</label>
-                    <select
-                      id="manual-shot-key"
-                      value={manualKey ?? ""}
-                      disabled={keysDisabled}
-                      onChange={(e) => void saveScreenshotKeys(autoKey, e.target.value || null)}
-                    >
-                      <option value="" disabled={gameKey === autoKey}>{t.radarManualShotDefault} ({gameKey})</option>
-                      {SCREENSHOT_KEYS.map((key) => <option key={key} disabled={key === autoKey}>{key}</option>)}
-                    </select>
-                  </div>
-                  {screenshotKeysFailed && <div className="settings-hint" role="status">{t.radarShotKeysFailed}</div>}
-                </>
-              );
-            })()}
+            <WasmPanel name="map-settings" data={{
+              t: panelStrings(t, ["wideMode", "wideMapSide", "radarMini", "radarSetting", "radarFolder", "radarPrune"],
+                ["mapSection", "subWideMode", "subRadarSetting", "radarNoFolder"]),
+              wide: wideMode, wideSide: wideMapSide, miniSnap, miniAutoHide, miniWithWide, radarEnabled,
+              folder: radarFolder, folderMessage: radarFolderMsg,
+            }} onAction={handleMapSettings} />
+            <WasmPanel name="screenshot-settings" data={{
+              t: panelStrings(t, ["radarAutoShot", "radarManualShot"], ["radarShotKeysFailed"]),
+              status: autoShot, saving: screenshotKeysSaving, failed: screenshotKeysFailed,
+            }} onAction={(action: AutoShotAction) => {
+              if (action.kind === "toggle") return toggleAutoShot();
+              if (action.kind === "set_keys") return saveScreenshotKeys(action.key, action.manual_key);
+            }} />
             <MapShareSettings
               t={t}
               on={mapShareOn}
@@ -7820,7 +7519,7 @@ function App() {
               </div>
             )}
             {!seasonMissing && !result.item_name && result.raw_text.trim() && result.attempt !== "wide" && (
-              <div className="hint">{isUnexaminedText(result.raw_text) ? t.unexaminedHint : t.noMatchHint}</div>
+              <div className="hint">{currentWebUi()?.lookup_unexamined(result.raw_text ?? "") ? t.unexaminedHint : t.noMatchHint}</div>
             )}
             {/* 11-04 새 아이템: 못 찾으면 사이드카가 목록을 바로 다시 받는다 · 게임 업데이트 직후면 그 사실을 알린다 */}
             {!result.item_name && result.catalog_refreshing && (
