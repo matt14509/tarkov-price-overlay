@@ -2,18 +2,17 @@
 // 게임 스크린샷 파일명의 좌표·방향 + 게임 로그로 판정한 맵 + tarkov.dev 좌표.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { PYTHON_API } from "./engine";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Strings as LiteralStrings } from "./i18n";
 import { RadarMap, loadJson, LAYER_KEY, DEFAULT_LAYERS } from "./RadarMap";
 import { SetupCheck, SafetyNote } from "./SetupCheck";
 import type { Layers } from "./RadarMap";
 import { Icon } from "./Icon";
-import { type useParty, type Friend, normCode, validCode, defaultPartyName } from "./party";
-import { friendAgo } from "./RadarMap";
+import { type useParty, type Friend, defaultPartyName } from "./party";
+import { panelStrings, WasmPanel } from "./WasmPanel";
 import { stat } from "./statBus";
 import { RADAR_HIDE_BOTTOM_KEY, RADAR_HIDE_SIDE_KEY, calcWideSideReserve, loadPanelCollapsed, savePanelCollapsed } from "./wideLayout";
-import { extractFactionTheme } from "./extractIcon";
 import type { AutoShotStatus } from "./autoShot";
 import { activeArrowFocusSet, loadArrowFocusMap, saveArrowFocusMap, toggleArrowFocusList } from "./questArrowFocus";
 
@@ -152,21 +151,6 @@ const WIDE_MAP_CAPW_MIN = 240;
 const WIDE_SIDE_W = 300 + 12; // 오른쪽 목록 열 기본 폭 + 간격(App.css .radar-side·.radar-maprow)
 
 const STALE_SEC = 15 * 60;
-const COLORS: Record<string, string> = {
-  extract: extractFactionTheme("pmc").text,
-  scav: extractFactionTheme("scav").text,
-  transit: "#6fa8dc",
-  quest: "var(--gold-bright)",
-  story: "#d6a6ff",
-};
-
-const colorOf = (t: RadarTarget) =>
-  t.kind === "extract"
-    ? extractFactionTheme(t.faction ?? "").text
-    : t.kind === "quest" && t.story
-      ? COLORS.story
-      : COLORS[t.kind];
-
 function ago(sec: number, t: Strings): string {
   if (sec < 60) return t.radarAgoNow;
   if (sec < 3600) return t.radarAgoMin.replace("{n}", String(Math.floor(sec / 60)));
@@ -407,11 +391,6 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
   };
   const questKey = (x: RadarTarget) => x.task ?? x.name;
   const hiddenSet = new Set(hiddenQ.map((h) => h.id));
-  const hideQuest = (x: RadarTarget) => {
-    const id = questKey(x);
-    if (!hiddenSet.has(id)) saveHidden([...hiddenQ, { id, name: x.story && x.objective ? `${x.name} · ${x.objective}` : x.name }]);
-  };
-  const restoreQuest = (id: string) => saveHidden(hiddenQ.filter((h) => h.id !== id));
   const [arrowFocusMap, setArrowFocusMap] = useState<Record<string, string[]>>(() => loadArrowFocusMap(localStorage));
   const arrowScopeKey = data?.map?.id ?? "__all__";
   const arrowFocusIds = arrowFocusMap[arrowScopeKey] ?? [];
@@ -466,36 +445,23 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
     const ready = !!(data && data.folder && (data.shot || data.pre_raid) && data.map);
     const msg = !data ? (loading ? t.hintLoading : t.radarNoShot) : !data.folder ? t.radarNoFolder : !data.shot && !data.pre_raid ? t.radarNoShot : t.radarNoMap;
     if (data && !ready) statEmpty(emptyKey(data));
-    const step = (d: number) => onMiniSize?.(Math.max(RADAR_MINI_MIN, Math.min(RADAR_MINI_MAX, miniSize + d)));
+    const badge = !ready ? null : !data!.shot ? { text: t.radarPreRaidShort, title: t.radarPreRaid } : data!.shot.age > STALE_SEC ? { text: ago(data!.shot.age, t), title: t.radarStale } : null;
     return (
       <div className="radar radar-mini" style={{ width: miniSize }}>
-        {ready ? (
+        {ready && (
           <RadarMap data={data!} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} hiddenQuests={hiddenSet} arrowFocusIds={arrowFocusIds} onToggleArrowFocus={toggleArrowFocus} onClearArrowFocus={clearArrowFocus} size={miniSize} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mini mapAlpha={mapAlpha / 100} friends={friendsHere} />
-        ) : (
-          <div className="radar-mini-msg" style={{ width: miniSize, height: Math.round(miniSize * 0.5) }}>{msg}</div>
         )}
-        {ready && data!.shot && data!.shot.age > STALE_SEC && <div className="radar-mini-stale" title={t.radarStale}>{ago(data!.shot.age, t)}</div>}
-        {ready && !data!.shot && <div className="radar-mini-stale" title={t.radarPreRaid}>{t.radarPreRaidShort}</div>}
-        <div className="radar-mini-tools">
-          {/* 11-07 data-tauri-drag-region 대신 직접 끌기 — 그 속성은 더블클릭에 창 최대화를 건다(App.tsx onHeaderDown 과 같은 이유) */}
-          <span
-            className="radar-mini-grip"
-            title={t.radarMiniDrag}
-            onMouseDown={(e) => {
-              if (!dragRegion || e.button !== 0 || e.detail !== 1) return;
-              getCurrentWindow().startDragging().catch(() => {});
-            }}
-          >
-            ⠿
-          </span>
-          <button type="button" onClick={() => step(-20)} disabled={miniSize <= RADAR_MINI_MIN} title={t.radarMiniSmaller} aria-label={t.radarMiniSmaller}>−</button>
-          <button type="button" onClick={() => step(20)} disabled={miniSize >= RADAR_MINI_MAX} title={t.radarMiniBigger} aria-label={t.radarMiniBigger}>+</button>
-          {onMiniClose ? (
-            <button type="button" onClick={onMiniClose} title={t.radarMiniWithWideOff} aria-label={t.radarMiniWithWideOff}>✕</button>
-          ) : (
-            <button type="button" onClick={() => onMini?.(false)} title={t.radarMiniExpand}>{t.radarMiniExpand}</button>
-          )}
-        </div>
+        <WasmPanel name="mini-controls" data={{
+          t: panelStrings(t, ["radarMini"]), size: miniSize, min: RADAR_MINI_MIN, max: RADAR_MINI_MAX,
+          drag: Boolean(dragRegion), separate: Boolean(onMiniClose), empty: ready ? null : msg, badge,
+        }} onAction={(event: { kind: "drag" | "close" } | { kind: "resize"; size: number }) => {
+          if (event.kind === "resize") onMiniSize?.(event.size);
+          if (event.kind === "drag") getCurrentWindow().startDragging().catch(() => {});
+          if (event.kind === "close") {
+            if (onMiniClose) onMiniClose();
+            else onMini?.(false);
+          }
+        }} />
       </div>
     );
   }
@@ -510,22 +476,14 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
   }
 
   const mapPicker = (
-    <select
-      className="radar-map"
-      value={data.map_source === "manual" && data.map ? data.map.id : ""}
-      onChange={(e) => {
-        if (e.target.value) stat("mpk"); // 11-20 하루 요약: 지도 맵을 직접 고른 횟수(자동으로 되돌리기는 안 셈)
-        onPickMap(e.target.value || null);
+    <WasmPanel name="map-picker" data={{
+      label: t.radarPickMap, selected: data.map_source === "manual" && data.map ? data.map.id : "",
+      choices: [{ id: "", name: data.map_source === "log" && data.map ? `${t.radarFromLog}: ${data.map.name}` : t.radarPickMap }, ...data.maps],
+    }} onAction={(map: string) => {
+        if (map) stat("mpk");
+        onPickMap(map || null);
       }}
-      aria-label={t.radarPickMap}
-    >
-      <option value="">{data.map_source === "log" ? `${t.radarFromLog}: ${data.map?.name}` : t.radarPickMap}</option>
-      {data.maps.map((m) => (
-        <option key={m.id} value={m.id}>
-          {m.name}
-        </option>
-      ))}
-    </select>
+    />
   );
 
 
@@ -546,114 +504,29 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
   const activeArrowFocus = activeArrowFocusSet(visible, arrowFocusIds);
   const heading = data.shot?.heading ?? null;
   const stale = (data.shot?.age ?? 0) > STALE_SEC;
-  const listMax = fill ? 40 : 8;
-  const rows = visible.slice(0, listMax).map((x, i) => (
-        <div className="radar-row" key={`${x.kind}-${x.name}-${i}`}>
-          <span className="radar-dot" style={{ background: colorOf(x) }} />
-          <span className="radar-name" title={x.kind === "extract" && x.en && x.en !== x.name ? x.en : undefined}>
-            <span className="radar-kind">
-              {x.kind === "extract" ? t.radarExtract : x.kind === "transit" ? t.radarTransit : x.story ? t.radarStory : t.radarQuest}
-            </span>{" "}
-            {x.name}
-            {x.kind === "quest" && x.objective && <span className="radar-sub">{x.objective}</span>}
-            {x.cand != null && <span className="radar-flag">{t.radarCand.replace("{n}", String(x.cand))}</span>}
-            {x.kind === "quest" &&
-              x.keys?.map((k) => (
-                <span className="radar-flag radar-key" key={k} title={t.radarKeyNeeded}>
-                  {" "}
-                  <Icon name="key" /> {k}
-                </span>
-              ))}
-            {condLabels(x, t).map((c) => (
-              <span className="radar-flag" key={c}>
-                {" "}
-                {c}
-              </span>
-            ))}
-            {x.kind === "quest" && x.slug && (
-              <button
-                type="button"
-                className="radar-hide radar-guide"
-                onClick={() => {
-                  stat("gq");
-                  void openUrl(guideQuestUrl(lang, x.slug!)).catch(() => {});
-                }}
-                title={t.radarOpenGuide}
-                aria-label={t.radarOpenGuide}
-              >
-                <Icon name="book" />
-              </button>
-            )}
-            {x.kind === "quest" && (() => {
-              const qid = questKey(x);
-              const pinnedArrow = activeArrowFocus.has(qid);
-              return (
-                <button
-                  type="button"
-                  className={`radar-qpin${pinnedArrow ? " on" : ""}`}
-                  aria-pressed={pinnedArrow}
-                  onClick={() => toggleArrowFocus(qid)}
-                  title={t.radarArrowPinOn}
-                  aria-label={t.radarArrowPinOn}
-                >
-                  ➤
-                </button>
-              );
-            })()}
-            {x.kind === "quest" && (
-              <button type="button" className="radar-hide" onClick={() => hideQuest(x)} title={t.radarHideQuest} aria-label={t.radarHideQuest}>
-                <Icon name="x" />
-              </button>
-            )}
-          </span>
-          {x.dist != null && <span className="radar-dist">{Math.round(x.dist)}m</span>}
-          {x.rel != null && heading != null && (
-            <span className="radar-arrow" style={{ transform: `rotate(${x.rel}deg)` }} aria-hidden="true">
-              ↑
-            </span>
-          )}
-          {x.dy != null && Math.abs(x.dy) >= 2.5 && (
-            <span className={`radar-dy ${x.dy > 0 ? "up" : "down"}`}>
-              {x.dy > 0 ? "▲" : "▼"}
-              {Math.round(Math.abs(x.dy))}m
-            </span>
-          )}
-        </div>
-      ));
-  const hiddenBlock = hiddenQ.length > 0 && (
-        <div className="radar-hidden">
-          <button type="button" className="radar-link" onClick={() => setShowHidden((v) => !v)} aria-expanded={showHidden}>
-            {t.radarHiddenQuests.replace("{n}", String(hiddenQ.length))} {showHidden ? "▴" : "▾"}
-          </button>
-          {showHidden && (
-            <>
-              {hiddenQ.map((h) => (
-                <div className="radar-hidden-row" key={h.id}>
-                  <span className="radar-name">{h.name}</span>
-                  <button type="button" className="radar-link" onClick={() => restoreQuest(h.id)}>{t.radarRestore}</button>
-                </div>
-              ))}
-              <button type="button" className="radar-link" onClick={() => saveHidden([])}>{t.radarRestoreAll}</button>
-            </>
-          )}
-        </div>
-      );
-  const emptyHint = null; // 퀘스트가 없을 때 이유는 지도 칩 아래 한 줄(questNote)이 이미 보여 준다 — 같은 말을 두 번 하지 않게
-  // 카드: 가까운 8개. 나란히: 목록 열 높이에 들어가는 만큼만(스크롤 없음) — 나머지 먼 대상은 지도에만(11-05 피드백)
-  const arrowFocusBanner = activeArrowFocus.size > 0 && (
-    <div className="radar-arrowbar">
-      <span>{t.radarArrowPickBtn}: {activeArrowFocus.size}</span>
-      <button type="button" className="radar-link" onClick={clearArrowFocus}>{t.radarArrowReset}</button>
-    </div>
-  );
-  const targetList = (
-    <div className="radar-list">
-      {arrowFocusBanner}
-      {emptyHint}
-      {rows}
-      {hiddenBlock}
-    </div>
-  );
+  type QuestAction = { kind: "guide"; slug: string } | { kind: "pin" | "restore"; id: string } | { kind: "hide"; id: string; name: string } | { kind: "restore_all" | "clear_focus" | "toggle_hidden" };
+  const targetList = <WasmPanel name="map-quests" data={{
+    t: panelStrings(t, ["radar"]), fit: Boolean(fill), hidden: hiddenQ, showHidden, focusCount: activeArrowFocus.size, hasHeading: heading !== null,
+    quests: visible.slice(0, fill ? 40 : 8).map((quest) => ({
+      id: questKey(quest), name: quest.name, story: quest.story, objective: quest.objective, cand: quest.cand, keys: quest.keys, flags: condLabels(quest, t),
+      slug: quest.slug, pinned: activeArrowFocus.has(questKey(quest)), dist: quest.dist, rel: quest.rel, dy: quest.dy,
+    })),
+  }} onAction={(event: QuestAction) => {
+    switch (event.kind) {
+      case "guide":
+        stat("gq");
+        void openUrl(guideQuestUrl(lang, event.slug)).catch(() => {});
+        break;
+      case "pin": toggleArrowFocus(event.id); break;
+      case "hide":
+        if (!hiddenSet.has(event.id)) saveHidden([...hiddenQ, { id: event.id, name: event.name }]);
+        break;
+      case "restore": saveHidden(hiddenQ.filter((quest) => quest.id !== event.id)); break;
+      case "restore_all": saveHidden([]); break;
+      case "clear_focus": clearArrowFocus(); break;
+      case "toggle_hidden": setShowHidden((value) => !value); break;
+    }
+  }} />;
   // 맵 선택·스토리·크기·고정·내 위치 크게·지도 불투명도·파티·미니맵·사용법 — 카드는 지도 아래, 나란히는 오른쪽 열 위
   // (나란히 패널은 지도 높이를 '패널 − 210px'로 잡아서, 아래에 붙이면 파티 패널 등이 잘렸다 — 11-05 피드백)
   // 11-11 통계: 지도를 열 때 파티 버튼이 화면 밖 13/23명. 실측(창 731): 카드 내용 1,191px — 목표 목록 396px(한 줄에 설명 3줄)과
@@ -688,16 +561,11 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
           {mapPicker}
           {/* 스토리(메인 퀘스트) 챕터 — 게임이 스토리 진행을 로그에 안 남겨 자동 감지가 안 된다 → 진행 중인 챕터를 직접 고른다 */}
           {(data.story_chapters?.length ?? 0) > 0 && (
-            <select className="radar-map" value={story === "all" || story === "auto" || data.story_chapters!.some((c) => c.id === story) ? story : ""} onChange={(e) => { stat("stc"); onPickStory(e.target.value); }} aria-label={t.radarStoryPick} title={t.radarStoryHint}>
-              <option value="">{t.radarStoryOff}</option>
-              <option value="auto">{t.radarStoryAuto}</option>
-              {data.story_chapters!.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {t.radarStory}: {c.name}
-                </option>
-              ))}
-              <option value="all">{t.radarStoryAll}</option>
-            </select>
+            <WasmPanel name="map-picker" data={{
+              label: t.radarStoryPick, title: t.radarStoryHint,
+              selected: story === "all" || story === "auto" || data.story_chapters?.some((chapter) => chapter.id === story) ? story : "",
+              choices: [{ id: "", name: t.radarStoryOff }, { id: "auto", name: t.radarStoryAuto }, ...(data.story_chapters ?? []).map(({ id, name }) => ({ id, name: `${t.radarStory}: ${name}` })), { id: "all", name: t.radarStoryAll }],
+            }} onAction={(id: string) => { stat("stc"); onPickStory(id); }} />
           )}
           {withBtns && sideBtns}
         </div>
@@ -816,10 +684,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
                   {ageBadge}
                   {closeBtn}
                 </div>
-                {arrowFocusBanner}
-                {emptyHint}
-                <FitList t={t}>{rows}</FitList>
-                {hiddenBlock}
+                {targetList}
               </div>
             </div>
           )}
@@ -852,181 +717,30 @@ function error(data: RadarState, t: Strings) {
   return data.error ? <div className="radar-warn">{t.radarDataError}</div> : null;
 }
 
-function PartyPanel({ party, t, maps, mapId }: { party: PartyApi; t: Strings; maps: { id: string; name: string }[]; mapId: string | null }) {
-  const [codeIn, setCodeIn] = useState("");
-  const [copied, setCopied] = useState(false);
-  const [bad, setBad] = useState(false);
-  const [editMid, setEditMid] = useState<string | null>(null); // 11-07 별명 고치는 중인 파티원
-  const [editVal, setEditVal] = useState("");
-  const [, tick] = useState(0);
-  // 목록의 '12초 전'을 갱신
-  useEffect(() => {
-    const iv = window.setInterval(() => tick((n) => n + 1), 5000);
-    return () => window.clearInterval(iv);
-  }, []);
-  const mapName = (id?: string) => maps.find((m) => m.id === id)?.name ?? id ?? "?";
-  const now = Date.now();
-  const copy = () => {
-    if (!party.code) return;
-    void navigator.clipboard?.writeText(party.code).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    }).catch(() => {});
-  };
-  const doJoin = () => {
-    const c = normCode(codeIn);
-    if (!validCode(c)) {
-      setBad(true);
-      return;
-    }
-    setBad(false);
-    party.join(c);
-    setCodeIn("");
-  };
-  return (
-    <div className="party">
-      <div className="party-row">
-        <b>{t.partyTitle}</b>
-        {/* 11-07 인게임 메모: '파티 방'이라고만 있어 내 닉네임을 어디서 바꾸는지 모르겠다 → 라벨 + 방 안에선 안내 한 줄 */}
-        <span className="party-name-lbl">{t.partyMyName}</span>
-        <input
-          type="text"
-          value={party.name}
-          placeholder={defaultPartyName()}
-          maxLength={16}
-          onChange={(e) => party.setName(e.target.value)}
-          onBlur={() => party.applyName()}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              party.applyName();
-              (e.target as HTMLInputElement).blur();
-            }
-          }}
-          aria-label={t.partyMyName}
-          title={party.code ? t.partyNameLiveHint : t.partyNamePh}
-        />
-      </div>
-      {party.code && <div className="party-hint">{t.partyNameLiveShort}</div>}
-      {!party.code ? (
-        <div className="party-row">
-          <button type="button" onClick={() => party.create()}>{t.partyCreate}</button>
-          <input type="text" className="code" value={codeIn} placeholder={t.partyCodePh} maxLength={8} onChange={(e) => setCodeIn(normCode(e.target.value))} onKeyDown={(e) => e.key === "Enter" && doJoin()} aria-label={t.partyCodePh} />
-          <button type="button" onClick={doJoin}>{t.partyJoin}</button>
-          {bad && <span className="party-warn">{t.partyBadCode}</span>}
-          {party.status === "full" && <span className="party-warn">{t.partyFull}</span>}
-        </div>
-      ) : (
-        <>
-          <div className="party-row">
-            <span className="party-note">{t.partyRoom}</span>
-            <span className="party-code">{party.code}</span>
-            <button type="button" onClick={copy}>{copied ? t.partyCopied : t.partyCopy}</button>
-            <button type="button" onClick={() => party.leave()}>{t.partyLeave}</button>
-            {party.status === "connecting" && <span className="party-warn">{t.partyConnecting}</span>}
-            {party.status === "error" && <span className="party-warn">{t.partyError}</span>}
-            {party.status === "paused" && (
-              <>
-                <span className="party-warn">{party.pauseWhy === "server" ? t.partyPausedServer : party.pauseWhy === "idle" ? t.partyPausedIdle : t.partyPausedFail}</span>
-                <button type="button" onClick={() => party.resume()}>{t.partyRetry}</button>
-              </>
-            )}
-          </div>
-          <label className="radar-chk">
-            <input type="checkbox" checked={party.share} onChange={(e) => party.setShare(e.target.checked)} /> {t.partyShare}
-          </label>
-          {party.me && (
-            <div className="party-mem">
-              <span className="party-dot" style={{ background: party.me.color }} /> {party.name.trim() || defaultPartyName()} ({t.partyMe})
-            </div>
-          )}
-          {party.friends.length === 0 && party.status === "on" && <div className="party-note">{t.partyNoMembers}</div>}
-          {party.friends.map((f) => (
-            <div className="party-mem" key={f.mid}>
-              <span className="party-dot" style={{ background: f.color, opacity: f.online ? 1 : 0.4 }} />{" "}
-              {editMid === f.mid ? (
-                <input
-                  type="text"
-                  className="party-alias"
-                  autoFocus
-                  value={editVal}
-                  maxLength={16}
-                  placeholder={f.orig ?? f.name}
-                  onChange={(e) => setEditVal(e.target.value)}
-                  onBlur={() => {
-                    party.setAlias(f.mid, editVal);
-                    setEditMid(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                    if (e.key === "Escape") setEditMid(null);
-                  }}
-                  aria-label={t.partyAlias}
-                />
-              ) : (
-                <>
-                  <span title={f.orig ? `${t.partyAliasOrig}: ${f.orig}` : undefined}>{f.name}</span>
-                  <button
-                    type="button"
-                    className="party-alias-btn"
-                    title={t.partyAliasHint}
-                    aria-label={t.partyAlias}
-                    onClick={() => {
-                      setEditMid(f.mid);
-                      setEditVal(f.orig ? f.name : "");
-                    }}
-                  >
-                    ✎
-                  </button>
-                </>
-              )}
-              <span className="st">
-                {!f.online ? t.partyOffline : f.at == null ? t.partyNoPos : f.map !== mapId ? t.partyOtherMap.replace("{map}", mapName(f.map)) : friendAgo(now - f.at, t)}
-              </span>
-            </div>
-          ))}
-        </>
-      )}
-      <div className="party-note">{t.partyNote}</div>
-    </div>
-  );
-}
+type PartyAction =
+  | { kind: "name"; value: string }
+  | { kind: "apply_name" | "create" | "leave" | "copy" | "resume" }
+  | { kind: "join"; code: string }
+  | { kind: "alias"; id: string; value: string }
+  | { kind: "share"; enabled: boolean };
 
-/** 들어가는 만큼만 보여 주는 목록(나란히 패널 오른쪽 열) — 스크롤 대신 넘치는 뒤쪽(먼 대상)을 가리고 개수만 알린다.
- *  가린 행도 자리는 차지하게 두어(visibility) 다시 재도 위치가 안 바뀐다 → 재기·가리기가 서로를 흔들지 않는다. */
-function FitList({ children, t }: { children: ReactNode[]; t: Strings }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [cut, setCut] = useState<number>(children.length);
-  const measure = () => {
-    const el = ref.current;
-    if (!el) return;
-    const kids = Array.from(el.children).filter((c) => (c as HTMLElement).dataset.row === "1") as HTMLElement[];
-    const limit = el.clientHeight - 22; // 아래 '먼 대상 n개' 줄 자리
-    let n = kids.length;
-    for (let i = 0; i < kids.length; i++) {
-      if (kids[i].offsetTop + kids[i].offsetHeight > (i === kids.length - 1 ? el.clientHeight : limit)) {
-        n = i;
-        break;
-      }
+function PartyPanel({ party, t, maps, mapId }: { party: PartyApi; t: Strings; maps: { id: string; name: string }[]; mapId: string | null }) {
+  function handle(event: PartyAction) {
+    switch (event.kind) {
+      case "name": return party.setName(event.value);
+      case "apply_name": return party.applyName();
+      case "create": return party.create();
+      case "join": return party.join(event.code);
+      case "leave": return party.leave();
+      case "resume": return party.resume();
+      case "share": return party.setShare(event.enabled);
+      case "alias": return party.setAlias(event.id, event.value);
+      case "copy": return party.code && navigator.clipboard ? navigator.clipboard.writeText(party.code).then(() => true, () => false) : false;
     }
-    setCut((c) => (c === n ? c : n));
-  };
-  useLayoutEffect(measure);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  const more = children.length - Math.min(cut, children.length);
-  return (
-    <div className="radar-list radar-fit" ref={ref}>
-      {children.map((c, i) => (
-        <div data-row="1" key={i} style={i >= cut ? { visibility: "hidden" } : undefined}>
-          {c}
-        </div>
-      ))}
-      {more > 0 && <div className="radar-fit-more">{t.radarMoreOnMap.replace("{n}", String(more))}</div>}
-    </div>
-  );
+  }
+
+  return <WasmPanel name="party" data={{
+    t: panelStrings(t, ["party", "radarAgo"]), maps, mapId, defaultName: defaultPartyName(),
+    name: party.name, code: party.code, status: party.status, pauseWhy: party.pauseWhy, share: party.share, me: party.me, friends: party.friends,
+  }} onAction={handle} />;
 }

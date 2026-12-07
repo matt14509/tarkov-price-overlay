@@ -2288,7 +2288,8 @@ html, body, #root {
 .card > .header > .header-actions > * { opacity: var(--card-op, 1); }
 .card > .header > .header-actions > .settings-gear { opacity: max(var(--card-op, 1), 0.5); }
 .card > .settings > * { opacity: var(--card-op, 1); }
-.card > .settings > .settings-row.op-row { opacity: max(var(--card-op, 1), 0.5); }
+.card > .settings > .settings-row.op-row,
+.card > .settings > .wasm-panel > .settings-row.op-row { opacity: max(var(--card-op, 1), 0.5); }
 .card > .header { border-bottom-color: rgba(200, 170, 100, calc(0.3 * var(--card-op, 1))); }
 /* PiP: 창 = 지도 크기 그대로(오버레이 여백 없음) */
 .overlay.pip { padding: 0; }

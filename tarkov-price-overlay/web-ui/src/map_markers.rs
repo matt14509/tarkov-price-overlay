@@ -1,0 +1,156 @@
+use serde::{Deserialize, Serialize};
+use yew::prelude::*;
+
+use crate::panels::{emit, Props};
+
+#[derive(Clone, PartialEq, Deserialize)]
+struct MapLabel {
+    text: String,
+    lx: f64,
+    ly: f64,
+    cls: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+struct Quest {
+    x: f64,
+    y: f64,
+    story: bool,
+    alternative: bool,
+    stale: bool,
+    floor: Option<String>,
+    label: Option<MapLabel>,
+    target: Pick,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+struct Friend {
+    mid: String,
+    x: f64,
+    y: f64,
+    heading: Option<f64>,
+    color: String,
+    faded: bool,
+    flash: bool,
+    target: Pick,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Arrow {
+    key: String,
+    radius: f64,
+    angle_deg: f64,
+    story: bool,
+    other_floor: bool,
+    target: Pick,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Player {
+    x: f64,
+    y: f64,
+    heading: Option<f64>,
+    big: bool,
+    arrow_radius: f64,
+    arrows: Vec<Arrow>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Markers {
+    quests: Vec<Quest>,
+    friends: Vec<Friend>,
+    player: Option<Player>,
+}
+
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Pick {
+    name: String,
+    p: [f64; 3],
+    quest_id: Option<String>,
+    floor: Option<String>,
+}
+
+fn quest_color(story: bool) -> &'static str {
+    if story { "#d6a6ff" } else { "#f0c040" }
+}
+
+#[function_component]
+pub fn MapMarkers(props: &Props<Markers>) -> Html {
+    let pick = |event: &Pick| {
+        let callback = props.action.clone();
+        let event = event.clone();
+        Callback::from(move |_| emit(&callback, &event))
+    };
+    html! {
+        <>
+            {for props.data.quests.iter().enumerate().map(|(index, quest)| html! {
+                <g key={format!("q{index}")} onclick={pick(&quest.target)}>
+                    <g opacity={((if quest.floor.is_some() { 0.3 } else { 1.0 }) * (if quest.stale { 0.5 } else { 1.0 })).to_string()}>
+                        <circle cx={quest.x.to_string()} cy={quest.y.to_string()} r="9" fill="transparent" />
+                        if quest.alternative {
+                            <circle cx={quest.x.to_string()} cy={quest.y.to_string()} r="4" fill="#000" fill-opacity="0.35" stroke="#f0c040" stroke-width="1.8" />
+                        } else {
+                            <circle cx={quest.x.to_string()} cy={quest.y.to_string()} r="5" fill={quest_color(quest.story)} stroke="#000" stroke-width="0.8" />
+                        }
+                        if let Some(label) = &quest.label {
+                            <text x={label.lx.to_string()} y={label.ly.to_string()} class={classes!("radar-maplabel", label.cls.clone())}>{ &label.text }</text>
+                        }
+                    </g>
+                    if let Some(floor) = &quest.floor {
+                        <text x={(quest.x + 7.0).to_string()} y={(quest.y - 5.0).to_string()} class="radar-qfloor">{ floor }</text>
+                    }
+                </g>
+            })}
+            {for props.data.friends.iter().map(|friend| html! {
+                    <g key={format!("fr-{}", friend.mid)} class={classes!("radar-friend", friend.flash.then_some("flash"))}
+                        opacity={if friend.faded { "0.4" } else { "1" }} onclick={pick(&friend.target)}>
+                        <circle cx={friend.x.to_string()} cy={friend.y.to_string()} r="12" fill="transparent" />
+                        if let Some(h) = friend.heading {
+                            <path d={format!("M {x} {} L {} {} L {} {} Z", friend.y - 11.0, friend.x + 4.5, friend.y - 4.0, friend.x - 4.5, friend.y - 4.0, x=friend.x)}
+                                fill={friend.color.clone()} stroke="#000" stroke-width="0.8" transform={format!("rotate({h} {} {})", friend.x, friend.y)} />
+                        }
+                        <circle cx={friend.x.to_string()} cy={friend.y.to_string()} r="5.5" fill={friend.color.clone()} stroke="#000" stroke-width="1.2" class="radar-friend-dot" />
+                        <text x={(friend.x + 8.0).to_string()} y={(friend.y + 3.5).to_string()} class="radar-friendlabel" fill={friend.color.clone()}>{ &friend.target.name }</text>
+                    </g>
+            })}
+            if let Some(player) = &props.data.player {
+                {{
+                    let k = if player.big { 1.4 } else { 1.0 };
+                    let class = classes!("radar-me", player.big.then_some("big"));
+                    html! {
+                        <>
+                            if !player.arrows.is_empty() {
+                                <g>
+                                    <circle cx={player.x.to_string()} cy={player.y.to_string()} r={player.arrow_radius.to_string()} fill="none"
+                                        stroke="rgba(240,192,64,0.22)" stroke-width="0.8" stroke-dasharray="2 3" pointer-events="none" />
+                                    {for player.arrows.iter().map(|arrow| {
+                                        let center_y = player.y - arrow.radius;
+                                        html! {
+                                            <g key={arrow.key.clone()} class="radar-qarrow" opacity={if arrow.other_floor { "0.55" } else { "0.95" }}
+                                                transform={format!("rotate({:.1} {} {})", arrow.angle_deg, player.x, player.y)} onclick={pick(&arrow.target)}>
+                                                <circle cx={player.x.to_string()} cy={center_y.to_string()} r="7" fill="transparent" />
+                                                <path d={format!("M {x} {} L {} {} L {x} {} L {} {} Z", center_y - 5.5, player.x + 4.2, center_y + 3.0, center_y + 0.8, player.x - 4.2, center_y + 3.0, x=player.x)}
+                                                    fill={quest_color(arrow.story)} stroke="#000" stroke-width="0.9" stroke-linejoin="round" />
+                                            </g>
+                                        }
+                                    })}
+                                </g>
+                            }
+                            <g>
+                                if let Some(h) = player.heading {
+                                    <path d={format!("M {x} {} L {} {} L {x} {} L {} {} Z", player.y - 12.0 * k, player.x + 8.0 * k, player.y + 8.0 * k, player.y + 4.0 * k, player.x - 8.0 * k, player.y + 8.0 * k, x=player.x)}
+                                        class={class} transform={format!("rotate({h} {} {})", player.x, player.y)} />
+                                } else {
+                                    <circle cx={player.x.to_string()} cy={player.y.to_string()} r={(6.0 * k).to_string()} class={class} />
+                                }
+                            </g>
+                        </>
+                    }
+                }}
+            }
+        </>
+    }
+}

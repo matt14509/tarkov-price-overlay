@@ -760,6 +760,8 @@ name = "tpo-web-ui"
 version = "0.1.0"
 dependencies = [
  "gloo-net",
+ "gloo-timers",
+ "indexmap",
  "js-sys",
  "serde",
  "serde-wasm-bindgen",

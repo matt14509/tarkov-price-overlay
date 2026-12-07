@@ -4,6 +4,7 @@
 import { useEffect, useRef } from "react";
 import { PYTHON_API } from "./engine";
 import { stat } from "./statBus";
+import { panelStrings, WasmPanel } from "./WasmPanel";
 
 export const MAP_SHARE_KEY = "tarkov.mapShare.on"; // "1" = 켬
 export const MAP_SHARE_ASKED_KEY = "tarkov.mapShare.asked"; // "1" = 묻는 창에 답함(다시 안 물음)
@@ -82,13 +83,5 @@ export function useMapShareAuto(on: boolean, onClosed?: (closed: boolean, first:
 
 /** 설정 — 한 줄 설명 + 체크. 서버가 닫혀 있으면 회색 + '지금은 받지 않아요'(체크는 그대로 바꿀 수 있음) */
 export function MapShareSettings({ t, on, closed, onToggle }: { t: Strings; on: boolean; closed: boolean; onToggle: (v: boolean) => void }) {
-  return (
-    <div className={`settings-row${closed ? " mapshare-closed" : ""}`}>
-      <label>
-        {t.mapShareOn}
-        {closed && <span className="mapshare-closed-note"> · {t.mapShareClosed}</span>}
-      </label>
-      <input type="checkbox" checked={on} onChange={(e) => onToggle(e.target.checked)} />
-    </div>
-  );
+  return <WasmPanel name="map-share" data={{ t: panelStrings(t, ["mapShare"]), on, closed }} onAction={onToggle} />;
 }

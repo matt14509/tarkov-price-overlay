@@ -26,7 +26,7 @@ import { viewAfterLookup, shotAction, nomatchCategory, pressView, isUnexaminedTe
 import { chooseHelpMode, captureScale, boxMismatch, refitBox, refitStreak, defaultScaleOf, nextScanStreak, scanFitBox, resetGeo, SCAN_STREAK_N, SCAN_STREAK_USER, type HelpMode, type PrimaryBox, type ScanStreak } from "./captureHelp";
 import { fitWideRect, loadWideMapSide, saveWideMapSide, wideMapOnTop, wideSideCode, wideStacked, type WideMapSide } from "./wideLayout";
 import { CARD_FONT_BUMP_KEY, CARD_FONT_DEFAULT, cardFontOptions, resolveCardFontSize } from "./cardFont";
-import { PLAYER_LEVEL_MAX, PLAYER_LEVEL_MIN, isFleaUnlocked, loadPlayerLevel, parsePlayerLevelInput, savePlayerLevel } from "./fleaLevel";
+import { PLAYER_LEVEL_MAX, PLAYER_LEVEL_MIN, loadPlayerLevel, parsePlayerLevelInput, savePlayerLevel } from "./fleaLevel";
 import { itemPriceColorTier } from "./priceColor";
 import { autoShotView, sameAutoShot, type AutoShotStatus } from "./autoShot";
 import { snapToWorkArea } from "./miniSnap";
@@ -36,6 +36,7 @@ import { sellAdvice, stillNeeded, WEAK_ALTERNATIVES, type AdviceQuest, type Advi
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { loadAlarms, saveAlarms, upsertAlarm, removeAlarm, evaluate, type Alarm } from "./priceAlarm";
 import { AlarmLine, AlarmList } from "./AlarmPanels";
+import { panelStrings, WasmPanel } from "./WasmPanel";
 import { loadLead, loadTraders, minutesLeft, notifyKey, planAlerts, refetchInSec, RST_LEAD_KEY, RST_LEADS, RST_ON_KEY, RST_TRADERS_KEY, type ResetRow } from "./traderReset";
 
 declare const __APP_VERSION__: string;
@@ -1702,68 +1703,6 @@ function eventToAccelerator(e: KeyboardEvent): string | null {
  *  drag the slider for coarse adjustment, click the readout number to
  *  switch to a focused text input for precise values. Used for all eight
  *  capture-region offsets and sizes. */
-function SliderField(props: {
-  label: string;
-  /** 숫자 클릭 툴팁 — 언어별(t.opacityClickHint). 전엔 ko/en 하드코딩이라 러시아어 UI 에 한국어가 떴다. */
-  editHint: string;
-  min: number;
-  max: number;
-  value: number;
-  isEditing: boolean;
-  onChange: (n: number) => void;
-  onStartEdit: () => void;
-  onStopEdit: () => void;
-}) {
-  const { label, editHint, min, max, value, isEditing, onChange, onStartEdit, onStopEdit } = props;
-  return (
-    <div className="settings-row">
-      <label>{label}</label>
-      <div className="opacity-row">
-        <input
-          type="range"
-          min={min}
-          max={max}
-          step={1}
-          value={value}
-          onChange={(e) => onChange(parseInt(e.target.value) || 0)}
-          className="opacity-slider"
-        />
-        {isEditing ? (
-          <input
-            type="number"
-            value={value}
-            autoFocus
-            onChange={(e) => {
-              const n = parseInt(e.target.value);
-              if (!isNaN(n)) onChange(n);
-            }}
-            onBlur={() => {
-              // Clamp on blur so the user can transiently type out-of-range
-              // digits while editing without snapping mid-keystroke.
-              onChange(Math.max(min, Math.min(max, value)));
-              onStopEdit();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === "Escape") {
-                (e.target as HTMLInputElement).blur();
-              }
-            }}
-            className="opacity-number"
-          />
-        ) : (
-          <span
-            className="opacity-readout"
-            onClick={onStartEdit}
-            title={editHint}
-          >
-            {value}
-          </span>
-        )}
-      </div>
-    </div>
-  );
-}
-
 function App() {
   const [status, setStatus] = useState<Status>("idle");
   const [result, setResult] = useState<LookupResult | null>(null);
@@ -2083,11 +2022,9 @@ function App() {
   const [previewAnchorMode, setPreviewAnchorMode] =
     useState<PreviewAnchorMode>(loadPreviewAnchorMode);
   // Click-to-edit toggle for the opacity readout next to the slider.
-  const [opacityEditing, setOpacityEditing] = useState(false);
   // Click-to-edit toggle for capture-region slider readouts. Stores the
   // currently-editing field name (e.g. "offsetX"). Null = all readouts
   // are showing as click-to-edit spans.
-  const [regionEditingField, setRegionEditingField] = useState<string | null>(null);
   // Settings panel resize: CSS `resize: vertical` lets the user drag the
   // bottom-right corner. We attach a ResizeObserver to persist the chosen
   // height across sessions. The initial height is applied via ref on
@@ -6317,13 +6254,6 @@ function App() {
     return `${Math.max(1, m)}m`;
   };
 
-  const trendPct = (pct: number | null | undefined) => {
-    if (pct == null) return null;
-    const arrow = pct > 0 ? "▲" : pct < 0 ? "▼" : "•";
-    const sign = pct > 0 ? "+" : "";
-    return { arrow, text: `${arrow} ${sign}${pct.toFixed(1)}%`, sign: pct };
-  };
-
   const updateRegion = <K extends keyof Region>(key: K, value: Region[K]) =>
     setRegion((r) => ({ ...r, [key]: value }));
 
@@ -7094,53 +7024,21 @@ function App() {
         })()}
 
         {historyVisible && (
-          <div className="history-panel">
-            <div className="history-header">
-              <span>{t.history} ({history.length})</span>
-              {history.length > 0 && (
-                <button
-                  className="reset-btn"
-                  onClick={() => {
-                    clearHistory();
-                    setHistory([]);
-                  }}
-                  title={t.clearHistory}
-                >
-                  {t.clear}
-                </button>
-              )}
-            </div>
-            {history.length === 0 ? (
-              <div className="history-empty">{t.historyEmpty}</div>
-            ) : (
-              <div className="history-list">
-                {history.map((entry) => (
-                  <button
-                    key={`${entry.ts}-${entry.result.item_name}`}
-                    className="history-row"
-                    onClick={() => {
-                      if (entry.result.item_name) {
-                        lookupByName(entry.result.item_name, entry.result.item_id);
-                      }
-                      setHistoryVisible(false);
-                    }}
-                    title={entry.result.item_name ?? entry.raw_text}
-                  >
-                    <span className="history-name">
-                      {entry.result.short_name ??
-                        entry.result.item_name ??
-                        entry.raw_text}
-                    </span>
-                    <span className="history-price">
-                      {fmt(
-                        entry.result.flea_price ?? entry.result.trader_price
-                      )}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          <WasmPanel name="history" data={{
+            t: panelStrings(t, ["history"], ["clear", "clearHistory"]),
+            entries: history.map(({ ts, result, raw_text }) => ({
+              ts, itemId: result.item_id, name: result.item_name, shortName: result.short_name,
+              raw: raw_text, price: result.flea_price ?? result.trader_price,
+            })),
+          }} onAction={(event: { kind: "clear" } | { kind: "lookup"; name: string | null; id: string | null }) => {
+            if (event.kind === "clear") {
+              clearHistory();
+              setHistory([]);
+            } else {
+              if (event.name) lookupByName(event.name, event.id);
+              setHistoryVisible(false);
+            }
+          }} />
         )}
 
         {showSettings && !captureModalOpen && (
@@ -7854,183 +7752,36 @@ function App() {
                 }
               }}
             />
-            <div className="settings-section-header">
-              {t.displaySection}
-            </div>
-            <div className="settings-row">
-              <label>{t.fontSize}</label>
-              <select
-                value={region.fontSize}
-                onChange={(e) => {
-                  updateRegion("fontSize", parseInt(e.target.value));
-                }}
-                className="font-size-select"
-              >
-                {cardFontOptions().map((s) => (
-                  <option key={s} value={s}>{s}px</option>
-                ))}
-              </select>
-            </div>
-            <div className="settings-row op-row">
-              <label title={t.opacityHint}>{t.opacity}</label>
-              <div className="opacity-row">
-                <input
-                  type="range"
-                  min="20"
-                  max="100"
-                  step="1"
-                  value={region.opacity}
-                  onChange={(e) =>
-                    updateRegion("opacity", parseInt(e.target.value))
-                  }
-                  className="opacity-slider"
-                />
-                {opacityEditing ? (
-                  <input
-                    type="number"
-                    min="20"
-                    max="100"
-                    value={region.opacity}
-                    autoFocus
-                    onChange={(e) => {
-                      // Allow free typing; clamp on blur/Enter so the user can
-                      // delete digits while editing without snapping to 20.
-                      const n = parseInt(e.target.value);
-                      if (!isNaN(n)) updateRegion("opacity", n);
-                    }}
-                    onBlur={() => {
-                      updateRegion(
-                        "opacity",
-                        Math.max(20, Math.min(100, region.opacity || 100))
-                      );
-                      setOpacityEditing(false);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === "Escape") {
-                        (e.target as HTMLInputElement).blur();
-                      }
-                    }}
-                    className="opacity-number"
-                  />
-                ) : (
-                  <span
-                    className="opacity-readout"
-                    title={t.opacityClickHint}
-                    onClick={() => setOpacityEditing(true)}
-                  >
-                    {region.opacity}%
-                  </span>
-                )}
-              </div>
-            </div>
-            <div className="settings-row op-row">
-              <label title={t.bgOpacityHint}>{t.bgOpacity}</label>
-              <div className="opacity-row">
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value={region.bgOpacity}
-                  onChange={(e) =>
-                    updateRegion("bgOpacity", parseInt(e.target.value))
-                  }
-                  className="opacity-slider"
-                />
-                <span className="opacity-readout">{region.bgOpacity}%</span>
-              </div>
-            </div>
-            <div className="settings-row">
-              <label title={t.detailsOpenHint}>{t.detailsOpenDefault}</label>
-              <input
-                type="checkbox"
-                checked={region.detailsOpenDefault}
-                onChange={(e) =>
-                  updateRegion("detailsOpenDefault", e.target.checked)
-                }
-              />
-            </div>
-            {/* 시세 줄 안의 보조 항목(순서 없음) */}
-            {(
-              [
-                ["show24hRange", "displayRange24"],
-                ["showLastTrade", "displayLastTrade"],
-                ["highlightLastTrade", "displayHighlightLastTrade"],
-                ["showLootTier", "displayLootTier"],
-                ["showSellAdvice", "displaySellAdvice"],
-                ["showWeight", "displayWeight"],
-              ] as const
-            ).map(([key, labelKey]) => (
-              <div key={key} className="settings-row">
-                <label>{t[labelKey]}</label>
-                <input
-                  type="checkbox"
-                  checked={region[key]}
-                  onChange={(e) => updateRegion(key, e.target.checked)}
-                />
-              </div>
-            ))}
-            {/* 카드 블록: 체크(표시 여부) + ▲▼(순서)를 한 목록으로 — 전엔 체크 13줄 + 순서 10줄이 같은 대상을 두 번 나열했다(11-02 설정 재편).
-                건스미스는 '퀘스트에 필요'와 같이 켜지고(showQuests), 칸당 가격 줄은 위 루팅 등급·무게 체크가 정한다 → 체크 없음 */}
             {(() => {
-              const secLabel: Record<SectionKey, string> = {
-                buyFor: t.displayBuyFor,
-                bartersFor: t.displayBartersFor,
-                bartersUsing: t.displayBartersUsing,
-                craftsFor: t.displayCraftsFor,
-                craftsUsing: t.displayCraftsUsing,
-                gunsmith: t.gunsmithTitle,
-                hideoutNeeds: t.displayHideoutNeeds,
-                ammoMatrix: t.displayAmmoMatrix,
-                quests: t.displayQuests,
-                slotLine: t.secSlotLine,
+              const labels: Record<SectionKey, string> = {
+                buyFor: t.displayBuyFor, bartersFor: t.displayBartersFor, bartersUsing: t.displayBartersUsing,
+                craftsFor: t.displayCraftsFor, craftsUsing: t.displayCraftsUsing, gunsmith: t.gunsmithTitle,
+                hideoutNeeds: t.displayHideoutNeeds, ammoMatrix: t.displayAmmoMatrix, quests: t.displayQuests, slotLine: t.secSlotLine,
               };
-              const secToggle: Partial<Record<SectionKey, keyof Region>> = {
-                buyFor: "showBuyFor",
-                bartersFor: "showBartersFor",
-                bartersUsing: "showBartersUsing",
-                craftsFor: "showCraftsFor",
-                craftsUsing: "showCraftsUsing",
-                hideoutNeeds: "showHideoutNeeds",
-                ammoMatrix: "showAmmoMatrix",
-                quests: "showQuests",
+              const switches: Partial<Record<SectionKey, keyof Region>> = {
+                buyFor: "showBuyFor", bartersFor: "showBartersFor", bartersUsing: "showBartersUsing",
+                craftsFor: "showCraftsFor", craftsUsing: "showCraftsUsing",
+                hideoutNeeds: "showHideoutNeeds", ammoMatrix: "showAmmoMatrix", quests: "showQuests",
               };
-              return (
-                <div className="settings-row settings-row-stack">
-                  <label title={t.displayOrderHint}>{t.displayOrderSection}</label>
-                  <div className="settings-hint">{t.displayOrderHint}</div>
-                  {region.sectionOrder.map((k, i) => {
-                    const tk = secToggle[k];
-                    return (
-                      <div key={k} className="order-row">
-                        {tk ? (
-                          <input
-                            type="checkbox"
-                            checked={region[tk] as boolean}
-                            onChange={(e) => updateRegion(tk, e.target.checked as Region[typeof tk])}
-                            aria-label={secLabel[k]}
-                          />
-                        ) : (
-                          <span className="order-nocheck" aria-hidden="true" />
-                        )}
-                        <span className="order-label" title={k === "gunsmith" ? t.blockWithQuests : undefined}>
-                          {secLabel[k]}
-                          {k === "gunsmith" && <span className="settings-hint-inline"> · {t.blockWithQuests}</span>}
-                        </span>
-                        <button type="button" disabled={i === 0} title={t.moveUp} onClick={() => moveSection(k, -1)}>▲</button>
-                        <button
-                          type="button"
-                          disabled={i === region.sectionOrder.length - 1}
-                          title={t.moveDown}
-                          onClick={() => moveSection(k, 1)}
-                        >
-                          ▼
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              );
+              const rows = [
+                { label: t.detailsOpenDefault, hint: t.detailsOpenHint, control: { key: "detailsOpenDefault", checked: !!region.detailsOpenDefault } },
+                ...([
+                  ["show24hRange", t.displayRange24], ["showLastTrade", t.displayLastTrade], ["highlightLastTrade", t.displayHighlightLastTrade],
+                  ["showLootTier", t.displayLootTier], ["showSellAdvice", t.displaySellAdvice], ["showWeight", t.displayWeight],
+                ] as const).map(([key, label]) => ({ label, hint: null, control: { key, checked: !!region[key] } })),
+              ];
+              const order = region.sectionOrder.map((id) => {
+                const key = switches[id];
+                return { id, label: labels[id], note: id === "gunsmith" ? t.blockWithQuests : null, control: key ? { key, checked: !!region[key] } : null };
+              });
+              return <WasmPanel name="display-settings" data={{
+                t: panelStrings(t, ["display", "opacity", "bgOpacity"], ["fontSize", "moveUp", "moveDown"]),
+                font: region.fontSize, fontOptions: cardFontOptions(), opacity: region.opacity, backgroundOpacity: region.bgOpacity, rows, order,
+              }} onAction={(event: { kind: "number"; key: "fontSize" | "opacity" | "bgOpacity"; value: number } | { kind: "toggle"; key: keyof Region; checked: boolean } | { kind: "move"; id: SectionKey; direction: -1 | 1 }) => {
+                if (event.kind === "number") updateRegion(event.key, event.value);
+                else if (event.kind === "move") moveSection(event.id, event.direction);
+                else updateRegion(event.key, event.checked);
+              }} />;
             })()}
 
             <div className="settings-section-header">
@@ -8244,79 +7995,15 @@ function App() {
               </>
             )}
 
-            <details className="hideout-level-details" open>
-              <summary className="settings-section-header hideout-level-summary">
-                {t.hideoutLevelSection}
-              </summary>
-              <div className="settings-hint" style={{ color: "var(--text-muted)", marginBottom: 4 }}>
-                {t.hideoutLevelHint}
-              </div>
-              {hideoutStations.length === 0 ? (
-                <div className="settings-row">
-                  <span style={{ color: "var(--text-muted)", fontSize: "var(--card-fs-xs)" }}>
-                    {t.hideoutStationsLoading}
-                  </span>
-                </div>
-              ) : (
-                <>
-                  <div className="hideout-level-grid">
-                    {hideoutStations.map((s) => {
-                      const cur = hideoutLevels[s.id] ?? 0;
-                      return (
-                        <div key={s.id} className="hideout-level-row">
-                          <span
-                            className="hideout-level-name"
-                            title={s.name}
-                            style={cur >= s.maxLevel ? { color: "var(--text-disabled)", textDecoration: "line-through" } : undefined}
-                          >
-                            {s.name}
-                          </span>
-                          <button
-                            className="hd-step-btn"
-                            disabled={cur <= 0}
-                            onClick={() => updateHideoutLevel(s.id, Math.max(0, cur - 1))}
-                          >−</button>
-                          <span className="hideout-level-val">{cur}/{s.maxLevel}</span>
-                          <button
-                            className="hd-step-btn"
-                            disabled={cur >= s.maxLevel}
-                            onClick={() => updateHideoutLevel(s.id, Math.min(s.maxLevel, cur + 1))}
-                          >+</button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <div className="hideout-level-row" title={t.hideoutMgmtHint}>
-                    <span className="hideout-level-name">{t.hideoutMgmtLevel}</span>
-                    <button
-                      className="hd-step-btn"
-                      disabled={hideoutMgmtLevel <= 0}
-                      onClick={() => updateHideoutMgmtLevel(hideoutMgmtLevel - 1)}
-                    >−</button>
-                    <input
-                      className="hideout-mgmt-input"
-                      type="number"
-                      min={0}
-                      max={51}
-                      value={hideoutMgmtLevel}
-                      onChange={(e) => updateHideoutMgmtLevel(Number(e.target.value) || 0)}
-                    />
-                    <button
-                      className="hd-step-btn"
-                      disabled={hideoutMgmtLevel >= 51}
-                      onClick={() => updateHideoutMgmtLevel(hideoutMgmtLevel + 1)}
-                    >+</button>
-                  </div>
-                  <div className="settings-hint" style={{ color: "var(--text-muted)" }}>{t.hideoutMgmtHint}</div>
-                  <div className="settings-row" style={{ marginTop: 4 }}>
-                    <label></label>
-                    <button className="reset-btn" onClick={resetHideoutLevels}>
-                      {t.hideoutLevelReset}
-                    </button>
-                  </div>
-                </>
-              )}
-            </details>
+            <WasmPanel
+              name="hideout-levels"
+              data={{ t: panelStrings(t, ["hideout"]), stations: hideoutStations, levels: hideoutLevels, management: hideoutMgmtLevel }}
+              onAction={(event: { kind: "station"; id: string; level: number } | { kind: "management"; level: number } | { kind: "reset" }) => {
+                if (event.kind === "station") updateHideoutLevel(event.id, event.level);
+                else if (event.kind === "management") updateHideoutMgmtLevel(event.level);
+                else resetHideoutLevels();
+              }}
+            />
 
             <div className="settings-section-header">
               {t.captureSection}
@@ -8435,260 +8122,93 @@ function App() {
             </div>
           </div>
         )}
-        {captureModalOpen && (
-          /* Modal-style capture-region editor. Rendered inside the card so
-             the existing region-based click-through behavior naturally
-             gives the modal pointer events while the rest of the overlay
-             stays click-through. Anchor mode controls whether the on-screen
-             preview rectangles pin to monitor center (stable) or follow
-             the cursor (legacy "find a real hover" behavior). */
-          <div className="capture-modal-backdrop">
-            <div
-              className="capture-modal"
-              role="dialog"
-              aria-labelledby="capture-modal-title"
-            >
-              <div className="capture-modal-header">
-                <span id="capture-modal-title" className="capture-modal-title">
-                  <Icon name="crop" /> {t.captureRegionTitle}
-                </span>
-                <button
-                  className="settings-btn"
-                  onClick={() => setCaptureModalOpen(false)}
-                  title={t.captureRegionCloseHint}
-                >
-                  <Icon name="x" />
-                </button>
-              </div>
-              <div className="capture-modal-body">
-                <div className="settings-row" title={t.previewAnchorHint}>
-                  <label>{t.previewAnchor}</label>
-                  <select
-                    value={previewAnchorMode}
-                    onChange={(e) => {
-                      const v =
-                        e.target.value === "cursor" ? "cursor" : "center";
-                      setPreviewAnchorMode(v);
-                      localStorage.setItem(PREVIEW_ANCHOR_KEY, v);
-                    }}
-                  >
-                    <option value="center">{t.previewAnchorCenter}</option>
-                    <option value="cursor">{t.previewAnchorCursor}</option>
-                  </select>
-                </div>
-                <div className="capture-legend">
-                  <div className="capture-legend-row">
-                    {/* 색 견본 = 미리보기 창(main.tsx)의 실제 색: 청록 십자선·빨강 캡처 박스·노랑 땅바닥 박스 */}
-                    <span className="legend-swatch" style={{ background: "#00e5ff" }} aria-hidden="true" />
-                    <span>{t.legendAnchor}</span>
-                  </div>
-                  <div className="capture-legend-row">
-                    <span className="legend-swatch" style={{ background: "#ff4040" }} aria-hidden="true" />
-                    <span>{t.legendPrimary}</span>
-                  </div>
-                  <div className="capture-legend-row">
-                    <span className="legend-swatch" style={{ background: "#ffc040" }} aria-hidden="true" />
-                    <span>{t.legendGround}</span>
-                  </div>
-                  <div className="capture-legend-note">
-                    {previewAnchorMode === "center"
-                      ? t.legendNoteCenter
-                      : t.legendNoteCursor}
-                  </div>
-                </div>
-                <div className="capture-modal-section-title">
-                  {t.captureRegion}
-                </div>
-                {(
-                  [
-                    [
-                      "offsetX",
-                      t.offsetX,
-                      -sliderBounds.offsetMaxX,
-                      sliderBounds.offsetMaxX,
-                    ],
-                    [
-                      "offsetY",
-                      t.offsetY,
-                      -sliderBounds.offsetMaxY,
-                      sliderBounds.offsetMaxY,
-                    ],
-                    ["width", t.width, 50, sliderBounds.widthMax],
-                    ["height", t.height, 20, sliderBounds.heightMax],
-                  ] as const
-                ).map(([key, label, min, max]) => (
-                  <SliderField
-                    key={key}
-                    label={label}
-                    editHint={t.opacityClickHint}
-                    min={min}
-                    max={max}
-                    value={region[key] as number}
-                    isEditing={regionEditingField === key}
-                    onChange={(n) => updateRegion(key, n)}
-                    onStartEdit={() => setRegionEditingField(key)}
-                    onStopEdit={() => setRegionEditingField(null)}
-                  />
-                ))}
-                <div className="settings-hint">{t.captureHint}</div>
-                <div className="capture-modal-actions">
-                  <button
-                    className="reset-btn"
-                    onClick={() => void resetCaptureBox("primary")}
-                  >
-                    {t.reset}
-                  </button>
-                  <button
-                    className="reset-btn"
-                    onClick={async () => {
-                      const r = await applyMonitorScaling(true);
-                      if (r) setRegion(r);
-                    }}
-                    title={t.autoScaleHint}
-                  >
-                    {t.autoScaleToMonitor}
-                  </button>
-                </div>
-                <div className="capture-modal-section-title">
-                  {t.groundCaptureRegion}
-                </div>
-                {(
-                  [
-                    [
-                      "groundOffsetX",
-                      t.groundOffsetX,
-                      -sliderBounds.offsetMaxX,
-                      sliderBounds.offsetMaxX,
-                    ],
-                    [
-                      "groundOffsetY",
-                      t.groundOffsetY,
-                      -sliderBounds.offsetMaxY,
-                      sliderBounds.offsetMaxY,
-                    ],
-                    ["groundWidth", t.groundWidth, 50, sliderBounds.widthMax],
-                    [
-                      "groundHeight",
-                      t.groundHeight,
-                      20,
-                      sliderBounds.heightMax,
-                    ],
-                  ] as const
-                ).map(([key, label, min, max]) => (
-                  <SliderField
-                    key={key}
-                    label={label}
-                    editHint={t.opacityClickHint}
-                    min={min}
-                    max={max}
-                    value={region[key] as number}
-                    isEditing={regionEditingField === key}
-                    onChange={(n) => updateRegion(key, n)}
-                    onStartEdit={() => setRegionEditingField(key)}
-                    onStopEdit={() => setRegionEditingField(null)}
-                  />
-                ))}
-                <div className="settings-hint">{t.groundCaptureHint}</div>
-                <div className="capture-modal-actions">
-                  <button
-                    className="reset-btn"
-                    onClick={() => void resetCaptureBox("ground")}
-                  >
-                    {t.reset}
-                  </button>
-                </div>
-                <div className="capture-modal-footer">
-                  <button
-                    className="reset-btn"
-                    onClick={() => setCaptureModalOpen(false)}
-                  >
-                    {t.captureRegionDone}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-        {/* The settings panel's old dedicated ns-resize bar was removed —
-            the card's bottom-right corner handle now resizes the settings
-            panel vertically (see onResizeHandleDown's `inSettings` branch). */}
-
-        {!showSettings && tourStep !== null && (() => {
-          const last = TOUR.length - 1;
-          const sid = TOUR[tourStep].id;
-          const key = formatHotkeyLabel(hotkey, t);
-          const title = ((t as Record<string, string>)[`tourT_${sid}`] ?? "").split("{key}").join(key);
-          const body = ((t as Record<string, string>)[`tourB_${sid}`] ?? "").split("{key}").join(key);
-          return (
-            <div className="tour" role="dialog" aria-live="polite">
-              <div className="tour-top">
-                <span className="tour-count">
-                  {tourStep + 1} / {last + 1}
-                </span>
-                <button className="tour-skip" onClick={() => endTour(`skip:${tourStep}`)}>
-                  {t.tourSkip}
-                </button>
-              </div>
-              {TOUR[tourStep].sel && <div className="tour-arrow">{TOUR[tourStep].open ? "▼" : "▲"} {TOUR[tourStep].open ? t.tourLookBelow : t.tourLook}</div>}
-              <div className="tour-title">{title}</div>
-              <div className="tour-body">{body}</div>
-              <div className="tour-actions">
-                {tourStep > 0 && (
-                  <button className="reset-btn" onClick={() => setTourStep(tourStep - 1)}>
-                    {t.tourPrev}
-                  </button>
-                )}
-                {tourStep === last && (
-                  <button
-                    className="reset-btn tour-manual"
-                    onClick={() => {
-                      reportEvent("help", "tour:manual");
-                      openGuide(region.lang, "manual/");
-                    }}
-                  >
-                    <Icon name="book" /> {t.startManual}
-                  </button>
-                )}
-                <button
-                  className="reset-btn tour-next"
-                  onClick={() => (tourStep === last ? endTour("done") : setTourStep(tourStep + 1))}
-                >
-                  {tourStep === 0 ? t.tourStart : tourStep === last ? t.tourFinish : t.tourNext}
-                </button>
-              </div>
-            </div>
-          );
+        {captureModalOpen && (() => {
+          type Field = "offsetX" | "offsetY" | "width" | "height" | "groundOffsetX" | "groundOffsetY" | "groundWidth" | "groundHeight";
+          type Action = { kind: "region"; key: Field; value: number } | { kind: "anchor"; value: "center" | "cursor" } | { kind: "close" | "reset_primary" | "reset_ground" | "auto_scale" };
+          const slider = (key: Field, min: number, max: number) => ({ key, label: t[key], min, max, value: region[key] });
+          return <WasmPanel name="capture" data={{
+            t: panelStrings(t, ["capture", "previewAnchor", "legend", "groundCapture", "autoScale"], ["opacityClickHint", "reset"]),
+            anchor: previewAnchorMode,
+            primary: [
+              slider("offsetX", -sliderBounds.offsetMaxX, sliderBounds.offsetMaxX),
+              slider("offsetY", -sliderBounds.offsetMaxY, sliderBounds.offsetMaxY),
+              slider("width", 50, sliderBounds.widthMax),
+              slider("height", 20, sliderBounds.heightMax),
+            ],
+            ground: [
+              slider("groundOffsetX", -sliderBounds.offsetMaxX, sliderBounds.offsetMaxX),
+              slider("groundOffsetY", -sliderBounds.offsetMaxY, sliderBounds.offsetMaxY),
+              slider("groundWidth", 50, sliderBounds.widthMax),
+              slider("groundHeight", 20, sliderBounds.heightMax),
+            ],
+          }} onAction={async (action: Action) => {
+            switch (action.kind) {
+              case "close":
+                setCaptureModalOpen(false);
+                break;
+              case "anchor":
+                setPreviewAnchorMode(action.value);
+                localStorage.setItem(PREVIEW_ANCHOR_KEY, action.value);
+                break;
+              case "region":
+                updateRegion(action.key, action.value);
+                break;
+              case "reset_primary":
+                await resetCaptureBox("primary");
+                break;
+              case "reset_ground":
+                await resetCaptureBox("ground");
+                break;
+              case "auto_scale": {
+                const scaled = await applyMonitorScaling(true);
+                if (scaled) setRegion(scaled);
+                break;
+              }
+            }
+          }} />;
         })()}
-        {!showSettings && tourStep === null && tourPaused !== null && (
-          <div className="tour tour-resume" role="status">
-            <div className="tour-title">{t.tourResumeTitle}</div>
-            <div className="tour-body">{t.tourResumeBody}</div>
-            <div className="tour-actions">
-              <button
-                className="reset-btn"
-                onClick={() => {
-                  reportEvent("help", "tour:lookup_stop");
-                  setTourPaused(null);
-                }}
-              >
-                {t.tourResumeNo}
-              </button>
-              <button
-                className="reset-btn tour-next"
-                onClick={() => {
-                  reportEvent("help", "tour:resume");
-                  const f2 = TOUR.findIndex((s) => s.id === "f2");
-                  const at = Math.max(tourPaused, f2 + 1);
-                  setTourPaused(null);
-                  tourStepRef.current = at;
-                  setTourStep(at);
-                }}
-              >
-                {t.tourResumeYes}
-              </button>
-            </div>
-          </div>
-        )}
+
+        {!showSettings && (tourStep !== null || tourPaused !== null) && (() => {
+          const step = tourStep === null ? null : TOUR[tourStep];
+          const key = formatHotkeyLabel(hotkey, t);
+          const copy = (part: "T" | "B", id: string) => ((t as Record<string, string>)[`tour${part}_${id}`] ?? "").split("{key}").join(key);
+          return <WasmPanel name="tour" data={{
+            t: panelStrings(t, ["tour"], ["startManual"]),
+            step: step && { index: tourStep, count: TOUR.length, title: copy("T", step.id), body: copy("B", step.id), arrow: step.sel ? Boolean(step.open) : null },
+          }} onAction={(action: "skip" | "previous" | "manual" | "finish" | "next" | "dismiss" | "resume") => {
+            switch (action) {
+              case "skip":
+                if (tourStep !== null) endTour(`skip:${tourStep}`);
+                break;
+              case "previous":
+                if (tourStep !== null) setTourStep(tourStep - 1);
+                break;
+              case "next":
+                if (tourStep !== null) setTourStep(tourStep + 1);
+                break;
+              case "finish":
+                endTour("done");
+                break;
+              case "manual":
+                reportEvent("help", "tour:manual");
+                openGuide(region.lang, "manual/");
+                break;
+              case "dismiss":
+                reportEvent("help", "tour:lookup_stop");
+                setTourPaused(null);
+                break;
+              case "resume": {
+                if (tourPaused === null) break;
+                reportEvent("help", "tour:resume");
+                const at = Math.max(tourPaused, TOUR.findIndex((s) => s.id === "f2") + 1);
+                setTourPaused(null);
+                tourStepRef.current = at;
+                setTourStep(at);
+                break;
+              }
+            }
+          }} />;
+        })()}
         {!showSettings && radarActive && (
           <RadarPanel
             party={party}
@@ -9086,7 +8606,6 @@ function App() {
               </div>
             )}
             {result.item_name && (() => {
-              const trend = trendPct(result.flea_change_48h_pct);
               const slot = fmtSlot(
                 result.flea_price ?? result.trader_price,
                 result.width,
@@ -9312,144 +8831,25 @@ function App() {
                     </div>
                   ) : (
                     <>
-                  <div className="price">
-                    <span className="label">
-                      {t.flea}
-                      {result.flea_min_level != null && !result.no_flea && (() => {
-                        const unlocked = isFleaUnlocked(playerLevel, result.flea_min_level);
-                        const cls = unlocked === true ? " flea-lvl-open" : unlocked === false ? " flea-lvl-locked" : "";
-                        const lvlTitle =
-                          unlocked === true
-                            ? t.fleaUnlockedHint.replace("{me}", String(playerLevel))
-                            : unlocked === false
-                              ? t.fleaLockedHint.replace("{me}", String(playerLevel)).replace("{req}", String(result.flea_min_level))
-                              : t.fleaLevelClickHint;
-                        return (
-                          <button
-                            type="button"
-                            className={`vendor-name flea-lvl-btn${cls}`}
-                            title={lvlTitle}
-                            onClick={() => setLevelEditOpen((o) => !o)}
-                          >
-                            Lv{result.flea_min_level}
-                          </button>
-                        );
-                      })()}
-                      {trend && (
-                        <span
-                          className="trend"
-                          style={{
-                            color:
-                              trend.sign > 0
-                                ? "var(--success-dim)"
-                                : trend.sign < 0
-                                  ? "var(--danger)"
-                                  : "var(--text-disabled)",
-                          }}
-                        >
-                          {" "}
-                          {trend.text}
-                        </span>
-                      )}
-                    </span>
-                    <span className="value">{fmt(result.flea_price)}</span>
-                  </div>
-                  {levelEditOpen && !result.no_flea && result.flea_min_level != null && (
-                    <div className="player-level-inline card-lvl-edit">
-                      <label htmlFor="player-level-card" title={t.playerLevelHint}>{t.playerLevelShort}:</label>
-                      <input
-                        id="player-level-card"
-                        className="player-level-input"
-                        type="number"
-                        min={PLAYER_LEVEL_MIN}
-                        max={PLAYER_LEVEL_MAX}
-                        placeholder="1–79"
-                        autoFocus
-                        value={playerLevelDraft}
-                        onChange={(e) => updatePlayerLevelInput(e.target.value)}
-                        onBlur={commitPlayerLevelBlur}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === "Escape") setLevelEditOpen(false);
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="player-level-ok"
-                        onClick={() => setLevelEditOpen(false)}
-                      >
-                        ✓
-                      </button>
-                    </div>
-                  )}
-                  {sellAdv?.fleaNet != null && (
-                    <div
-                      className="price sub-price"
-                      title={`${t.fleaFee} ${fmt(sellAdv.fee)}${sellAdv.discount > 0 ? ` (−${Math.round(sellAdv.discount * 100)}%)` : ""}
-${t.fleaFeeHint}`}
-                    >
-                      <span className="label">
-                        {t.fleaNet}
-                        {/* 좁은 카드(ru)에서 두 줄로 꺾여 금액만 — '수수료'·할인율은 마우스를 올리면 */}
-                        <span className="vendor-name"> (−{fmt(sellAdv.fee)})</span>
-                      </span>
-                      <span className="value sub-value">{fmt(sellAdv.fleaNet)}</span>
-                    </div>
-                  )}
-                  {region.show24hRange &&
-                    (result.flea_low_24h != null ||
-                      result.flea_high_24h != null) && (
-                      <div className="price sub-price">
-                        <span className="label">{t.fleaRange24}</span>
-                        <span className="value sub-value">
-                          {fmt(result.flea_low_24h)} ~{" "}
-                          {fmt(result.flea_high_24h)}
-                        </span>
-                      </div>
-                    )}
-                  {region.showLastTrade && result.flea_last_low != null && (
-                    <div
-                      className={
-                        region.highlightLastTrade ? "price" : "price sub-price"
-                      }
-                    >
-                      <span className="label">
-                        {t.fleaLastLow}
-                        {result.flea_last_offer_count != null && (
-                          <span className="vendor-name">
-                            {" "}
-                            ({result.flea_last_offer_count}{t.fleaOffersUnit})
-                          </span>
-                        )}
-                      </span>
-                      <span
-                        className={
-                          region.highlightLastTrade
-                            ? "value"
-                            : "value sub-value"
-                        }
-                      >
-                        {fmt(result.flea_last_low)}
-                      </span>
-                    </div>
-                  )}
-                  <div className="price">
-                    <span className="label">
-                      {t.trader}
-                      {bestTraderName && (
-                        <span className="vendor-name"> ({bestTraderName})</span>
-                      )}
-                    </span>
-                    <span className="value">{fmt(result.trader_price)}</span>
-                  </div>
-                  {sellAdv?.keep && (
-                    <div className="sell-advice sell-advice-keep">
-                      {sellAdv.keep.kind === "quest"
-                        ? (sellAdv.keep.started ? t.sellKeepQuestStarted : t.sellKeepQuest).replace("{name}", sellAdv.keep.name) + (sellAdv.keep.fir ? " · " + t.sellFir : "")
-                        : sellAdv.keep.kind === "kappa"
-                          ? t.sellKeepKappa.replace("{name}", sellAdv.keep.name)
-                          : ""}
-                    </div>
-                  )}
+                  <WasmPanel
+                    name="prices"
+                    data={{
+                      t: panelStrings(t, ["flea", "sellKeep"], ["trader", "playerLevelHint", "playerLevelShort", "sellFir"]),
+                      flea: result.flea_price, trader: result.trader_price, traderName: bestTraderName,
+                      fleaLevel: result.flea_min_level, playerLevel, levelOpen: levelEditOpen, levelDraft: playerLevelDraft,
+                      levelMin: PLAYER_LEVEL_MIN, levelMax: PLAYER_LEVEL_MAX, noFlea: !!result.no_flea,
+                      pct: result.flea_change_48h_pct, advice: sellAdv,
+                      showRange: !!region.show24hRange, low: result.flea_low_24h, high: result.flea_high_24h,
+                      showLast: !!region.showLastTrade, highlightLast: !!region.highlightLastTrade,
+                      last: result.flea_last_low, offers: result.flea_last_offer_count,
+                    }}
+                    onAction={(event: { kind: "update_level"; value: string } | { kind: "toggle_level" | "close_level" | "commit_level" }) => {
+                      if (event.kind === "update_level") updatePlayerLevelInput(event.value);
+                      else if (event.kind === "toggle_level") setLevelEditOpen((open) => !open);
+                      else if (event.kind === "close_level") setLevelEditOpen(false);
+                      else commitPlayerLevelBlur();
+                    }}
+                  />
                     </>
                   )}
                   {region.showBuyFor &&
@@ -9830,61 +9230,10 @@ ${t.fleaFeeHint}`}
                           <summary>
                             <Icon name="target" /> {t.ammoCompare} · {display} ({slot.rounds.length})
                           </summary>
-                          <div className="ammo-matrix">
-                            <div className="ammo-row ammo-row-head">
-                              <span className="ammo-name">{t.ammoName}</span>
-                              <span className="ammo-pen" title={t.ammoPenHint}>{t.ammoColPen}</span>
-                              <span className="ammo-dmg" title={t.ammoDmgHint}>{t.ammoColDmg}</span>
-                              <span className="ammo-ac-head" title={t.ammoAcHint}>{t.ammoColAc}</span>
-                            </div>
-                            {slot.rounds.map((r) => {
-                              const isCurrent = !!(
-                                r.name === result.item_name ||
-                                (packRoundId
-                                  ? r.id === packRoundId
-                                  : packRoundName && r.name === packRoundName)
-                              );
-                              return (
-                                <div
-                                  key={r.id ?? r.name}
-                                  className={`ammo-row${isCurrent ? " ammo-row-current" : ""}`}
-                                >
-                                  <span className="ammo-name" data-fullname={r.name}>{r.short_name}</span>
-                                  <span className="ammo-pen">{r.penetration}</span>
-                                  <span className="ammo-dmg">{r.damage}</span>
-                                  <span className="ammo-ac">
-                                    {[1, 2, 3, 4, 5, 6].map((ac) => {
-                                      // Simple heuristic for the AC cell
-                                      // color: pen >= ac*10 → reliable, pen
-                                      // >= ac*7 → variable, else → unlikely.
-                                      // EFT's real penetration formula is
-                                      // probabilistic by durability — close
-                                      // enough for at-a-glance scanning.
-                                      const cls =
-                                        r.penetration >= ac * 10
-                                          ? "ac-pass"
-                                          : r.penetration >= ac * 7
-                                            ? "ac-mid"
-                                            : "ac-fail";
-                                      return (
-                                        <span
-                                          key={ac}
-                                          className={`ac-cell ${cls}`}
-                                          title={`AC${ac}`}
-                                        >
-                                          {cls === "ac-pass"
-                                            ? "●"
-                                            : cls === "ac-mid"
-                                              ? "◐"
-                                              : "○"}
-                                        </span>
-                                      );
-                                    })}
-                                  </span>
-                                </div>
-                              );
-                            })}
-                          </div>
+                          <WasmPanel
+                            name="ammo-matrix"
+                            data={{ t: panelStrings(t, ["ammo"]), rounds: slot.rounds, itemName: result.item_name ?? null, packRoundId, packRoundName }}
+                          />
                         </details>
                       );
                     })()}

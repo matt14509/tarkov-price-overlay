@@ -12,6 +12,7 @@ import type { RadarState, RadarTarget } from "./Radar";
 import type { Friend } from "./party";
 import { Icon } from "./Icon";
 import { stat } from "./statBus";
+import { WasmPanel } from "./WasmPanel";
 
 // 11-22 지도 글자 크기 배율(%) — 피드백 #65-1 '4K 모니터에서 지도 글자가 너무 작다'. 이름표·지역명·파티원 이름에만 곱한다(점·아이콘은 그대로).
 // 본 창·미니맵 창이 같은 값을 쓰도록 localStorage 에 두고, 다른 창은 storage 이벤트, 같은 창은 아래 이벤트로 바로 따라온다.
@@ -123,7 +124,6 @@ const SPAN_MIN = 30;
 const SPAN_MAX = 4000;
 const FLOOR_M = 5; // 층 구역이 다르고 높이 차도 이보다 크면 다른 층으로 보고 흐리게
 const DIM = 0.45;
-const Q_OTHER_FLOOR = 0.3; // 11-06 보고 있는 층이 아닌 퀘스트 — 많이 흐리게 + 층 이름
 export const SCAV_COLOR = extractFactionTheme("scav").badge;
 
 type Pt = [number, number, number]; // x, y, z
@@ -1354,15 +1354,33 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     return <image href={href} width={mx.W} height={mx.H} preserveAspectRatio="none" transform={`matrix(${mx.matrix})`} opacity={0.9 * mapAlpha} style={{ pointerEvents: "none" }} />;
   })();
   const scaleM = v ? [10, 25, 50, 100, 200, 500].find((m) => m * v.s >= 40) ?? 1000 : 0;
-  const chip = (on: boolean, k: string, text: string, onClick: () => void) => (
-    <button type="button" className={`radar-chip${on ? " on" : ""}`} aria-pressed={on} onClick={() => {
-      stat(k === "mine" ? "mxt" : "mly");
-      if (!on && CHIP_STAT[k]) stat(CHIP_STAT[k]); // 11-20 하루 요약: 칩별로 켤 때만(끌 때는 안 셈)
-      onClick();
-    }} data-chip={k}>
-      <span className={`radar-sw ${k}`} /> {text}
-    </button>
-  );
+  const chip = (on: boolean, id: string, name: string, toggle: () => void, visible = true) => ({ id, name, on, toggle, visible });
+  const mapChips = [
+    chip(layers.pmc, "pmc", t.radarLayerPmc, () => onToggleLayer("pmc")),
+    chip(showScav, "scav", t.radarLayerScav, () => onToggleScav(!showScav)),
+    chip(myExitsOnly, "mine", t.radarMyExits.replace("{n}", String(mine?.size ?? 0)), toggleMyExits, !!mine),
+    chip(layers.transits, "transit", t.radarLayerTransits, () => onToggleLayer("transits")),
+    chip(layers.btr, "btr", t.radarLayerBtr, () => onToggleLayer("btr"), (doc?.btr?.length ?? 0) > 0),
+    chip(layers.quests, "quest", t.radarLayerQuests, () => onToggleLayer("quests")),
+    chip(layers.qarrows, "qarrow", t.radarLayerQuestArrows, () => onToggleLayer("qarrows")),
+    chip(layers.hazards, "hazard", t.radarLayerHazards, () => onToggleLayer("hazards")),
+    chip(layers.spawns, "spawn", t.radarLayerSpawns, () => onToggleLayer("spawns")),
+    chip(layers.pmcSpawns, "pmcspn", t.radarLayerPmcSpawns, () => onToggleLayer("pmcSpawns"), pmcSpawns.length > 0),
+    chip(layers.pmcThreat, "pmcthreat", t.radarLayerPmcThreat, () => onToggleLayer("pmcThreat"), pmcSpawns.length > 0),
+    chip(layers.cult, "cult", t.radarLayerCult, () => onToggleLayer("cult"), (doc?.cultists?.length ?? 0) > 0),
+    chip(layers.locks, "lock", t.radarLayerLocks, () => onToggleLayer("locks")),
+    chip(myKeysOnly, "mykeys", t.radarMyKeysOnly.replace("{n}", String(myKeys.length)), () => setMyKeysOnly((on) => !on), layers.locks && myKeys.length > 0),
+    chip(layers.trail, "trail", t.radarLayerTrail, () => onToggleLayer("trail"), trailMemo.pts.length > 1),
+    chip(layers.names, "names", t.radarLayerNames, () => onToggleLayer("names"), (doc?.zones?.length ?? 0) > 0 || (!!slug && (myLabels[slug]?.length ?? 0) > 0)),
+    chip(showImg, "img", t.radarLayerImg, toggleImg, !!doc?.img),
+  ].filter((entry) => entry.visible);
+  const toggleChip = (id: string) => {
+    const option = mapChips.find((entry) => entry.id === id);
+    if (!option) return;
+    stat(id === "mine" ? "mxt" : "mly");
+    if (!option.on && CHIP_STAT[id]) stat(CHIP_STAT[id]);
+    option.toggle();
+  };
 
   const questPickName = (q: RadarTarget, other: boolean, qf: string | null) =>
     `${q.name}${q.stale ? ` (${t.radarStoryStale})` : ""}${other ? " · " + floorName(qf) : ""}${q.objective ? " · " + q.objective : ""}${q.cand ? " · " + t.radarCand.replace("{n}", String(q.cand)) : ""}${q.keys?.length ? " · 🔑 " + q.keys.join(", ") : ""}`;
@@ -1852,124 +1870,45 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
                   </g>
                 );
               })}
-            {layers.quests &&
-              questTargets.map((q, i) => {
-                const s = toScreen(q.x!, q.z!);
-                const other = qOtherFloor(q);
-                const qf = other ? qFloorOf(q) : null;
-                return (
-                  <g
-                    key={`q${i}`}
-                    onClick={() => {
-                      if (other) setFloor(qf ?? "base"); // 다른 층 퀘스트를 누르면 그 층 지도로
-                      pick({ name: questPickName(q, other, qf), p: [q.x!, q.y ?? myY, q.z!], questId: questArrowId(q) });
-                    }}
-                  >
-                    {/* 11-25 stale = 스토리 지금 단계의 목표 자료가 없어 앞 단계 목표를 낸 것 → 흐리게 */}
-                    <g opacity={(other ? Q_OTHER_FLOOR : 1) * (q.stale ? 0.5 : 1)}>
-                      <circle cx={s.x} cy={s.y} r={9} fill="transparent" />
-                      {/* 12-04 후보가 여러 곳인 퀘스트 아이템: 가장 가까운 곳은 꽉 찬 점 + 이름표, 나머지 후보는 속 빈 작은 점 */}
-                      {q.alt ? (
-                        <circle cx={s.x} cy={s.y} r={4} fill="#000" fillOpacity={0.35} stroke="#f0c040" strokeWidth={1.8} />
-                      ) : (
-                        <circle cx={s.x} cy={s.y} r={5} fill={q.story ? "#d6a6ff" : "#f0c040"} stroke="#000" strokeWidth={0.8} />
-                      )}
-                      {label(`q${i}`)}
-                    </g>
-                    {/* 층 이름은 흐리지 않는다 — 점은 흐려도 '어느 층인지'는 읽혀야 한다 */}
-                    {other && (
-                      <text x={s.x + 7} y={s.y - 5} className="radar-qfloor">
-                        {floorName(qf)}
-                      </text>
-                    )}
-                  </g>
-                );
-              })}
-            {friends?.map((f) => {
-              if (f.x == null || f.z == null || f.at == null) return null;
-              const fx = f.x, fz = f.z;
-              const age = nowMs - f.at;
-              if (age > FRIEND_HIDE_MS) return null;
-              const s = toScreen(f.x, f.z);
-              // 친구 yaw 는 라디안(방위, 내 heading 과 같은 기준) → 내 화살표와 같은 식으로 화면 각 = 방위 − eff
-              const h = f.yaw == null ? null : (f.yaw * 180) / Math.PI - eff;
-              const flash = f.rx != null && nowMs - f.rx < FRIEND_FLASH_MS;
-              return (
-                <g key={`fr-${f.mid}`} className={`radar-friend${flash ? " flash" : ""}`} opacity={age > FRIEND_DIM_MS ? 0.4 : 1} onClick={() => pick({ name: `${f.name} · ${friendAgo(age, t)}`, p: [fx, myY, fz] })}>
-                  <circle cx={s.x} cy={s.y} r={12} fill="transparent" />
-                  {h != null && <path d={`M ${s.x} ${s.y - 11} L ${s.x + 4.5} ${s.y - 4} L ${s.x - 4.5} ${s.y - 4} Z`} fill={f.color} stroke="#000" strokeWidth={0.8} transform={`rotate(${h} ${s.x} ${s.y})`} />}
-                  <circle cx={s.x} cy={s.y} r={5.5} fill={f.color} stroke="#000" strokeWidth={1.2} className="radar-friend-dot" />
-                  <text x={s.x + 8} y={s.y + 3.5} className="radar-friendlabel" style={{ fill: f.color }}>
-                    {f.name} · {friendAgo(age, t)}
-                  </text>
-                </g>
-              );
-            })}
-            {me && layers.qarrows && arrowTargets.length > 0 && (() => {
-              const s = toScreen(me.x, me.z);
-              const k = bigMe ? 1.25 : 1;
-              const baseR = 24 * k;
-              const arrows = computeQuestArrows({
-                me,
-                quests: arrowTargets.map((q) => {
-                  const other = qOtherFloor(q);
-                  const qf = other ? qFloorOf(q) : null;
+            {(() => {
+              const quests = layers.quests ? questTargets.map((quest, index) => {
+                const other = qOtherFloor(quest);
+                const floor = other ? qFloorOf(quest) : null;
+                return {
+                  ...toScreen(quest.x!, quest.z!), story: Boolean(quest.story), alternative: Boolean(quest.alt), stale: Boolean(quest.stale),
+                  floor: other ? floorName(floor) : null, label: labels.get(`q${index}`),
+                  target: { name: questPickName(quest, other, floor), p: [quest.x!, quest.y ?? myY, quest.z!], questId: questArrowId(quest), floor: other ? floor ?? "base" : null },
+                };
+              }) : [];
+              const players = friends?.flatMap((friend) => {
+                if (friend.x == null || friend.z == null || friend.at == null) return [];
+                const age = nowMs - friend.at;
+                if (age > FRIEND_HIDE_MS) return [];
+                const name = `${friend.name} · ${friendAgo(age, t)}`;
+                return [{
+                  ...toScreen(friend.x, friend.z), mid: friend.mid, color: friend.color, faded: age > FRIEND_DIM_MS,
+                  heading: friend.yaw == null ? null : (friend.yaw * 180) / Math.PI - eff,
+                  flash: friend.rx != null && nowMs - friend.rx < FRIEND_FLASH_MS,
+                  target: { name, p: [friend.x, myY, friend.z] },
+                }];
+              }) ?? [];
+              const arrowRadius = 24 * (bigMe ? 1.25 : 1);
+              const arrows = me && layers.qarrows && arrowTargets.length ? computeQuestArrows({
+                me, toScreen, baseRadius: arrowRadius,
+                quests: arrowTargets.map((quest) => {
+                  const other = qOtherFloor(quest);
                   return {
-                    questId: questArrowId(q),
-                    name: q.name,
-                    x: q.x!,
-                    y: q.y,
-                    z: q.z!,
-                    story: q.story,
-                    otherFloor: other,
-                    pickName: questPickName(q, other, qf),
+                    questId: questArrowId(quest), name: quest.name, x: quest.x!, y: quest.y, z: quest.z!, story: quest.story,
+                    otherFloor: other, pickName: questPickName(quest, other, other ? qFloorOf(quest) : null),
                   };
                 }),
-                toScreen,
-                baseRadius: baseR,
-              });
-              if (!arrows.length) return null;
-              return (
-                <g>
-                  <circle cx={s.x} cy={s.y} r={baseR} fill="none" stroke="rgba(240,192,64,0.22)" strokeWidth={0.8} strokeDasharray="2 3" style={{ pointerEvents: "none" }} />
-                  {arrows.map((a) => {
-                    const y = s.y - a.radius;
-                    return (
-                      <g
-                        key={a.key}
-                        className="radar-qarrow"
-                        opacity={a.otherFloor ? 0.55 : 0.95}
-                        transform={`rotate(${a.angleDeg.toFixed(1)} ${s.x} ${s.y})`}
-                        onClick={() => pick({ name: a.pickName, p: a.p, questId: a.questId })}
-                      >
-                        <circle cx={s.x} cy={y} r={7} fill="transparent" />
-                        <path
-                          d={`M ${s.x} ${y - 5.5} L ${s.x + 4.2} ${y + 3} L ${s.x} ${y + 0.8} L ${s.x - 4.2} ${y + 3} Z`}
-                          fill={a.story ? "#d6a6ff" : "#f0c040"}
-                          stroke="#000"
-                          strokeWidth={0.9}
-                          strokeLinejoin="round"
-                        />
-                      </g>
-                    );
-                  })}
-                </g>
-              );
-            })()}
-            {me && (() => {
-              const s = toScreen(me.x, me.z);
-              const h = heading == null ? null : heading - eff;
-              const k = bigMe ? 1.4 : 1; // 11-04 인게임: 1.5배 + 초록 원은 너무 커서 주변을 가림 → 면적 2배쯤(1.4배), 원 없음
-              const cls = `radar-me${bigMe ? " big" : ""}`;
-              return (
-                <g>
-                  {h == null ? (
-                    <circle cx={s.x} cy={s.y} r={6 * k} className={cls} />
-                  ) : (
-                    <path d={`M ${s.x} ${s.y - 12 * k} L ${s.x + 8 * k} ${s.y + 8 * k} L ${s.x} ${s.y + 4 * k} L ${s.x - 8 * k} ${s.y + 8 * k} Z`} className={cls} transform={`rotate(${h} ${s.x} ${s.y})`} />
-                  )}
-                </g>
-              );
+              }).map((arrow) => ({ ...arrow, target: { p: arrow.p, name: arrow.pickName, questId: arrow.questId } })) : [];
+              return <WasmPanel svg name="map-markers" data={{
+                quests, friends: players, player: me ? { ...toScreen(me.x, me.z), heading: heading == null ? null : heading - eff, big: Boolean(bigMe), arrowRadius, arrows } : null,
+              }} onAction={(event: { name: string; p: Pt; questId: string | null; floor: string | null }) => {
+                if (event.floor !== null) setFloor(event.floor);
+                pick({ name: event.name, p: event.p, questId: event.questId ?? undefined });
+              }} />;
             })()}
           </svg>
         )}
@@ -2090,52 +2029,15 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
         </div>
       )}
       {!mini && !hideBottom && arrowPickOpen && layers.qarrows && arrowQuestsAll.length > 0 && onToggleArrowFocus && (
-        <div className="radar-arrowpick">
-          <div className="radar-arrowpick-head">
-            <span>{t.radarArrowPickHint}</span>
-            {arrowFocusSet.size > 0 && onClearArrowFocus && (
-              <button type="button" className="radar-link" onClick={onClearArrowFocus}>
-                {t.radarArrowReset}
-              </button>
-            )}
-          </div>
-          <div className="radar-arrowpick-list">
-            {arrowQuestsAll.map((q) => {
-              const checked = arrowFocusSet.has(q.id);
-              return (
-                <label key={q.id} className={`radar-arrowpick-opt${checked ? " on" : ""}`}>
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => onToggleArrowFocus(q.id)}
-                  />
-                  <span>{q.name}</span>
-                </label>
-              );
-            })}
-          </div>
-        </div>
+        <WasmPanel name="arrow-picker" data={{ hint: t.radarArrowPickHint, reset: arrowFocusSet.size > 0 && onClearArrowFocus ? t.radarArrowReset : null, choices: arrowQuestsAll, focused: [...arrowFocusSet] }}
+          onAction={(id: string | null) => { if (id === null) onClearArrowFocus?.(); else onToggleArrowFocus(id); }} />
       )}
-      {!mini && !hideBottom && <div className="radar-layers">
-        {data.raid_side && <span className="radar-kind" title={t.radarSideHint}>{data.raid_side === "scav" ? t.radarSideScav : t.radarSidePmc}</span>}
-        {chip(layers.pmc, "pmc", t.radarLayerPmc, () => onToggleLayer("pmc"))}
-        {chip(showScav, "scav", t.radarLayerScav, () => onToggleScav(!showScav))}
-        {mine && chip(myExitsOnly, "mine", t.radarMyExits.replace("{n}", String(mine.size)), toggleMyExits)}
-        {chip(layers.transits, "transit", t.radarLayerTransits, () => onToggleLayer("transits"))}
-        {(doc?.btr?.length ?? 0) > 0 && chip(layers.btr, "btr", t.radarLayerBtr, () => onToggleLayer("btr"))}
-        {chip(layers.quests, "quest", t.radarLayerQuests, () => onToggleLayer("quests"))}
-        {chip(layers.qarrows, "qarrow", t.radarLayerQuestArrows, () => onToggleLayer("qarrows"))}
-        {chip(layers.hazards, "hazard", t.radarLayerHazards, () => onToggleLayer("hazards"))}
-        {chip(layers.spawns, "spawn", t.radarLayerSpawns, () => onToggleLayer("spawns"))}
-        {pmcSpawns.length > 0 && chip(layers.pmcSpawns, "pmcspn", t.radarLayerPmcSpawns, () => onToggleLayer("pmcSpawns"))}
-        {pmcSpawns.length > 0 && chip(layers.pmcThreat, "pmcthreat", t.radarLayerPmcThreat, () => onToggleLayer("pmcThreat"))}
-        {(doc?.cultists?.length ?? 0) > 0 && chip(layers.cult, "cult", t.radarLayerCult, () => onToggleLayer("cult"))}
-        {chip(layers.locks, "lock", t.radarLayerLocks, () => onToggleLayer("locks"))}
-        {layers.locks && myKeys.length > 0 && chip(myKeysOnly, "mykeys", t.radarMyKeysOnly.replace("{n}", String(myKeys.length)), () => setMyKeysOnly((o) => !o))}
-        {trailMemo.pts.length > 1 && chip(layers.trail, "trail", t.radarLayerTrail, () => onToggleLayer("trail"))}
-        {((doc?.zones?.length ?? 0) > 0 || (slug && (myLabels[slug]?.length ?? 0) > 0)) && chip(layers.names, "names", t.radarLayerNames, () => onToggleLayer("names"))}
-        {doc?.img && chip(showImg, "img", t.radarLayerImg, toggleImg)}
-      </div>}
+      {!mini && !hideBottom && (
+        <WasmPanel name="map-chips" data={{
+          heading: data.raid_side ? (data.raid_side === "scav" ? t.radarSideScav : t.radarSidePmc) : null,
+          hint: t.radarSideHint, floors: false, chips: mapChips.map(({ id, name, on }) => ({ id, name, on })),
+        }} onAction={toggleChip} />
+      )}
       {LOOT_ON && !mini && !hideBottom && ((doc?.loot?.length ?? 0) > 0 || (doc?.loose?.length ?? 0) > 0) && (() => {
         const lootRows = doc?.loot ?? [];
         const looseRows = doc?.loose ?? [];
@@ -2381,16 +2283,10 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
         </div>
       )}
       {!mini && !hideBottom && doc?.img && showImg && doc.img.layers.length > 0 && (
-        <div className="radar-layers radar-floors">
-          <span className="radar-kind">{t.radarFloor}</span>
-          <button type="button" className={`radar-chip${floor === "auto" ? " on" : ""}`} aria-pressed={floor === "auto"} onClick={() => pickFloorChip("auto")}>
-            {t.radarFloorAuto}{floor === "auto" ? ` · ${floorName(floorAuto)}` : ""}
-          </button>
-          <button type="button" className={`radar-chip${floor === "base" ? " on" : ""}`} aria-pressed={floor === "base"} onClick={() => pickFloorChip("base")}>{t.radarFloorBase}</button>
-          {doc.img.layers.map((l) => (
-            <button key={l.g} type="button" className={`radar-chip${floor === l.g ? " on" : ""}`} aria-pressed={floor === l.g} onClick={() => pickFloorChip(l.g)}>{floorName(l.g)}</button>
-          ))}
-        </div>
+        <WasmPanel name="map-chips" data={{
+          heading: t.radarFloor, floors: true,
+          chips: [{ id: "auto", name: t.radarFloorAuto + (floor === "auto" ? ` · ${floorName(floorAuto)}` : ""), on: floor === "auto" }, { id: "base", name: t.radarFloorBase, on: floor === "base" }, ...doc.img.layers.map(({ g }) => ({ id: g, name: floorName(g), on: floor === g }))],
+        }} onAction={pickFloorChip} />
       )}
       {!hideBottom && selInfo}
       {labelMode && !mini && !hideBottom && slug && (
