@@ -5,6 +5,16 @@ use crate::map_scene::MapLabel;
 use crate::panels::{emit, Props};
 
 #[derive(Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Document {
+    index: usize,
+    x: f64,
+    y: f64,
+    other_floor: bool,
+    target: Pick,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
 struct Quest {
     x: f64,
     y: f64,
@@ -52,6 +62,8 @@ struct Player {
 
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct Markers {
+    #[serde(default)]
+    documents: Vec<Document>,
     quests: Vec<Quest>,
     friends: Vec<Friend>,
     player: Option<Player>,
@@ -64,6 +76,8 @@ struct Pick {
     p: [f64; 3],
     quest_id: Option<String>,
     floor: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    document: bool,
 }
 
 fn quest_color(story: bool) -> &'static str {
@@ -79,6 +93,14 @@ pub fn MapMarkers(props: &Props<Markers>) -> Html {
     };
     html! {
         <>
+            {for props.data.documents.iter().map(|document| html! {
+                <g key={format!("doc{}", document.index)} class="radar-document" transform={format!("translate({} {})", document.x, document.y)} opacity={if document.other_floor { "0.35" } else { "1" }} onclick={pick(&document.target)}>
+                    <title>{ &document.target.name }</title>
+                    <circle r="8" fill="transparent" />
+                    <path d="M-4.5-6 H1 L4.5-2.5 V6 H-4.5 Z" class="radar-document-sheet" />
+                    <path d="M1-6 V-2.5 H4.5 M-2 0 H2 M-2 2.5 H2" class="radar-document-lines" />
+                </g>
+            })}
             {for props.data.quests.iter().enumerate().map(|(index, quest)| html! {
                 <g key={format!("q{index}")} onclick={pick(&quest.target)}>
                     <g opacity={((if quest.floor.is_some() { 0.3 } else { 1.0 }) * (if quest.stale { 0.5 } else { 1.0 })).to_string()}>

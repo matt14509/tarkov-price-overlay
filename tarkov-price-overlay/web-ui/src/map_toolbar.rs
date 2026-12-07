@@ -121,6 +121,8 @@ pub struct Selection {
     english: Option<String>,
     position: Position,
     player: Option<Position>,
+    #[serde(default)]
+    flat: bool,
     switches: Vec<String>,
     remove_label: Option<usize>,
     arrow: Option<Arrow>,
@@ -172,14 +174,16 @@ pub fn MapSelection(props: &Props<Selection>) -> Html {
             }
             if let Some([x, y, z]) = props.data.player {
                 { format!(" · {}m", (props.data.position[0] - x).hypot(props.data.position[2] - z).round()) }
-                {{
-                    let height = props.data.position[1] - y;
-                    if height.abs() >= 2.5 {
-                        format!(" · {}{}m", if height > 0.0 { "▲" } else { "▼" }, height.abs().round())
-                    } else {
-                        String::new()
-                    }
-                }}
+                if !props.data.flat {
+                    {{
+                        let height = props.data.position[1] - y;
+                        if height.abs() >= 2.5 {
+                            format!(" · {}{}m", if height > 0.0 { "▲" } else { "▼" }, height.abs().round())
+                        } else {
+                            String::new()
+                        }
+                    }}
+                }
             }
             if let Some(index) = props.data.remove_label {
                 <button type="button" class="radar-planadd" onclick={click(SelectionAction::RemoveLabel { index })}>{ label(t, "radarLabelDel") }</button>

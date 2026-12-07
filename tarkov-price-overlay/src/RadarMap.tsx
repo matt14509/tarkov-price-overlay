@@ -12,6 +12,7 @@ import type { RadarState, RadarTarget } from "./Radar";
 import type { Friend } from "./party";
 import { stat } from "./statBus";
 import { loadWebUi, panelStrings, WasmPanel } from "./WasmPanel";
+import { battlePassDocumentsForMap } from "./battlePassDocuments";
 
 // 11-22 지도 글자 크기 배율(%) — 피드백 #65-1 '4K 모니터에서 지도 글자가 너무 작다'. 이름표·지역명·파티원 이름에만 곱한다(점·아이콘은 그대로).
 // 본 창·미니맵 창이 같은 값을 쓰도록 localStorage 에 두고, 다른 창은 storage 이벤트, 같은 창은 아래 이벤트로 바로 따라온다.
@@ -126,6 +127,7 @@ const DIM = 0.45;
 export const SCAV_COLOR = extractFactionTheme("scav").badge;
 
 type Pt = [number, number, number]; // x, y, z
+type MapSelection = { name: string; en?: string; p: Pt; keyId?: string; questId?: string; labelIdx?: number; sw?: SwitchStep[]; document?: boolean };
 export type SwitchStep = { id: string; kind: string; p: Pt }; // kind = lever·power·button·console·urinal·pump
 export type MapDoc = {
   slug: string;
@@ -159,8 +161,8 @@ export type MapDoc = {
 
 // poly = 사용자가 찍은 점을 그대로 이은 다각형(없으면 점 둘레를 감싼 윤곽) · round = 그 다각형 모서리 둥글기(m) · at = 아이콘 자리(없으면 점들의 가운데) — data/boss_user.json
 type BossZone = { name: string; pts: [number, number][]; bosses: { name: string; chance: number }[]; anywhere?: boolean; main?: boolean; poly?: boolean; round?: number; at?: [number, number]; note?: string; floor?: string }; // floor = 이 구역이 있는 층(그림 층 id, "base" = 지상) — 다른 층을 볼 땐 흐리게(12-05 리저브 벙커 글루하) // note "night" = 야간 맵에서만 나옴(12-05 낮 공장의 광신도)
-export type Layers = { pmc: boolean; transits: boolean; quests: boolean; qarrows: boolean; hazards: boolean; spawns: boolean; pmcSpawns: boolean; pmcThreat: boolean; cult: boolean; locks: boolean; trail: boolean; names: boolean; btr: boolean }; // 스캐브 탈출구는 showScav 로 켜고 끈다. 상태는 RadarPanel 이 갖고(목록·지도가 같은 필터) 여기엔 props 로 온다
-export const DEFAULT_LAYERS: Layers = { pmc: true, transits: true, quests: true, qarrows: true, hazards: true, spawns: false, pmcSpawns: true, pmcThreat: true, cult: false, locks: false, trail: true, names: true, btr: false }; // 추가 3종(where am I 벤치마킹 10-28)은 기본 끔
+export type Layers = { pmc: boolean; transits: boolean; quests: boolean; documents: boolean; qarrows: boolean; hazards: boolean; spawns: boolean; pmcSpawns: boolean; pmcThreat: boolean; cult: boolean; locks: boolean; trail: boolean; names: boolean; btr: boolean }; // 스캐브 탈출구는 showScav 로 켜고 끈다. 상태는 RadarPanel 이 갖고(목록·지도가 같은 필터) 여기엔 props 로 온다
+export const DEFAULT_LAYERS: Layers = { pmc: true, transits: true, quests: true, documents: false, qarrows: true, hazards: true, spawns: false, pmcSpawns: true, pmcThreat: true, cult: false, locks: false, trail: true, names: true, btr: false }; // 추가 3종(where am I 벤치마킹 10-28)은 기본 끔
 
 type Strings = { [k: string]: string };
 type Props = {
@@ -442,6 +444,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     return () => window.clearInterval(iv);
   }, [hasFriends, liveThreatWindow]);
   const slug = data.map?.id ?? null;
+  const documentSpawns = battlePassDocumentsForMap(slug);
   const { doc, err } = useMapDoc(slug, lang, data.quest_mode ?? data.setting_mode ?? "regular");
   const pmcSpawns = useMemo(() => clusterPmcSpawns(doc?.spawns), [doc?.spawns]);
   const [findOpen, setFindOpen] = useState(false);
@@ -698,7 +701,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
   const [view, setView] = useState<{ cx: number; cz: number; s: number } | null>(null);
   // en = 탈출구의 게임 표기(영어) — 표시 이름이 한국어로 바뀐 것만(12-01, 게임 한국어판은 탈출구 이름을 영어로 보여 줌)
   const [arrowPickOpen, setArrowPickOpen] = useState(false);
-  const [sel, setSel] = useState<{ name: string; en?: string; p: Pt; keyId?: string; questId?: string; labelIdx?: number; sw?: SwitchStep[] } | null>(null);
+  const [sel, setSel] = useState<MapSelection | null>(null);
   const dragRef = useRef<{ x: number; y: number; cx: number; cz: number; moved: boolean } | null>(null);
   const movedRef = useRef(false); // 끌고 난 뒤 따라오는 click 은 선택으로 치지 않는다
   const [dragging, setDragging] = useState(false);
@@ -918,7 +921,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     const spanM = Math.max(x1 - x0, z1 - z0, 80) * 1.35;
     setView({ cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, s: Math.min(box.w, box.h) / spanM });
   };
-  const pick = (s: { name: string; en?: string; p: Pt; keyId?: string; questId?: string; labelIdx?: number; sw?: SwitchStep[] } | null) => {
+  const pick = (s: MapSelection | null) => {
     if (movedRef.current) return; // 끌기 끝의 click
     setSel(s);
     // 레버·전원 탈출구를 누르면 탈출구와 스위치가 한 화면에 들어오게(세관 ZB-1013 의 레버는 150m 넘게 떨어져 있다)
@@ -1256,6 +1259,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     chip(layers.transits, "transit", t.radarLayerTransits, () => onToggleLayer("transits")),
     chip(layers.btr, "btr", t.radarLayerBtr, () => onToggleLayer("btr"), (doc?.btr?.length ?? 0) > 0),
     chip(layers.quests, "quest", t.radarLayerQuests, () => onToggleLayer("quests")),
+    chip(layers.documents, "document", `${t.radarLayerDocuments} · Kord Breach`, () => onToggleLayer("documents"), documentSpawns.length > 0),
     chip(layers.qarrows, "qarrow", t.radarLayerQuestArrows, () => onToggleLayer("qarrows")),
     chip(layers.hazards, "hazard", t.radarLayerHazards, () => onToggleLayer("hazards")),
     chip(layers.spawns, "spawn", t.radarLayerSpawns, () => onToggleLayer("spawns")),
@@ -1273,6 +1277,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     if (!option) return;
     stat(id === "mine" ? "mxt" : "mly");
     if (!option.on && CHIP_STAT[id]) stat(CHIP_STAT[id]);
+    if (id === "document" && option.on && sel?.document) setSel(null);
     option.toggle();
   };
 
@@ -1293,14 +1298,14 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
   const questPickName = (q: RadarTarget, other: boolean, qf: string | null) =>
     `${q.name}${q.stale ? ` (${t.radarStoryStale})` : ""}${other ? " · " + floorName(qf) : ""}${q.objective ? " · " + q.objective : ""}${q.cand ? " · " + t.radarCand.replace("{n}", String(q.cand)) : ""}${q.keys?.length ? " · 🔑 " + q.keys.join(", ") : ""}`;
   type SelectionAction = { kind: "remove_label"; index: number } | { kind: "arrow" | "key"; id: string } | { kind: "add_stop"; p: Pt; name: string };
-  const selInfo = sel && !mini ? <WasmPanel name="map-selection" data={{
+  const selInfo = sel && !mini && (!sel.document || layers.documents) ? <WasmPanel name="map-selection" data={{
     t: panelStrings(t, ["radarArrow", "radarMyKey"], ["radarLabelDel", "radarPlanAdd"]),
     floating: Boolean(hideBottom), name: sel.name, english: sel.en, position: sel.p, player: me ? [me.x, me.y, me.z] : null,
-    switches: sel.sw?.map((step) => swKind(step.kind, t)) ?? [],
+    switches: sel.sw?.map((step) => swKind(step.kind, t)) ?? [], flat: Boolean(sel.document),
     removeLabel: slug ? sel.labelIdx : null,
     arrow: sel.questId && onToggleArrowFocus ? { id: sel.questId, focused: arrowFocusSet.has(sel.questId) } : null,
     key: sel.keyId ? { id: sel.keyId, owned: myKeys.includes(sel.keyId) } : null,
-    addStop: planOpen,
+    addStop: planOpen && !sel.document,
   }} onAction={(event: SelectionAction) => {
     switch (event.kind) {
       case "remove_label":
@@ -1424,6 +1429,11 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
               ] : []) : [],
             }} onAction={selectMapPoint} />
             {(() => {
+              const documents = layers.documents && doc.slug === slug ? documentSpawns.map(([x, z, floor, name], index) => {
+                const hasFloor = floorLayers.length > 0 && (floor === null || floorLayers.some((layer) => layer.g === floor));
+                const other = hasFloor && floor !== viewFloor;
+                return { ...toScreen(x, z), index, otherFloor: other, target: { name: hasFloor ? `${t[name]} · ${floorName(floor)}` : t[name], p: [x, 0, z], floor: other ? floor ?? "base" : null, document: true } };
+              }).sort((a, b) => Number(b.otherFloor) - Number(a.otherFloor)) : [];
               const quests = layers.quests ? questTargets.map((quest, index) => {
                 const other = qOtherFloor(quest);
                 const floor = other ? qFloorOf(quest) : null;
@@ -1457,10 +1467,10 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
                 }),
               }).map((arrow) => ({ ...arrow, target: { p: arrow.p, name: arrow.pickName, questId: arrow.questId } })) : [];
               return <WasmPanel svg name="map-markers" data={{
-                quests, friends: players, player: me ? { ...toScreen(me.x, me.z), heading: heading == null ? null : heading - eff, big: Boolean(bigMe), arrowRadius, arrows } : null,
-              }} onAction={(event: { name: string; p: Pt; questId: string | null; floor: string | null }) => {
+                documents, quests, friends: players, player: me ? { ...toScreen(me.x, me.z), heading: heading == null ? null : heading - eff, big: Boolean(bigMe), arrowRadius, arrows } : null,
+              }} onAction={(event: { name: string; p: Pt; questId: string | null; floor: string | null; document?: boolean }) => {
                 if (event.floor !== null) setFloor(event.floor);
-                pick({ name: event.name, p: event.p, questId: event.questId ?? undefined });
+                pick({ name: event.name, p: event.p, questId: event.questId ?? undefined, document: event.document });
               }} />;
             })()}
           </svg>

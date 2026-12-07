@@ -34,6 +34,7 @@
 | 지도: 탈출 조건 문구 | `extract_conditions.py` — 사실 자료(FACTS) + 우리 문장 틀(_render), 11-13 위키 문장에서 바꿈 | 코드 | — | 자체 | |
 | 지도: 퀘스트 목표·필요 열쇠 | json tasks·items | 6시간 캐시 | 열쇠만 빠짐 | tarkov.dev | `radar.py` |
 | 지도: 스토리 목표 위치 | `data/story_marks.json` ← szepiz/tarkov-quest-data | 번들(생성 스크립트 없음) | 빈 값 | **CC0** | `radar.py` |
+| 지도: Kord Breach 배틀패스 문서 위치 | [szepiz/tarkov-quest-data](https://szepiz.github.io/tarkov-quest-data/api/firstparty/battlepass.json) 좌표, 문서 이름은 tarkov.dev 로케일 | 번들 | 좌표가 있는 맵에만 표시 | 좌표 **CC0** | `src/battlePassDocuments.ts` |
 | 지도 그림(SVG 10맵) | assets.tarkov.dev `maps/svg/*.svg` | 첫 표시, 7일 캐시 | 오래된 캐시 → 좌표만 | **NC + "치트·부당 이득 도구 사용 금지" 조항**(tarkov-dev-svg-maps) | `radar.py` |
 | 지도 그림(타일: 연구소·미궁·쇄빙선) | assets.tarkov.dev 타일 PNG를 이어 붙임 | 7일 캐시 | 오래된 캐시 | 라이선스 표기 없음(연구소·미궁 © Tarkov.dev, 쇄빙선 © TarkovBOT.eu) | `radar.map_tile_png` |
 | 지도 좌표 변환값 | `data/td_maps.json` ← tarkov-dev `src/data/maps.json` | 번들(`scripts/td_maps.py`) | 그림 없음 | MIT (Copyright (c) 2019 Oskar Risberg, 고지 = THIRD_PARTY_NOTICES.txt) | |

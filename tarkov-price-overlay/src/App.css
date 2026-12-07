@@ -1985,6 +1985,11 @@ html, body, #root {
 .radar-sw.btr { background: #d9a86c; }
 .radar-mapsvg .radar-btrname { fill: #f0cf9c; font-weight: 600; }
 .radar-sw.quest { background: #f0c040; }
+.radar-sw.document { background: #54ddd5; }
+.radar-document { cursor: pointer; }
+.radar-document-sheet, .radar-document-lines { stroke: #11272b; stroke-width: 1; stroke-linejoin: round; }
+.radar-document-sheet { fill: #54ddd5; }
+.radar-document-lines { fill: none; }
 .radar-sw.qarrow { background: linear-gradient(135deg, #f0c040 50%, #d6a6ff 50%); }
 .radar-qarrow { cursor: pointer; }
 .radar-sw.hazard { background: #ff9f1c; }
