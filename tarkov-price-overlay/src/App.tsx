@@ -26,7 +26,7 @@ import { fitWideRect, loadWideMapSide, saveWideMapSide, wideMapOnTop, wideSideCo
 import { CARD_FONT_BUMP_KEY, CARD_FONT_DEFAULT, cardFontOptions, resolveCardFontSize } from "./cardFont";
 import { PLAYER_LEVEL_MAX, PLAYER_LEVEL_MIN, loadPlayerLevel, parsePlayerLevelInput, savePlayerLevel } from "./fleaLevel";
 import { itemPriceColorTier } from "./priceColor";
-import { autoShotView, sameAutoShot, type AutoShotStatus } from "./autoShot";
+import { autoShotView, sameAutoShot, DEFAULT_AUTO_SHOT_KEY, SCREENSHOT_KEYS, type AutoShotStatus } from "./autoShot";
 import { snapToWorkArea } from "./miniSnap";
 import { cmpVersion } from "./version";
 import { MINI_LABEL, type MiniPayload } from "./MiniWindow";
@@ -2233,6 +2233,8 @@ function App() {
   }, [radarData?.shot?.id, radarData?.map?.id]);
   const [radarLoading, setRadarLoading] = useState(false);
   const [autoShot, setAutoShot] = useState<AutoShotStatus | null>(null);
+  const [screenshotKeysSaving, setScreenshotKeysSaving] = useState(false);
+  const [screenshotKeysFailed, setScreenshotKeysFailed] = useState(false);
   const autoShotRef = useRef<AutoShotStatus | null>(null);
   autoShotRef.current = autoShot;
   // ── 파티 방(친구 위치 공유, 11-05) — 스크린샷을 찍을 때마다 내 위치를 방으로(party.ts, ops/party-worker) ──
@@ -3652,6 +3654,24 @@ function App() {
       if (res.ok) setAutoShot((await res.json()) as AutoShotStatus);
     } catch {}
   };
+  const saveScreenshotKeys = async (key: string, manualKey: string | null) => {
+    setScreenshotKeysSaving(true);
+    setScreenshotKeysFailed(false);
+    try {
+      const res = await fetch(`${PYTHON_API}/radar/auto_shot/keys`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, manual_key: manualKey }),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      setAutoShot((await res.json()) as AutoShotStatus);
+    } catch (e) {
+      setScreenshotKeysFailed(true);
+      log(`radar: failed to save screenshot keys: ${String(e)}`);
+    } finally {
+      setScreenshotKeysSaving(false);
+    }
+  };
   const pickRadarFolder = async () => {
     try {
       const picked = await openFolderDialog({ directory: true, multiple: false, defaultPath: radarFolder?.folder ?? undefined, title: t.radarFolderPick });
@@ -3663,6 +3683,21 @@ function App() {
   useEffect(() => {
     if (showSettings) void loadRadarFolder();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showSettings]);
+  useEffect(() => {
+    if (!showSettings) return;
+    const controller = new AbortController();
+    setScreenshotKeysFailed(false);
+    void (async () => {
+      try {
+        const res = await fetch(`${PYTHON_API}/radar/auto_shot`, { signal: controller.signal });
+        if (!res.ok) throw new Error(String(res.status));
+        setAutoShot((await res.json()) as AutoShotStatus);
+      } catch {
+        if (!controller.signal.aborted) setScreenshotKeysFailed(true);
+      }
+    })();
+    return () => controller.abort();
   }, [showSettings]);
   // 11-23 손으로 '진행 중' 표시가 바뀌면 엔진에 넘긴 뒤 지도를 다시 받아 바로 보이게.
   // 리스너는 한 번만 거는데 loadRadar 는 그때의 언어·게임 모드를 붙잡으므로 ref 로 최신 것을 부른다(점검: 설정을 바꾼 뒤 표시하면 옛 언어·모드로 덮었다)
@@ -7031,6 +7066,11 @@ function App() {
             <div className="settings-hint">{t.radarPruneHint}</div>
             {(() => {
               const sv = autoShotView(autoShot, t);
+              const autoKey = autoShot?.key ?? DEFAULT_AUTO_SHOT_KEY;
+              const manualKey = autoShot?.manual_key ?? null;
+              const gameKey = autoShot?.game_key ?? "PrintScreen";
+              const effectiveManualKey = manualKey ?? gameKey;
+              const keysDisabled = autoShot?.manual_key === undefined || screenshotKeysSaving;
               return (
                 <>
                   <div className="settings-row" title={sv.title}>
@@ -7045,7 +7085,31 @@ function App() {
                       {sv.label}
                     </button>
                   </div>
-                  <div className="settings-hint">{t.radarAutoShotHint}</div>
+                  <div className="settings-row">
+                    <label htmlFor="auto-shot-key">{t.radarAutoShotKey}</label>
+                    <select
+                      id="auto-shot-key"
+                      value={autoKey}
+                      disabled={keysDisabled}
+                      onChange={(e) => void saveScreenshotKeys(e.target.value, manualKey)}
+                    >
+                      {SCREENSHOT_KEYS.map((key) => <option key={key} disabled={key === effectiveManualKey}>{key}</option>)}
+                    </select>
+                  </div>
+                  <div className="settings-hint">{sv.title}</div>
+                  <div className="settings-row">
+                    <label htmlFor="manual-shot-key">{t.radarManualShotKey}</label>
+                    <select
+                      id="manual-shot-key"
+                      value={manualKey ?? ""}
+                      disabled={keysDisabled}
+                      onChange={(e) => void saveScreenshotKeys(autoKey, e.target.value || null)}
+                    >
+                      <option value="" disabled={gameKey === autoKey}>{t.radarManualShotDefault} ({gameKey})</option>
+                      {SCREENSHOT_KEYS.map((key) => <option key={key} disabled={key === autoKey}>{key}</option>)}
+                    </select>
+                  </div>
+                  {screenshotKeysFailed && <div className="settings-hint" role="status">{t.radarShotKeysFailed}</div>}
                 </>
               );
             })()}

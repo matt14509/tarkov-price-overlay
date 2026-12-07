@@ -154,3 +154,14 @@ test("filterRichLoose, persistence, price formatting, and styling work accuratel
   assert.equal(icons.richLooseStyle(225_000).high, false);
   assert.equal(icons.richLooseStyle(580_000).high, true);
 });
+
+test("Battle Pass document markers share one map layer and format local names", async () => {
+  assert.equal(
+    icons.bpDocSummary([10, 2, 20, ["Финансовая документация", "Проектная документация"]]),
+    "Финансовая документация, Проектная документация"
+  );
+  const radarMap = await readFile(new URL("../src/RadarMap.tsx", import.meta.url), "utf8");
+  assert.match(radarMap, /chip\(layers\.documents, "document"/);
+  assert.match(radarMap, /localDocumentSpawns \?\? \[\]/);
+  assert.match(radarMap, /documents, quests, friends: players/);
+});

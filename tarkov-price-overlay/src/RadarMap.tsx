@@ -59,6 +59,7 @@ import {
   STASH_KIND_COLOR,
   countRichContainers,
   countStashKinds,
+  bpDocSummary,
   filterRichLoose,
   formatLoosePriceShort,
   isRichLootContainer,
@@ -72,6 +73,7 @@ import {
   saveRichLooseMin,
   type LootRow,
   type LooseLootRow,
+  type BpDocRow,
 } from "./lootIcons";
 import { computeQuestArrows } from "./questArrows";
 import { activeArrowFocusSet, filterQuestsForArrows, questArrowId, uniqueArrowQuests } from "./questArrowFocus";
@@ -150,6 +152,7 @@ export type MapDoc = {
   spawn_groups?: SpawnGroup[]; // 플레이어 스폰 무리(루팅 계획을 붙이는 단위)
   loot?: LootRow[]; // 루팅 상자: 묶음(w 무기·탄 t 기술 m 의료 v 금고·현금 j 재킷 s 캐리어 f 서랍 c 은닉처 b 가방·상자 d 시체) + 종류
   loose?: LooseLootRow[]; // 바닥 고가 루트 스폰: [x, y, z, maxPrice, [[shortName, price], ...]]
+  bp_docs?: BpDocRow[];
   loot_names?: Record<string, string>; // 상자 종류 → 지금 언어의 이름
   spawns: [number, number, number, string][]; // 마지막 = p(PMC) s(스캐브) b(보스) n(스나이퍼) o
   bosses?: BossZone[]; // 보스 스폰 구역(구역별 합침, 마을 단위 무리마다 하나). anywhere = 맵 전역(아무 스캐브 스폰·돌아다니는 파르티잔) → 상자 없이 표식 하나 · main = 배지·이름표를 다는 무리
@@ -446,6 +449,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
   const slug = data.map?.id ?? null;
   const documentSpawns = battlePassDocumentsForMap(slug);
   const { doc, err } = useMapDoc(slug, lang, data.quest_mode ?? data.setting_mode ?? "regular");
+  const localDocumentSpawns = doc?.slug === slug ? doc?.bp_docs : undefined;
   const pmcSpawns = useMemo(() => clusterPmcSpawns(doc?.spawns), [doc?.spawns]);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
@@ -1259,7 +1263,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     chip(layers.transits, "transit", t.radarLayerTransits, () => onToggleLayer("transits")),
     chip(layers.btr, "btr", t.radarLayerBtr, () => onToggleLayer("btr"), (doc?.btr?.length ?? 0) > 0),
     chip(layers.quests, "quest", t.radarLayerQuests, () => onToggleLayer("quests")),
-    chip(layers.documents, "document", `${t.radarLayerDocuments} · Kord Breach`, () => onToggleLayer("documents"), documentSpawns.length > 0),
+    chip(layers.documents, "document", `${t.radarLayerDocuments} · Kord Breach`, () => onToggleLayer("documents"), documentSpawns.length > 0 || Boolean(localDocumentSpawns?.length)),
     chip(layers.qarrows, "qarrow", t.radarLayerQuestArrows, () => onToggleLayer("qarrows")),
     chip(layers.hazards, "hazard", t.radarLayerHazards, () => onToggleLayer("hazards")),
     chip(layers.spawns, "spawn", t.radarLayerSpawns, () => onToggleLayer("spawns")),
@@ -1429,11 +1433,22 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
               ] : []) : [],
             }} onAction={selectMapPoint} />
             {(() => {
-              const documents = layers.documents && doc.slug === slug ? documentSpawns.map(([x, z, floor, name], index) => {
+              const documentMarker = (p: Pt, floor: string | null, name: string, index: number) => {
                 const hasFloor = floorLayers.length > 0 && (floor === null || floorLayers.some((layer) => layer.g === floor));
                 const other = hasFloor && floor !== viewFloor;
-                return { ...toScreen(x, z), index, otherFloor: other, target: { name: hasFloor ? `${t[name]} · ${floorName(floor)}` : t[name], p: [x, 0, z], floor: other ? floor ?? "base" : null, document: true } };
-              }).sort((a, b) => Number(b.otherFloor) - Number(a.otherFloor)) : [];
+                return { ...toScreen(p[0], p[2]), index, otherFloor: other, target: { name: hasFloor ? `${name} · ${floorName(floor)}` : name, p, floor: other ? floor ?? "base" : null, document: true } };
+              };
+              const documents = layers.documents && doc.slug === slug ? [
+                ...documentSpawns.map(([x, z, floor, name], index) => documentMarker([x, 0, z], floor, t[name], index)),
+                ...(localDocumentSpawns ?? []).flatMap(([x, y, z, names], index) => {
+                  const additional = names.filter((name) => !documentSpawns.some(([sx, sz, , label]) =>
+                    t[label] === name && Math.hypot(x - sx, z - sz) <= 2,
+                  ));
+                  if (!additional.length) return [];
+                  const floor = autoFloor(floorLayers, x, y, z);
+                  return [documentMarker([x, y, z], floor, bpDocSummary([x, y, z, additional]), documentSpawns.length + index)];
+                }),
+              ].sort((a, b) => Number(b.otherFloor) - Number(a.otherFloor)) : [];
               const quests = layers.quests ? questTargets.map((quest, index) => {
                 const other = qOtherFloor(quest);
                 const floor = other ? qFloorOf(quest) : null;

@@ -61,8 +61,9 @@ Tarkov Price Overlay — Список изменений форка (на баз
 1.7. Компактный интерфейс карты и автоскриншот
 - Убран верхний заголовок карты; добавлено сворачивание/скрытие нижней (`tarkov.radar.hideBottom`)
   и правой (`tarkov.radar.hideSide`) панелей (`src/wideLayout.ts`, `src/Radar.tsx`).
-- Добавлен режим автоскриншота по клавише `Pause` раз в 3 секунды (`python-core/auto_shot.py`:
-  `interval_sec = 3.0`, маршрут `/radar/auto_shot`, `src/autoShot.ts`).
+- В настройках карты отдельно выбираются клавиши автосъёмки и одиночного снимка. По умолчанию
+  `Pause` включает и выключает автосъёмку раз в 3 секунды, одиночный снимок использует клавишу Tarkov.
+- Слой документов боевого пропуска дополняет точки Kord Breach данными спавнов из `lootLoose`.
 
 
 2. КАРТОЧКА ПРЕДМЕТА И ЧИТАЕМОСТЬ
@@ -108,11 +109,12 @@ Tarkov Price Overlay — Список изменений форка (на баз
 4. ТЕСТЫ И СПИСОК ФАЙЛОВ ОТНОСИТЕЛЬНО v1.3.8
 --------------------------------------------
 
-Добавлены файлы (28 шт. + CHANGES.txt):
+Добавлены файлы (29 шт. + CHANGES.txt):
   tarkov-price-overlay/python-core/auto_shot.py
   tarkov-price-overlay/python-core/data/item_containers.json.gz
   tarkov-price-overlay/python-core/loot_sources.py
   tarkov-price-overlay/python-core/test_auto_shot.py
+  tarkov-price-overlay/python-core/test_bp_docs.py
   tarkov-price-overlay/python-core/test_flea_level.py
   tarkov-price-overlay/python-core/test_loot_sources.py
   tarkov-price-overlay/python-core/test_nospace_ocr.py

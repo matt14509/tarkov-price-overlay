@@ -1957,9 +1957,27 @@ class AutoShotRequest(BaseModel):
     enabled: bool | None = None
 
 
+@app.get("/radar/auto_shot")
+def radar_auto_shot_status() -> dict:
+    return auto_shot.get_controller().status()
+
+
 @app.post("/radar/auto_shot", dependencies=[Depends(_reject_foreign_origin)])
 def radar_auto_shot(req: AutoShotRequest | None = None) -> dict:
     return auto_shot.get_controller().set_enabled(None if req is None else req.enabled)
+
+
+class ScreenshotKeysRequest(BaseModel):
+    key: str
+    manual_key: str | None
+
+
+@app.put("/radar/auto_shot/keys", dependencies=[Depends(_reject_foreign_origin)])
+def radar_screenshot_keys(req: ScreenshotKeysRequest) -> dict:
+    try:
+        return auto_shot.get_controller().set_keys(req.key, req.manual_key)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
 
 @app.get("/radar/keylocks")

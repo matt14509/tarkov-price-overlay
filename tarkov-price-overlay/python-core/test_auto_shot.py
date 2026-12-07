@@ -1,4 +1,5 @@
-import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 try:
@@ -26,7 +27,7 @@ class TestAutoShot(unittest.TestCase):
         self.assertEqual(a.parse_eft_screenshot_vk(empty), a.VK_SNAPSHOT)
         self.assertEqual(a.parse_eft_screenshot_vk("not-json"), a.VK_SNAPSHOT)
 
-    def test_pause_edge_and_ctrl_guard(self) -> None:
+    def test_pause_default_and_ctrl_guard(self) -> None:
         clk = FakeClock()
         key_states = {a.VK_PAUSE: 0, a.VK_CONTROL: 0}
         sent: list[int] = []
@@ -38,6 +39,8 @@ class TestAutoShot(unittest.TestCase):
             send_vk_fn=lambda vk: sent.append(vk) or True,
             shot_vk_fn=lambda: a.VK_SNAPSHOT,
         )
+        self.assertEqual(ctl.status()["key"], "Pause")
+        self.assertIsNone(ctl.status()["manual_key"])
         self.assertFalse(ctl.status()["enabled"])
 
         key_states[a.VK_CONTROL] = 0x8000
@@ -69,24 +72,41 @@ class TestAutoShot(unittest.TestCase):
         ctl.step()
         self.assertFalse(ctl.status()["enabled"])
 
-    def test_three_second_interval_and_foreground_guard(self) -> None:
+    def test_three_second_interval_and_self_trigger_guard(self) -> None:
         clk = FakeClock(10.0)
-        key_states = {a.VK_PAUSE: 0, a.VK_CONTROL: 0}
+        key_states = {a.VK_SNAPSHOT: 0, a.VK_CONTROL: 0}
         sent: list[int] = []
         fg = [True]
+
+        def fake_send(vk: int) -> bool:
+            sent.append(vk)
+            key_states[vk] = 0x0001
+            return True
+
+        def fake_key_state(vk: int) -> int:
+            val = key_states.get(vk, 0)
+            if val & 0x0001:
+                key_states[vk] = val & ~0x0001
+            return val
+
         ctl = a.AutoShotController(
             now_fn=clk,
-            key_state_fn=lambda vk: key_states.get(vk, 0),
+            key_state_fn=fake_key_state,
             is_game_fn=lambda: fg[0],
-            send_vk_fn=lambda vk: sent.append(vk) or True,
+            send_vk_fn=fake_send,
             shot_vk_fn=lambda: a.VK_SNAPSHOT,
         )
+        ctl.set_keys("PrintScreen", "F10")
         self.assertEqual(ctl.status()["interval_ms"], 3000)
-        key_states[a.VK_PAUSE] = 0x8000
+        key_states[a.VK_SNAPSHOT] = 0x8000
         ctl.step()
         self.assertEqual(len(sent), 1)
         self.assertTrue(ctl.status()["in_game"])
-        key_states[a.VK_PAUSE] = 0
+        key_states[a.VK_SNAPSHOT] = 0
+
+        clk.t = 10.04
+        ctl.step()
+        self.assertTrue(ctl.status()["enabled"])
 
         clk.t = 11.0
         ctl.step()
@@ -97,6 +117,7 @@ class TestAutoShot(unittest.TestCase):
         clk.t = 13.0
         ctl.step()
         self.assertEqual(len(sent), 2)
+        self.assertTrue(ctl.status()["enabled"])
 
         fg[0] = False
         clk.t = 16.0
@@ -114,6 +135,69 @@ class TestAutoShot(unittest.TestCase):
         clk.t = 23.0
         ctl.step()
         self.assertEqual(len(sent), 4)
+
+        clk.t = 23.5
+        key_states[a.VK_SNAPSHOT] = 0x8000
+        ctl.step()
+        self.assertFalse(ctl.status()["enabled"])
+
+    def test_saved_keys_apply_independently_and_do_not_repeat_while_held(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "screenshot-keys.json"
+            ctl = a.AutoShotController(settings_path=path)
+            self.assertEqual(ctl.set_keys("F9", "F10")["manual_key"], "F10")
+            with self.assertRaisesRegex(ValueError, "duplicate_screenshot_key"):
+                ctl.set_keys("F9", "F9")
+            with self.assertRaisesRegex(ValueError, "unsupported_screenshot_key"):
+                ctl.set_keys("Invalid", None)
+
+            f9, f10 = 0x78, 0x79
+            key_states = {}
+            fg = [False]
+            sent: list[int] = []
+            ctl = a.AutoShotController(
+                settings_path=path,
+                key_state_fn=lambda vk: key_states.get(vk, 0),
+                is_game_fn=lambda: fg[0],
+                send_vk_fn=lambda vk: sent.append(vk) or True,
+                shot_vk_fn=lambda: a.VK_SNAPSHOT,
+            )
+            self.assertEqual((ctl.status()["key"], ctl.status()["manual_key"]), ("F9", "F10"))
+
+            key_states[f10] = 0x8000
+            ctl.step()
+            fg[0] = True
+            ctl.step()
+            self.assertEqual(sent, [])
+            key_states[f10] = 0
+            ctl.step()
+            key_states[f10] = 0x8000
+            ctl.step()
+            ctl.step()
+            self.assertEqual(sent, [a.VK_SNAPSHOT])
+            self.assertFalse(ctl.status()["enabled"])
+
+            key_states[f9] = 0x8000
+            ctl.step()
+            self.assertTrue(ctl.status()["enabled"])
+            self.assertEqual(sent, [a.VK_SNAPSHOT] * 2)
+            ctl.set_keys("F9", None)
+            self.assertIsNone(a.AutoShotController(settings_path=path).status()["manual_key"])
+
+    def test_manual_key_matching_game_binding_passes_through(self) -> None:
+        key_states = {}
+        ctl = a.AutoShotController(
+            key_state_fn=lambda vk: key_states.get(vk, 0),
+            is_game_fn=lambda: True,
+            send_vk_fn=lambda _vk: self.fail("Tarkov already receives this key"),
+            shot_vk_fn=lambda: a.VK_SNAPSHOT,
+        )
+        with self.assertRaisesRegex(ValueError, "duplicate_screenshot_key"):
+            ctl.set_keys("PrintScreen", None)
+        ctl.set_keys("Pause", "PrintScreen")
+        key_states[a.VK_SNAPSHOT] = 0x8000
+        ctl.step()
+        self.assertFalse(ctl.status()["enabled"])
 
     def test_uipi_error_reporting_and_api_toggle(self) -> None:
         clk = FakeClock(50.0)

@@ -11,10 +11,12 @@ VK_CONTROL = 0x11
 VK_MENU = 0x12
 VK_PAUSE = 0x13
 VK_SNAPSHOT = 0x2C
+_MODIFIER_KEYS = (VK_SHIFT, VK_CONTROL, VK_MENU, 0x5B, 0x5C)
 
 _EXTENDED_VK = {VK_SNAPSHOT, 0x21, 0x22, 0x23, 0x24, 0x2D, 0x2E}
 
 _UNITY_KEYS: dict[str, int] = {
+    "Pause": VK_PAUSE,
     "Print": VK_SNAPSHOT,
     "SysReq": VK_SNAPSHOT,
     "Insert": 0x2D,
@@ -30,6 +32,16 @@ _UNITY_KEYS: dict[str, int] = {
     **{f"Alpha{d}": ord(d) for d in "0123456789"},
 }
 
+_HOTKEYS = {
+    "PrintScreen": VK_SNAPSHOT,
+    **{
+        key: vk for key, vk in _UNITY_KEYS.items()
+        if key not in {"Print", "SysReq"} and not key.startswith("Alpha")
+    },
+    **{digit: ord(digit) for digit in "0123456789"},
+}
+_HOTKEY_NAMES = {vk: key for key, vk in _HOTKEYS.items()}
+
 
 def parse_eft_screenshot_vk(raw: str) -> int:
     try:
@@ -38,16 +50,18 @@ def parse_eft_screenshot_vk(raw: str) -> int:
         return VK_SNAPSHOT
     if not isinstance(doc, dict):
         return VK_SNAPSHOT
-    for row in doc.get("allKeyBindings") or []:
+    rows = doc.get("allKeyBindings")
+    for row in rows if isinstance(rows, list) else []:
         if not isinstance(row, dict) or row.get("keyName") != "MakeScreenshot":
             continue
-        for var in row.get("variants") or []:
+        variants = row.get("variants")
+        for var in variants if isinstance(variants, list) else []:
             if not isinstance(var, dict):
                 continue
             codes = var.get("keyCode") or []
-            if len(codes) == 1 and isinstance(codes[0], str):
+            if isinstance(codes, list) and len(codes) == 1 and isinstance(codes[0], str):
                 vk = _UNITY_KEYS.get(codes[0])
-                if vk and vk != VK_PAUSE:
+                if vk:
                     return vk
     return VK_SNAPSHOT
 
@@ -174,8 +188,11 @@ class AutoShotController:
         is_game_fn: Callable[[], bool] = _win_is_game_fg,
         send_vk_fn: Callable[[int], bool] = _win_send_vk,
         shot_vk_fn: Optional[Callable[[], int]] = None,
+        settings_path: Optional[Path] = None,
     ) -> None:
         self._toggle_vk = toggle_vk
+        self._manual_vk: Optional[int] = None
+        self._settings_path = settings_path
         self._interval = interval_sec
         self._poll_sec = poll_sec
         self._now = now_fn
@@ -187,22 +204,62 @@ class AutoShotController:
         self._enabled = False
         self._in_game = False
         self._prev_down = False
+        self._manual_down = False
         self._next_shot = 0.0
         self._count = 0
         self._error: Optional[str] = None
+        self._suppress_until = 0.0
         self._stop_ev = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        if settings_path is not None:
+            try:
+                saved = json.loads(settings_path.read_text(encoding="utf-8"))
+                self._toggle_vk, self._manual_vk = self._parse_keys(saved["key"], saved["manual_key"])
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
 
     def status(self) -> dict:
         with self._lock:
-            return {
-                "enabled": self._enabled,
-                "in_game": self._in_game,
-                "interval_ms": round(self._interval * 1000),
-                "count": self._count,
-                "error": self._error,
-                "key": "Pause",
-            }
+            return self._status()
+
+    def _status(self) -> dict:
+        return {
+            "enabled": self._enabled,
+            "in_game": self._in_game,
+            "interval_ms": round(self._interval * 1000),
+            "count": self._count,
+            "error": self._error,
+            "key": _HOTKEY_NAMES[self._toggle_vk],
+            "manual_key": _HOTKEY_NAMES.get(self._manual_vk),
+            "game_key": _HOTKEY_NAMES.get(self._shot_vk(), "PrintScreen"),
+        }
+
+    @staticmethod
+    def _parse_keys(key: str, manual_key: Optional[str]) -> tuple[int, Optional[int]]:
+        toggle_vk = _HOTKEYS.get(key)
+        manual_vk = _HOTKEYS.get(manual_key)
+        if toggle_vk is None or (manual_key is not None and manual_vk is None):
+            raise ValueError("unsupported_screenshot_key")
+        if toggle_vk == manual_vk:
+            raise ValueError("duplicate_screenshot_key")
+        return toggle_vk, manual_vk
+
+    def set_keys(self, key: str, manual_key: Optional[str]) -> dict:
+        toggle_vk, manual_vk = self._parse_keys(key, manual_key)
+        with self._lock:
+            if manual_vk is None and toggle_vk == self._shot_vk():
+                raise ValueError("duplicate_screenshot_key")
+            if self._settings_path is not None:
+                temporary = self._settings_path.with_suffix(".tmp")
+                temporary.write_text(json.dumps({"key": key, "manual_key": manual_key}), encoding="utf-8")
+                temporary.replace(self._settings_path)
+            if toggle_vk != self._toggle_vk:
+                self._prev_down = bool(self._key_state(toggle_vk) & 0x8000)
+                self._suppress_until = 0.0
+            if manual_vk != self._manual_vk:
+                self._manual_down = manual_vk is not None and bool(self._key_state(manual_vk) & 0x8000)
+            self._toggle_vk, self._manual_vk = toggle_vk, manual_vk
+            return self._status()
 
     def set_enabled(self, enabled: Optional[bool] = None) -> dict:
         with self._lock:
@@ -215,48 +272,54 @@ class AutoShotController:
                 else:
                     self._in_game = False
                     self._error = None
-            return {
-                "enabled": self._enabled,
-                "in_game": self._in_game,
-                "interval_ms": round(self._interval * 1000),
-                "count": self._count,
-                "error": self._error,
-                "key": "Pause",
-            }
+                    self._suppress_until = 0.0
+            return self._status()
 
     def step(self) -> None:
-        st = self._key_state(self._toggle_vk)
-        down = bool(st & 0x8000)
-        tapped = (not down) and bool(st & 0x0001)
-        ctrl = bool(self._key_state(VK_CONTROL) & 0x8000)
-        pressed = (not ctrl) and (not self._prev_down) and (down or tapped)
-        self._prev_down = down
-
-        should_fire = False
         with self._lock:
-            if pressed:
+            toggle_state = self._key_state(self._toggle_vk)
+            manual_state = self._key_state(self._manual_vk) if self._manual_vk is not None else 0
+            toggle_pressed = not self._prev_down and bool(toggle_state & 0x8001)
+            manual_pressed = not self._manual_down and bool(manual_state & 0x8001)
+            self._prev_down = bool(toggle_state & 0x8000)
+            self._manual_down = bool(manual_state & 0x8000)
+            if (toggle_pressed or manual_pressed) and any(self._key_state(vk) & 0x8000 for vk in _MODIFIER_KEYS):
+                toggle_pressed = manual_pressed = False
+
+            now = self._now()
+            # If Tarkov is rebound while running, its native manual key wins.
+            if (
+                toggle_pressed and now >= self._suppress_until
+                and (self._manual_vk is not None or self._toggle_vk != self._shot_vk())
+            ):
                 self._enabled = not self._enabled
                 self._error = None
                 if self._enabled:
                     self._next_shot = 0.0
-                else:
-                    self._in_game = False
-            if not self._enabled:
+            game_focused = (self._enabled or manual_pressed) and self._is_game()
+            self._in_game = self._enabled and game_focused
+            if not game_focused:
                 return
-            in_game = self._is_game()
-            self._in_game = in_game
-            if not in_game:
-                return
-            now = self._now()
-            if now >= self._next_shot:
-                self._next_shot = now + self._interval
-                should_fire = True
 
-        if should_fire:
-            ok = self._send_vk(self._shot_vk())
-            with self._lock:
+            timed = self._enabled and now >= self._next_shot
+            if not (timed or manual_pressed):
+                return
+            shot_vk = self._shot_vk()
+            if self._enabled:
+                self._next_shot = now + self._interval
+            # A manual press of Tarkov's own key already reaches the game.
+            if manual_pressed and self._manual_vk == shot_vk:
+                return
+
+            ok = self._send_vk(shot_vk)
+            if shot_vk == self._toggle_vk:
+                self._prev_down = bool(self._key_state(shot_vk) & 0x8000)
+                self._suppress_until = self._now() + 0.2
+            if shot_vk == self._manual_vk:
+                self._manual_down = bool(self._key_state(shot_vk) & 0x8000)
+            if self._enabled:
                 if ok:
-                    self._count += 1
+                    self._count += int(timed)
                     self._error = None
                 else:
                     self._error = "uipi"
@@ -265,7 +328,9 @@ class AutoShotController:
         if self._thread and self._thread.is_alive():
             return
         self._stop_ev.clear()
-        self._key_state(self._toggle_vk)
+        self._prev_down = bool(self._key_state(self._toggle_vk) & 0x8000)
+        if self._manual_vk is not None:
+            self._manual_down = bool(self._key_state(self._manual_vk) & 0x8000)
         self._thread = threading.Thread(target=self._run, name="auto-shot", daemon=True)
         self._thread.start()
 
@@ -286,5 +351,7 @@ _CTL: Optional[AutoShotController] = None
 def get_controller() -> AutoShotController:
     global _CTL
     if _CTL is None:
-        _CTL = AutoShotController()
+        from quest_tracker import _state_dir
+
+        _CTL = AutoShotController(settings_path=_state_dir() / "screenshot-keys.json")
     return _CTL

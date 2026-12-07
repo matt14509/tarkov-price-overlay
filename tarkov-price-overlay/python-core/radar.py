@@ -1804,6 +1804,65 @@ def _loose_item_name(iid: str, it: dict, loc: dict, loc_en: dict) -> str:
     )
 
 
+_BP_DOC_FALLBACK: dict[str, tuple[str, str]] = {
+    "6a317b9692cfdcddcb02a58e": ("PMC personnel files", "Личные данные ЧВК"),
+    "6a31807f17005505b70d5827": ("Financial documents", "Финансовая документация"),
+    "6a3181f178450ec91c0ea1aa": ("Project documentation", "Проектная документация"),
+    "6a31824878450ec91c0ea1ae": ("Blueprints and technical documentation", "Чертежи и тех. документация"),
+    "6a31828557705071410ca00e": ("Test documentation", "Тестовая документация"),
+    "6a3182b72fd891345e047eef": ("User documentation", "Пользовательская документация"),
+    "6a3182dc6cd8de21cf0a3a7d": ("Medical documents", "Медицинская документация"),
+    "6a31830dde69ceafd805afa0": ("Technical documentation", "Эксплуатационная документация"),
+    "6a3183258f113efdb7093622": ("Classified documents", "Секретные данные"),
+}
+
+
+def _bp_doc_name(iid: str, lang: str, loc: dict, loc_en: dict) -> str:
+    fb = _BP_DOC_FALLBACK.get(iid) or (iid, iid)
+    return (
+        _loc(loc, f"{iid} Name")
+        or _loc(loc_en, f"{iid} Name")
+        or (fb[1] if lang == "ru" else fb[0])
+    )
+
+
+def battlepass_doc_spots(m: dict, lang: str = "ko", mode: str = "regular", merge_m: float = 1.5) -> list:
+    raw_slots = m.get("lootLoose") or []
+    if not raw_slots:
+        return []
+    loc = _doc(f"regular/items_{lang}") or {}
+    loc_en = loc if lang == "en" else (_doc("regular/items_en") or {})
+    clusters: list[dict] = []
+    for slot in raw_slots:
+        if not isinstance(slot, dict):
+            continue
+        pos = slot.get("position")
+        if not isinstance(pos, dict) or pos.get("x") is None or pos.get("z") is None:
+            continue
+        names: set[str] = set()
+        for entry in slot.get("items") or []:
+            iid = entry if isinstance(entry, str) else (entry.get("id") or entry.get("item")) if isinstance(entry, dict) else None
+            if isinstance(iid, str) and iid in _BP_DOC_FALLBACK:
+                names.add(_bp_doc_name(iid, lang, loc, loc_en))
+        if not names:
+            continue
+        x = round(float(pos["x"]), 1)
+        y = round(float(pos.get("y") or 0), 1)
+        z = round(float(pos["z"]), 1)
+        merged = False
+        if merge_m > 0:
+            for cl in clusters:
+                if abs(cl["y"] - y) <= merge_m and math.hypot(cl["x"] - x, cl["z"] - z) <= merge_m:
+                    cl["names"].update(names)
+                    merged = True
+                    break
+        if not merged:
+            clusters.append({"x": x, "y": y, "z": z, "names": names})
+    out = [[cl["x"], cl["y"], cl["z"], sorted(cl["names"])] for cl in clusters]
+    out.sort(key=lambda r: (r[2], r[0]))
+    return out
+
+
 def loose_valuable_spots(m: dict, lang: str = "ko", mode: str = "regular", min_price: int = 100_000, merge_m: float = 1.5) -> list:
     raw_slots = m.get("lootLoose") or []
     if not raw_slots:
@@ -1989,6 +2048,7 @@ def compact_map_features(m: dict, loc_maps: dict, loc_en: Optional[dict] = None,
             "rot": m.get("coordinateToCardinalRotation"), "bounds": bounds, "img": img,
             "extracts": extracts, "transits": transits, "hazards": hazards, "locks": locks,
             "containers": containers, "loot": loot, "loose": loose_valuable_spots(m, lang, mode),
+            "bp_docs": battlepass_doc_spots(m, lang, mode),
             "spawn_groups": spawn_groups(m), "raid_min": m.get("raidDuration"), "spawns": spawns, "weapons": weapons, "switches": switches, "btr": btr,
             "bosses": boss_zones(m, loc_maps, loc_en), "cultists": boss_zones(m, loc_maps, loc_en, cult=True)}
 

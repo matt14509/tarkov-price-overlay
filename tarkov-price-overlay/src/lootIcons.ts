@@ -2,6 +2,9 @@
 export type LootRow = [number, number, number, string, string?]; // x, y, z, 묶음, 종류
 export type LooseLootItem = [string, number]; // [shortName, priceRUB]
 export type LooseLootRow = [number, number, number, number, LooseLootItem[]]; // x, y, z, maxPrice, topItems
+export type BpDocRow = [number, number, number, string[]];
+
+export const bpDocSummary = (row: BpDocRow): string => row[3].join(", ");
 
 export const LOOT_ICON_PATH: Record<string, string> = {
   weapon: "M2 10h13l1-2h2v2h4v3h-6l-1 1h-3l-1 4H7l1-5H2z",
