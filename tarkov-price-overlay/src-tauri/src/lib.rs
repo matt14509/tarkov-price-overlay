@@ -364,6 +364,8 @@ struct KeyPollConfig {
     lookup: Option<PollKey>,
     toggle: Option<PollKey>,
     auto: Option<PollKey>,
+    #[cfg(windows)]
+    flea: Option<flea_hotkey::Binding>,
 }
 struct KeyPolls(Arc<Mutex<KeyPollConfig>>);
 struct HotkeyPassthrough(AtomicBool);
@@ -776,6 +778,21 @@ fn hotkey_passthrough_supported(accelerator: String) -> bool {
     parse_poll_key(&accelerator).is_some()
 }
 
+#[tauri::command]
+fn set_flea_hotkey(app: tauri::AppHandle, accelerator: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let binding = flea_hotkey::Binding::parse(&accelerator).ok_or("Unsupported flea hotkey")?;
+        app.state::<KeyPolls>().0.lock().unwrap().flea = Some(binding);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, accelerator);
+        Err("Flea hotkeys require Windows".into())
+    }
+}
+
 /// Background poller that watches the three usable mouse buttons (middle, X1,
 /// X2) and emits the same `hotkey-lookup` / `hotkey-toggle` events the
 /// keyboard handler emits. Edge-triggered: only emits on the false→true
@@ -793,6 +810,8 @@ fn spawn_mouse_hotkey_thread(
         let mut prev_key = [false; 3];
         #[cfg(windows)]
         let mut flea_gesture = flea_hotkey::Gesture::default();
+        #[cfg(windows)]
+        let mut previous_flea_binding = None;
         // Buttons we actually care about. Left/Right are excluded — binding
         // them would steal normal game input and there's no good UX for it.
         const WATCHED: &[MouseHotkeyButton] = &[
@@ -806,21 +825,6 @@ fn spawn_mouse_hotkey_thread(
                 return;
             }
             let mouse = device_state.get_mouse();
-            #[cfg(windows)]
-            {
-                use device_query::Keycode::{LAlt, LShift, RAlt, RShift};
-                let alt = async_key(0x12) & 0x8000 != 0;
-                let shift = async_key(0x10) & 0x8000 != 0;
-                if (alt && shift) || flea_gesture.tracking() {
-                    let other = get_foreground_kind() != "game"
-                        || mouse.button_pressed.iter().any(|&pressed| pressed)
-                        || device_state.get_keys().into_iter()
-                            .any(|key| !matches!(key, LAlt | RAlt | LShift | RShift));
-                    if flea_gesture.sample(alt, shift, other) {
-                        flea_hotkey::start(&app);
-                    }
-                }
-            }
             // device_query returns Vec<bool>; guard against shorter-than-expected.
             let pressed = &mouse.button_pressed;
             for &btn in WATCHED {
@@ -908,6 +912,16 @@ fn spawn_mouse_hotkey_thread(
                 }
             } else {
                 prev_key = [false; 3];
+            }
+            #[cfg(windows)]
+            if let Some(binding) = kc.flea {
+                if previous_flea_binding != kc.flea {
+                    flea_gesture = flea_hotkey::Gesture::Blocked;
+                    previous_flea_binding = kc.flea;
+                }
+                if binding.poll(&mut flea_gesture, mouse.button_pressed.iter().any(|&pressed| pressed)) {
+                    flea_hotkey::start(&app);
+                }
             }
             thread::sleep(Duration::from_millis(16));
         }
@@ -1949,6 +1963,7 @@ pub fn run() {
             register_toggle_hotkey,
             register_floor_hotkeys,
             register_auto_hotkey,
+            set_flea_hotkey,
             register_auto_mouse,
             sidecar_missing_state,
             sidecar_blocked_state,

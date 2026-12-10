@@ -1291,6 +1291,8 @@ const WIDE_PREV_POS_KEY = "tarkov.wideMode.prevPos";
 const WIDE_RECT_KEY = "tarkov.wideMode.rect";
 const HOTKEY_KEY = "tarkov.hotkey";
 const TOGGLE_HOTKEY_KEY = "tarkov.toggleHotkey";
+const FLEA_HOTKEY_KEY = "tarkov.fleaHotkey";
+const DEFAULT_FLEA_HOTKEY = "Alt+Shift";
 // "조회 키를 게임에도 전달": RegisterHotKey 대신 키 상태만 엿들어 게임 스크린샷 키와 같은 키를 쓸 수 있게
 const HOTKEY_PASSTHROUGH_KEY = "tarkov.hotkeyPassthrough";
 const SOUND_KEY = "tarkov.soundOn";
@@ -1619,14 +1621,21 @@ function eventToAccelerator(e: KeyboardEvent): string | null {
   else if (/^(Space|Enter|Tab|Delete|Insert|Home|End|PageUp|PageDown|Backspace|Arrow(Up|Down|Left|Right)|ScrollLock)$/.test(c)) key = c;
   if (!key) return null;
 
+  return [...hotkeyModifiers(e), key].join("+");
+}
+
+function hotkeyModifiers(e: KeyboardEvent): string[] {
   const mods: string[] = [];
   if (e.ctrlKey) mods.push("Ctrl");
   if (e.shiftKey) mods.push("Shift");
   if (e.altKey) mods.push("Alt");
   if (e.metaKey) mods.push("Meta");
 
-  // A bare modifier press shouldn't bind — require a real key.
-  return mods.length ? `${mods.join("+")}+${key}` : key;
+  return mods;
+}
+
+function normalizeHotkey(accelerator: string): string {
+  return accelerator.toLowerCase().split("+").sort().join("+");
 }
 
 /** Slider + click-to-edit numeric field. Same UX as the opacity row:
@@ -1882,10 +1891,10 @@ function App() {
   const [hotkey, setHotkey] = useState<string>(loadHotkey);
   const [toggleHotkey, setToggleHotkey] =
     useState<string>(loadToggleHotkey);
+  const [fleaHotkey, setFleaHotkey] = useState(() => localStorage.getItem(FLEA_HOTKEY_KEY) || DEFAULT_FLEA_HOTKEY);
+  const [fleaHotkeyFailed, setFleaHotkeyFailed] = useState(false);
   const [soundOn, setSoundOn] = useState<boolean>(loadSoundOn);
-  const [recordingTarget, setRecordingTarget] = useState<
-    null | "lookup" | "toggle" | "auto"
-  >(null);
+  const [recordingTarget, setRecordingTarget] = useState<null | "lookup" | "toggle" | "auto" | "flea">(null);
   const recordingHotkey = recordingTarget !== null;
   // Mirror into a ref so the click-through poll (a stable [cardVisible] effect)
   // can read the current recording state without going stale — while recording
@@ -5046,6 +5055,20 @@ function App() {
   }, [recordingHotkey]);
 
   useEffect(() => {
+    let active = true;
+    invoke("set_flea_hotkey", { accelerator: fleaHotkey }).then(() => {
+      if (!active) return;
+      setFleaHotkeyFailed(false);
+      localStorage.setItem(FLEA_HOTKEY_KEY, fleaHotkey);
+    }).catch((e) => {
+      if (!active) return;
+      setFleaHotkeyFailed(true);
+      log(`React: flea hotkey FAILED (${fleaHotkey}): ${e}`);
+    });
+    return () => { active = false; };
+  }, [fleaHotkey]);
+
+  useEffect(() => {
     if (recordingTarget === null) {
       // Recording ended (success or Esc) — clear any stale conflict marker.
       setHotkeyConflict(false);
@@ -5058,7 +5081,7 @@ function App() {
     invoke("unregister_all_hotkeys").catch(() => {});
     // 다른 자리에서 이미 쓰는 키·버튼 — 같은 키를 두 자리에 넣으면 하나가 조용히 먹통이 된다
     const otherSlots = (
-      [["lookup", hotkey], ["toggle", toggleHotkey], ["auto", autoHotkey]] as const
+      [["lookup", hotkey], ["toggle", toggleHotkey], ["auto", autoHotkey], ["flea", fleaHotkey]] as const
     )
       .filter(([slot, k]) => slot !== recordingTarget && !!k)
       .map(([, k]) => k as string);
@@ -5069,6 +5092,19 @@ function App() {
         if (key) otherSlots.push(key);
       }
     }
+    const taken = new Set(otherSlots.map(normalizeHotkey));
+    const choose = (accel: string) => {
+      if (taken.has(normalizeHotkey(accel))) {
+        setHotkeyConflict(true);
+        return;
+      }
+      if (recordingTarget === "lookup") setHotkey(accel);
+      else if (recordingTarget === "toggle") setToggleHotkey(accel);
+      else if (recordingTarget === "auto") setAutoHotkey(accel);
+      else setFleaHotkey(accel);
+      setRecordingTarget(null);
+    };
+    let modifierChord: string | null = null;
     const onKey = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
@@ -5076,55 +5112,38 @@ function App() {
         setRecordingTarget(null);
         return;
       }
-      const accel = eventToAccelerator(e);
-      if (accel) {
-        // Cross-slot guard (same as the mouse path below): recording the
-        // SAME key into both slots doesn't error at the OS level — the
-        // re-register sequence silently dead-ends one binding instead
-        // (unregister-all wipes both, then the duplicate register fails and
-        // that slot is simply gone until changed). Refuse and show the
-        // conflict hint; recording stays active.
-        if (otherSlots.includes(accel)) {
-          log(`hotkey ${accel} already bound to the other slot — ignoring`);
-          setHotkeyConflict(true);
-          return;
-        }
-        setHotkeyConflict(false);
-        if (recordingTarget === "lookup") setHotkey(accel);
-        else if (recordingTarget === "toggle") setToggleHotkey(accel);
-        else if (recordingTarget === "auto") setAutoHotkey(accel);
-        setRecordingTarget(null);
+      if (e.repeat) return;
+      if (recordingTarget === "flea" && /^(Control|Shift|Alt|Meta)(Left|Right)$/.test(e.code)) {
+        const mods = hotkeyModifiers(e);
+        modifierChord = mods.length >= 2 ? mods.sort().join("+") : null;
+        return;
       }
+      modifierChord = null;
+      const accel = eventToAccelerator(e);
+      if (accel) choose(accel);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (!modifierChord || !/^(Control|Shift|Alt|Meta)(Left|Right)$/.test(e.code)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      choose(modifierChord);
+      modifierChord = null;
     };
     const onMouse = (e: MouseEvent) => {
+      if (recordingTarget === "flea") return;
       const accel = mouseEventToAccelerator(e);
       if (!accel) return; // ignore left/right click — those are UI input
       // X1/X2 trigger browser back/forward by default; we always swallow.
       e.preventDefault();
       e.stopPropagation();
-      // Conflict guard: same mouse button can't drive both slots. The Rust
-      // poller's if/else if order would silently dead-end the second slot
-      // (lookup wins, toggle never fires). Keyboard accelerators are
-      // protected by the OS rejecting duplicate registrations; mouse has no
-      // such guard, so we enforce it here. Recording stays active so the
-      // user just picks a different button.
-      if (otherSlots.includes(accel)) {
-        log(
-          `mouse hotkey ${accel} already bound to other slot — ignoring`
-        );
-        setHotkeyConflict(true);
-        return;
-      }
-      setHotkeyConflict(false);
-      if (recordingTarget === "lookup") setHotkey(accel);
-      else if (recordingTarget === "toggle") setToggleHotkey(accel);
-      else if (recordingTarget === "auto") setAutoHotkey(accel);
-      setRecordingTarget(null);
+      choose(accel);
     };
     window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", onKeyUp, true);
     window.addEventListener("mousedown", onMouse, true);
     return () => {
       window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("mousedown", onMouse, true);
       // Restore both grabs. If a hotkey changed, its useEffect will also fire
       // and re-register — duplicate registration is idempotent (each command
@@ -6856,6 +6875,13 @@ function App() {
                   : <>{isMouseHotkey(toggleHotkey) && <Icon name="mouse" />} {formatHotkeyLabel(toggleHotkey, t)}</>}
               </button>
             </div>
+            <div className="settings-row">
+              <label htmlFor="flea-hotkey">{t.fleaHotkey}</label>
+              <button id="flea-hotkey" type="button" className="reset-btn hotkey-rec-btn" onClick={() => setRecordingTarget((target) => target === "flea" ? null : "flea")} title={t.fleaHotkeyHint}>
+                {recordingTarget === "flea" ? (hotkeyConflict ? t.hotkeyConflict : t.recordingHotkey) : fleaHotkey}
+              </button>
+            </div>
+            <div className="settings-sub">{fleaHotkeyFailed ? t.fleaHotkeyFailed : t.fleaHotkeyHint}</div>
             <div className="settings-row" title={t.floorHotkeyHint}>
               <label htmlFor="floor-hotkey">{t.floorHotkey}</label>
               <select
@@ -6871,7 +6897,7 @@ function App() {
               >
                 <option value="">{t.floorHotkeyOff}</option>
                 {Object.entries(FLOOR_HOTKEYS).map(([id, k]) => (
-                  <option key={id} value={id}>{k.label}</option>
+                  <option key={id} value={id} disabled={[k.up, k.down].some((key) => normalizeHotkey(key) === normalizeHotkey(fleaHotkey))}>{k.label}</option>
                 ))}
               </select>
             </div>
