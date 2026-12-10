@@ -537,12 +537,12 @@ class _LogMaps:
     """최근 로그 폴더들의 맵 로딩 기록. 파일 크기가 그대로면 다시 읽지 않는다."""
 
     def __init__(self) -> None:
-        self._files: dict[str, tuple[int, list, list]] = {}
+        self._files: dict[str, tuple[int, list, list, list]] = {}
 
-    def _read(self, folders: list[Path]) -> list[tuple[list, list]]:
+    def _read(self, folders: list[Path], pattern: str = "*application*.log") -> list[tuple[list, list, list]]:
         out = []
         for f in folders:
-            for lf in f.glob("*application*.log"):
+            for lf in f.glob(pattern):
                 try:
                     size = lf.stat().st_size
                 except OSError:
@@ -608,6 +608,21 @@ class _LogMaps:
             elif k == "menu" and started is not None:
                 return None
         return started
+
+    def in_active_raid(self, folders: list[Path]) -> bool:
+        latest = folders[-1:]
+        rows = self._read(latest)
+        last_start = max((t for _, _, marks in rows for t, k in marks if k == "started"), default=0)
+        if not last_start or time.time() - last_start > MAX_RAID_AGE_SEC:
+            return False
+        if any(t > last_start for events, _, _ in rows for t, _, _ in events):
+            return False
+        if any(t >= last_start for _, _, marks in rows for t, k in marks if k in ("menu", "end")):
+            return False
+        return not any(
+            t >= last_start for _, _, marks in self._read(latest, "*backend*.log")
+            for t, k in marks if k == "end"
+        )
 
 
 class _GameAlive:
@@ -1863,9 +1878,39 @@ def battlepass_doc_spots(m: dict, lang: str = "ko", mode: str = "regular", merge
     return out
 
 
+_TANK_BATTERY_ID = "5d03794386f77420415576f5"
+
+_RESERVE_TANK_BATTERY_SPOTS: tuple[tuple[float, float, float, str, str], ...] = (
+    (81.9, -5.7, -29.2, "Ремонтный бокс авторемонтного центра (Белый Конь)", "Auto repair bay (White Knight)"),
+    (-32.9, -5.5, 14.0, "Ремонтный бокс (Белый Ферзь, 1 эт.)", "Repair garage bay (White Queen 1F)"),
+    (67.2, -11.2, -146.6, "Полка рядом с 4 прод. складами (бункер, север)", "Open shelf near 4 food cages (bunker, north)"),
+    (46.5, -11.2, -103.0, "Полка рядом с 4 прод. складами (бункер, центр)", "Open shelf near 4 food cages (bunker, center)"),
+    (-266.1, -9.7, -73.6, "Танк в СВ углу (рядом с Транзитом на Таможню)", "NE corner tank bunker (near Transit to Customs)"),
+    (-244.1, -3.9, -4.2, "За «Тунгуской» (восток, Бункеры Е1)", "Behind Tunguska (East, Bunkers E1)"),
+    (-216.9, -7.2, 38.8, "Бункеры Е1 (восток, у Дыры в заборе у скал)", "Bunkers E1 (East, near Hole in the Wall)"),
+    (-100.6, -4.3, -154.2, "Танк / БМП-1 (северная дорога)", "Tank / BMP-1 (North road)"),
+    (108.0, -5.5, 64.5, "Танк / БМП-3 (плац у гаража РБ-СТ)", "Tank / BMP-3 (courtyard by RB-ST)"),
+    (53.8, -4.1, 122.0, "Танк / БМП-4 (юг, у Забора у КПП)", "Tank / BMP-4 (South, near Checkpoint Fence)"),
+    (12.7, -5.5, -28.7, "Техника / танк во дворе Чёрного Коня", "Armored vehicle by Black Knight"),
+    (143.0, -10.0, 39.6, "Танк в бункере (юго-запад, за ангаром)", "SW tank bunker (behind garage)"),
+    (179.8, -5.1, 21.2, "Танк в земляном окопе (юго-запад)", "SW trench tank"),
+    (237.0, -9.9, -8.0, "Танк в западном бункере", "West tank bunker"),
+    (206.7, -6.6, -87.3, "Танк у К-зданий (запад / депо)", "Tank by K-buildings (West / Depot)"),
+)
+
+
+def tank_battery_spots(m: dict, lang: str = "ko") -> list:
+    slug = EVENT_MAPS.get(m.get("normalizedName"), m.get("normalizedName")) or ""
+    if slug != "reserve":
+        return []
+    use_ru = lang == "ru"
+    return [[x, y, z, ru if use_ru else en] for x, y, z, ru, en in _RESERVE_TANK_BATTERY_SPOTS]
+
+
 def loose_valuable_spots(m: dict, lang: str = "ko", mode: str = "regular", min_price: int = 100_000, merge_m: float = 1.5) -> list:
     raw_slots = m.get("lootLoose") or []
-    if not raw_slots:
+    slug = EVENT_MAPS.get(m.get("normalizedName"), m.get("normalizedName")) or ""
+    if not raw_slots and slug != "reserve":
         return []
     jmode = "pve" if mode == "pve" else "regular"
     items_raw = ((_doc(f"{jmode}/items") if jmode == "pve" else None) or _doc("regular/items") or {}).get("items") or {}
@@ -1918,6 +1963,23 @@ def loose_valuable_spots(m: dict, lang: str = "ko", mode: str = "regular", min_p
                     break
         if not merged:
             clusters.append({"x": x, "y": y, "z": z, "items": found})
+    if slug == "reserve":
+        tb_item = items.get(_TANK_BATTERY_ID)
+        tb_price = _loose_item_price(tb_item) if isinstance(tb_item, dict) else 0
+        if tb_price >= min_price:
+            tb_nm = _loose_item_name(_TANK_BATTERY_ID, tb_item, loc, loc_en)
+            for x, y, z, _ru, _en in _RESERVE_TANK_BATTERY_SPOTS:
+                merged = False
+                if merge_m > 0:
+                    for cl in clusters:
+                        if abs(cl["y"] - y) <= merge_m and math.hypot(cl["x"] - x, cl["z"] - z) <= merge_m:
+                            prev = cl["items"].get(_TANK_BATTERY_ID)
+                            if prev is None or tb_price > prev[1]:
+                                cl["items"][_TANK_BATTERY_ID] = (tb_nm, tb_price)
+                            merged = True
+                            break
+                if not merged:
+                    clusters.append({"x": x, "y": y, "z": z, "items": {_TANK_BATTERY_ID: (tb_nm, tb_price)}})
     out = []
     for cl in clusters:
         top = sorted(cl["items"].values(), key=lambda p: (-p[1], p[0]))[:4]
@@ -2049,6 +2111,7 @@ def compact_map_features(m: dict, loc_maps: dict, loc_en: Optional[dict] = None,
             "extracts": extracts, "transits": transits, "hazards": hazards, "locks": locks,
             "containers": containers, "loot": loot, "loose": loose_valuable_spots(m, lang, mode),
             "bp_docs": battlepass_doc_spots(m, lang, mode),
+            "tank_battery": tank_battery_spots(m, lang),
             "spawn_groups": spawn_groups(m), "raid_min": m.get("raidDuration"), "spawns": spawns, "weapons": weapons, "switches": switches, "btr": btr,
             "bosses": boss_zones(m, loc_maps, loc_en), "cultists": boss_zones(m, loc_maps, loc_en, cult=True)}
 
@@ -2887,6 +2950,8 @@ class RadarService:
                     res["raid"] = rs
                 now = time.time()
                 nxt = loading_after(evs, shot["ts"] if shot else None, now)
+                side_time = None
+                side_since = None
                 if nxt:
                     # 가벼운 응답에도 싣는다 — 앱이 이 시각이 바뀌면 지도를 조용히 미리 받아 둔다
                     res["loading"] = {"map": EVENT_MAPS.get(nxt[2], nxt[2]), "ts": nxt[0]}
@@ -2900,20 +2965,23 @@ class RadarService:
                     res["raid_ts"] = raid_ts
                     res["preset"] = nxt[1]
                     source = "log"
-                    side = raid_side_at(self._logs.sides(folders), now, since=raid_ts)  # 레이드 진영 줄은 로딩 뒷부분에 찍힌다
-                    if side:
-                        res["raid_side"] = side
+                    side_time, side_since = now, raid_ts
                 elif not slug and shot:
                     ev = map_event_at(evs, shot["ts"])
                     slug, preset = ((ev[2] or None), ev[1]) if ev else (None, None)
                     raid_ts = ev[0] if ev else None
-                    side = raid_side_at(self._logs.sides(folders), shot["ts"], since=raid_ts)
-                    if side:
-                        res["raid_side"] = side  # 11-07 이번 레이드 PMC/스캐브 — 앱이 탈출구 칩을 자동으로 맞춘다
+                    side_time, side_since = shot["ts"], raid_ts
                     if raid_ts is not None:
                         res["raid_ts"] = raid_ts
                     res["preset"] = preset
                     source = "log" if slug else None
+                if rs and rs["state"] == "raid":
+                    if current_load := map_event_at(evs, now):
+                        side_time, side_since = now, current_load[0]
+                if side_time is not None:
+                    side = raid_side_at(self._logs.sides(folders), side_time, since=side_since)
+                    if side:
+                        res["raid_side"] = side
             except Exception as e:  # 로그를 못 읽어도 레이더는 수동 선택으로 쓸 수 있다
                 log.warning(f"[radar] 로그 맵 판정 실패: {e}")
             if slug in EVENT_MAPS:  # 이벤트 변형은 데이터가 비어 있어 일반 맵으로(이름·대상·지도 전부)
@@ -2983,7 +3051,7 @@ class RadarService:
                         if side:
                             res["raid_side"] = side
                             res["raid_side_source"] = "exits"
-            if slug and (shot or pre_raid):
+            if slug and (shot or pre_raid or source == "manual"):
                 # 레이드 시작 전엔 내 위치가 없다 — 원점 기준으로 계산하고 거리·방향·높이 차는 뺀다(지도는 좌표 x·z 로 찍는다)
                 pose = shot or {"x": 0.0, "y": 0.0, "z": 0.0, "heading": None}
                 active: set[str] = set()
@@ -3038,7 +3106,7 @@ class RadarService:
                     res["story_site_hidden"] = sum(1 for m in story_doc().get("marks") or [] if m.get("id") in s_done)
                     if story == "auto":
                         res["story_auto"] = sorted(auto or {})  # 추정된 진행 중 챕터(slug) — 화면 안내용
-                if pre_raid:
+                if pre_raid or not shot:
                     for r in res["targets"]:
                         r["dist"], r["rel"], r["dy"] = None, None, None
                     res["targets"].sort(key=lambda r: (r.get("kind") != "quest", r.get("name") or ""))

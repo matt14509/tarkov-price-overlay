@@ -15,6 +15,8 @@ struct Quest {
     keys: Option<Vec<String>>,
     flags: Vec<String>,
     slug: Option<String>,
+    #[serde(default)]
+    reference: bool,
     pinned: bool,
     dist: Option<f64>,
     rel: Option<f64>,
@@ -43,6 +45,7 @@ pub struct QuestList {
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Action {
     Guide { slug: String },
+    Reference { id: String },
     Pin { id: String },
     Hide { id: String, name: String },
     Restore { id: String },
@@ -106,12 +109,14 @@ fn quest_row(props: &Props<QuestList>, quest: &Quest) -> Html {
                     </span>
                 })}
                 {for quest.flags.iter().map(|flag| html! { <span key={flag.clone()} class="radar-flag">{ " " }{ flag }</span> })}
-                if let Some(slug) = quest.slug.as_ref().filter(|slug| !slug.is_empty()) {
-                    <button type="button" class="radar-hide radar-guide" title={label(t, "radarOpenGuide")} aria-label={label(t, "radarOpenGuide")}
+                if quest.reference || quest.slug.as_ref().is_some_and(|slug| !slug.is_empty()) {
+                    <button type="button" class="radar-hide radar-guide" title={label(t, if quest.reference { "refTitle" } else { "radarOpenGuide" })}
+                        aria-label={label(t, if quest.reference { "refTitle" } else { "radarOpenGuide" })}
                         onclick={{
                             let callback = props.action.clone();
-                            let slug = slug.clone();
-                            Callback::from(move |_| emit(&callback, Action::Guide { slug: slug.clone() }))
+                            let action = if quest.reference { Action::Reference { id: quest.id.clone() } }
+                                else { Action::Guide { slug: quest.slug.clone().unwrap_or_default() } };
+                            Callback::from(move |_| emit(&callback, &action))
                         }}>
                         { icon("M2.5 2.5h4A1.5 1.5 0 0 1 8 4v9.5a1.5 1.5 0 0 0-1.5-1.5h-4zM13.5 2.5h-4A1.5 1.5 0 0 0 8 4v9.5a1.5 1.5 0 0 1 1.5-1.5h4z") }
                     </button>

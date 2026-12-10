@@ -2,6 +2,8 @@
 export type LootRow = [number, number, number, string, string?]; // x, y, z, 묶음, 종류
 export type LooseLootItem = [string, number]; // [shortName, priceRUB]
 export type LooseLootRow = [number, number, number, number, LooseLootItem[]]; // x, y, z, maxPrice, topItems
+export type TankBatteryRow = [number, number, number, string];
+export const TANK_BATTERY_STYLE = { fill: "#a3e635", stroke: "#1a2e05", glow: "rgba(163, 230, 53, 0.30)", high: true };
 export type BpDocRow = [number, number, number, string[]];
 
 export const bpDocSummary = (row: BpDocRow): string => row[3].join(", ");
@@ -28,6 +30,7 @@ export const LOOT_ICON_PATH: Record<string, string> = {
   crate: "M3 3h18v18H3zM5.5 5.5v1.6l11.4 11.4h1.6v-1.6L7.1 5.5z",
   ration: "M4 3h2v6h1.5V3h2v6H11V3h2v7a3.5 3.5 0 0 1-3 3.46V21H7v-7.54A3.5 3.5 0 0 1 4 10zM16 3c3 0 5 3 5 8v2h-2v8h-3z",
   body: "M12 2c5 0 9 3.5 9 8.5 0 3-1.4 5.3-3.5 6.7V20a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-2.8C4.4 15.8 3 13.5 3 10.5 3 5.5 7 2 12 2zM8 9a2.2 2.2 0 1 0 0 4.4A2.2 2.2 0 0 0 8 9zM16 9a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4zM12 14l-1.5 2.5h3z",
+  battery: "M6 4h4v2h4V4h4v2h2a1 1 0 0 1 1 1v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a1 1 0 0 1 1-1h2V4zM6 12h4v2H6v-2zm8-2h2v2h2v2h-2v2h-2v-2h-2v-2h2v-2z",
 };
 
 export const LOOT_KIND_ICON: Record<string, string> = {
@@ -94,6 +97,7 @@ export const LOOT_DEFAULT: Record<string, boolean> = {
   bb: true,
   rich: false,
   loose: false,
+  tbat: false,
 };
 
 export const lootRowVisible = (row: LootRow, active: Record<string, boolean>): boolean =>

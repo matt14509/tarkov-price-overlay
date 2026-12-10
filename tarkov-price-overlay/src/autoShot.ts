@@ -1,6 +1,7 @@
 export type AutoShotStatus = {
   enabled: boolean;
   in_game: boolean;
+  in_raid?: boolean;
   interval_ms?: number;
   count: number;
   error: string | null;
@@ -19,6 +20,7 @@ export function sameAutoShot(a: AutoShotStatus | null, b: AutoShotStatus | null)
   return (
     a.enabled === b.enabled &&
     a.in_game === b.in_game &&
+    a.in_raid === b.in_raid &&
     a.count === b.count &&
     a.key === b.key &&
     a.manual_key === b.manual_key &&

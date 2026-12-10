@@ -17,7 +17,7 @@ const CONDITIONS: [(&str, &str); 9] = [
 ];
 
 #[derive(Clone, PartialEq, Deserialize)]
-struct Target {
+pub(crate) struct Target {
     kind: String,
     name: String,
     task: Option<String>,
@@ -30,16 +30,20 @@ struct Target {
 }
 
 impl Target {
-    fn is_exit(&self, side: Option<&str>) -> bool {
+    pub(crate) fn is_exit(&self, side: Option<&str>) -> bool {
         self.kind == "extract" && (side.is_none() || self.faction.as_deref().is_none_or(|faction| faction.is_empty() || faction == "shared" || Some(faction) == side))
     }
 
-    fn conditions(&self, t: &Text) -> Vec<String> {
+    pub(crate) fn conditions(&self, t: &Text) -> Vec<String> {
         CONDITIONS.iter().filter(|(tag, _)| {
             self.cond.as_ref().map_or((*tag == "lever" && self.switch == Some(true)) || (*tag == "paid" && self.paid == Some(true)), |tags| tags.iter().any(|value| value == *tag))
         }).map(|(_, key)| {
             t.get(*key).map(String::as_str).unwrap_or(key).trim_start_matches(|character: char| character == '·' || character.is_whitespace()).to_owned()
         }).collect()
+    }
+
+    pub(crate) fn has_condition(&self, tag: &str) -> bool {
+        self.cond.as_ref().is_some_and(|tags| tags.iter().any(|value| value == tag))
     }
 }
 
@@ -50,7 +54,7 @@ struct Boss {
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
-struct BossZone {
+pub(crate) struct BossZone {
     #[serde(default)]
     bosses: Vec<Boss>,
 }
@@ -92,20 +96,20 @@ struct Quest<'a> {
     keys: IndexSet<&'a str>,
 }
 
-fn boss_text(card: &Card) -> String {
+pub(crate) fn boss_text(t: &Text, zones: &[BossZone], mines: usize, snipers: usize) -> String {
     let mut bosses = IndexMap::<&str, f64>::new();
-    for boss in card.bosses.iter().flat_map(|zone| &zone.bosses) {
+    for boss in zones.iter().flat_map(|zone| &zone.bosses) {
         let current = bosses.entry(&boss.name).or_default();
         *current = current.max(boss.chance);
     }
     let mut sorted: Vec<_> = bosses.into_iter().collect();
     sorted.sort_by(|first, second| second.1.total_cmp(&first.1));
-    let mut danger = if sorted.is_empty() { label(&card.t, "radarPrepNoBoss") } else { sorted.iter().map(|(name, chance)| format!("☠ {name} {}%", (chance * 100.0).round())).collect::<Vec<_>>().join(" · ") };
-    if card.mines > 0 {
-        danger.push_str(&format!(" · ⚠ {}", label(&card.t, "radarPrepMines").replacen("{n}", &card.mines.to_string(), 1)));
+    let mut danger = if sorted.is_empty() { label(t, "radarPrepNoBoss") } else { sorted.iter().map(|(name, chance)| format!("☠ {name} {}%", (chance * 100.0).round())).collect::<Vec<_>>().join(" · ") };
+    if mines > 0 {
+        danger.push_str(&format!(" · ⚠ {}", label(t, "radarPrepMines").replacen("{n}", &mines.to_string(), 1)));
     }
-    if card.snipers > 0 {
-        danger.push_str(&format!(" · ⌖ {}", label(&card.t, "radarPrepSnipers").replacen("{n}", &card.snipers.to_string(), 1)));
+    if snipers > 0 {
+        danger.push_str(&format!(" · ⌖ {}", label(t, "radarPrepSnipers").replacen("{n}", &snipers.to_string(), 1)));
     }
     danger
 }
@@ -144,7 +148,7 @@ pub fn RaidPrep(props: &Props<Card>) -> Html {
         bring.push(format!("🔑 {}: {keys}", label(t, "radarPlanKeys")));
     }
     for (tag, key) in [("flare", "radarPrepFlare"), ("climb", "radarPrepClimb")] {
-        if exits.iter().any(|exit| exit.cond.as_ref().is_some_and(|tags| tags.iter().any(|value| value == tag))) {
+        if exits.iter().any(|exit| exit.has_condition(tag)) {
             bring.push(label(t, key));
         }
     }
@@ -194,7 +198,7 @@ pub fn RaidPrep(props: &Props<Card>) -> Html {
                     <p class="dim">{ label(t, "radarPrepNoData") }</p>
                 }
             </section>
-            <section><h4>{ label(t, "radarPrepDanger") }</h4><p>{ boss_text(card) }</p></section>
+            <section><h4>{ label(t, "radarPrepDanger") }</h4><p>{ boss_text(t, &card.bosses, card.mines, card.snipers) }</p></section>
             if card.show_plans {
                 <section>
                     <h4>{ label(t, "radarPlan") }{ " " } if !card.plans.is_empty() { <i>{ card.plans.len() }</i> }</h4>

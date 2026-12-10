@@ -147,6 +147,11 @@ if ($SkipPython) {
     Write-Host "[build] recorded python input hash for the skip cache"
 }
 
+Write-Host "[build] compiling the flea sale helper"
+& "$PSScriptRoot\build-flea.ps1"
+if ($LASTEXITCODE -ne 0) { throw 'Flea sale helper build failed' }
+Copy-Item -LiteralPath "$root\native-core\target\release\tarkov-flea.exe" -Destination "$staged\tarkov-flea-$platform.exe" -Force
+
 Write-Host "[build] compiling the Tauri EXE"
 & npm run tauri -- build --no-bundle -- --locked
 if ($LASTEXITCODE -ne 0) { throw 'Tauri build failed' }

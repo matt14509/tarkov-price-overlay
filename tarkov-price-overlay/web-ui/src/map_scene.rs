@@ -23,6 +23,8 @@ pub struct Target {
     pub sw: Option<Vec<SwitchStep>>,
     pub key_id: Option<String>,
     pub label_idx: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loot_kind: Option<String>,
 }
 
 pub fn pick(action: &Function, target: &Target) -> Callback<MouseEvent> {

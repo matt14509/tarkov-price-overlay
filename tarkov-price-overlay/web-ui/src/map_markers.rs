@@ -48,6 +48,13 @@ struct PartyQuest {
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
+struct ReferenceMarker {
+    x: f64,
+    y: f64,
+    target: Pick,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Arrow {
     key: String,
@@ -78,6 +85,7 @@ pub struct Markers {
     party_quests: Vec<PartyQuest>,
     friends: Vec<Friend>,
     player: Option<Player>,
+    reference: Option<ReferenceMarker>,
 }
 
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
@@ -87,6 +95,8 @@ struct Pick {
     p: [f64; 3],
     quest_id: Option<String>,
     floor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reference_quest: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     document: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -106,6 +116,13 @@ pub fn MapMarkers(props: &Props<Markers>) -> Html {
     };
     html! {
         <>
+            if let Some(reference) = &props.data.reference {
+                <g class="radar-reference-marker" transform={format!("translate({} {})", reference.x, reference.y)} onclick={pick(&reference.target)}>
+                    <title>{ &reference.target.name }</title>
+                    <circle r="12" fill="#152b32" stroke="#8be6f4" stroke-width="2" />
+                    <path d="M-6 0h12M0-6v12" fill="none" stroke="#8be6f4" stroke-width="2" />
+                </g>
+            }
             {for props.data.documents.iter().map(|document| html! {
                 <g key={format!("doc{}", document.index)} class="radar-document" transform={format!("translate({} {})", document.x, document.y)} opacity={if document.other_floor { "0.35" } else { "1" }} onclick={pick(&document.target)}>
                     <title>{ &document.target.name }</title>
@@ -115,7 +132,7 @@ pub fn MapMarkers(props: &Props<Markers>) -> Html {
                 </g>
             })}
             {for props.data.quests.iter().enumerate().map(|(index, quest)| html! {
-                <g key={format!("q{index}")} onclick={pick(&quest.target)}>
+                <g key={format!("q{index}")} class="radar-quest-marker" onclick={pick(&quest.target)}>
                     <g opacity={((if quest.floor.is_some() { 0.3 } else { 1.0 }) * (if quest.stale { 0.5 } else { 1.0 })).to_string()}>
                         <circle cx={quest.x.to_string()} cy={quest.y.to_string()} r="9" fill="transparent" />
                         if quest.alternative {

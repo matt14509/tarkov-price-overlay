@@ -53,6 +53,8 @@ mod prices;
 #[cfg(target_arch = "wasm32")]
 mod raid_prep;
 #[cfg(target_arch = "wasm32")]
+mod reference;
+#[cfg(target_arch = "wasm32")]
 mod screenshot;
 #[cfg(target_arch = "wasm32")]
 mod settings;

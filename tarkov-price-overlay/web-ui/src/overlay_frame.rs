@@ -15,6 +15,8 @@ pub struct Header {
     mouse_hotkey: bool,
     wide: bool,
     radar: bool,
+    #[serde(default)]
+    reference: bool,
     pinned: bool,
     taskbar: bool,
 }
@@ -26,6 +28,7 @@ enum HeaderAction {
     Reset,
     History,
     Radar,
+    Reference,
     Wide,
     Settings,
     Hide,
@@ -96,6 +99,8 @@ pub fn OverlayHeader(props: &Props<Header>) -> Html {
                     { header_button(props, ("radarOpen", "hdrMap", "map"), HeaderAction::Radar, classes!(header.radar.then_some("active")),
                         icon("M1.5 3.5 6 1.5l4 2 4.5-2v11l-4.5 2-4-2-4.5 2zM6 1.5v11M10 3.5v11")) }
                 }
+                { header_button(props, ("refTitle", "refTitle", "reference"), HeaderAction::Reference, classes!(header.reference.then_some("active")),
+                    icon("M2.5 2.5h4A1.5 1.5 0 0 1 8 4v9.5a1.5 1.5 0 0 0-1.5-1.5h-4zM13.5 2.5h-4A1.5 1.5 0 0 0 8 4v9.5a1.5 1.5 0 0 1 1.5-1.5h4z")) }
                 { header_button(props, ("wideModeBtn", "hdrWide", "wide"), HeaderAction::Wide, classes!(header.wide.then_some("active")), html! {
                     <svg class="ui-icon ui-icon-wide" viewBox="0 0 36 16" aria-hidden="true">
                         <circle cx="6.5" cy="8" r="5.5" />

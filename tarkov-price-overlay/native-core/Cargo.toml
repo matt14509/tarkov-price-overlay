@@ -11,8 +11,14 @@ name = "tarkov-server"
 path = "src/server/main.rs"
 required-features = ["server"]
 
+[[bin]]
+name = "tarkov-flea"
+path = "src/flea_sale/main.rs"
+required-features = ["flea-sale"]
+
 [features]
 server = ["dep:axum", "dep:chrono", "dep:flate2", "dep:reqwest", "dep:tokio"]
+flea-sale = ["windows-sys/Win32_System_Threading", "windows-sys/Win32_UI_Input_KeyboardAndMouse"]
 
 [dependencies]
 axum = { version = "0.8", optional = true }

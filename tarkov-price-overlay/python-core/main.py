@@ -2273,6 +2273,46 @@ def _require_app_origin(request: Request) -> None:
         raise HTTPException(status_code=403, detail="forbidden_origin")
 
 
+@app.get("/reference/index", dependencies=[Depends(_require_app_origin)])
+def reference_index(lang: str = "ru", game_mode: str = "regular") -> dict:
+    from reference import Catalog
+
+    result = Catalog(lang, game_mode).index()
+    if not result["entries"]:
+        raise HTTPException(status_code=503, detail="reference_unavailable")
+    return result
+
+
+@app.get("/reference/entry", dependencies=[Depends(_require_app_origin)])
+def reference_entry(id: str, kind: str, lang: str = "ru", game_mode: str = "regular") -> dict:
+    from reference import Catalog
+    from quest_tracker import get_tracker
+
+    if kind not in {"quest", "item", "key"} or not id or len(id) > 80:
+        raise HTTPException(status_code=400, detail="invalid_reference")
+    catalog = Catalog(lang, game_mode)
+    entry = catalog.entry(kind, id, get_tracker().all_status(catalog.mode))
+    if entry is None:
+        raise HTTPException(status_code=404, detail="unknown_reference")
+    return entry
+
+
+@app.get("/reference/raid", dependencies=[Depends(_require_app_origin)])
+def reference_raid(map: str = "", lang: str = "ru", game_mode: str = "regular") -> dict:
+    import manual_quests
+    from quest_tracker import _normalize_request_mode, get_tracker
+    from reference import Catalog
+
+    catalog = Catalog(lang, game_mode)
+    status = get_tracker().all_status(catalog.mode) if map else {}
+    manual = manual_quests.get(_normalize_request_mode(catalog.mode)) if map else set()
+    active = {qid for qid, value in status.items() if value == "started"} | (manual - status.keys())
+    result = catalog.raid(map, active)
+    if not result["maps"]:
+        raise HTTPException(status_code=503, detail="reference_unavailable")
+    return result
+
+
 def _backup_data(raw) -> dict[str, str] | None:
     if not isinstance(raw, dict) or len(raw) > _BACKUP_MAX_KEYS:
         return None

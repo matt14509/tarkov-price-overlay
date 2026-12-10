@@ -113,18 +113,12 @@ test("RICH_CONTAINER_KEYS includes only high-value container kinds and excludes 
   assert.equal(icons.countRichContainers([safe, duffle, tech]), 2);
 });
 
-test("Rich containers toggle lives in the container chip row rather than xtools", async () => {
+test("Container layers and the loose loot price filter live in the map layer menu", async () => {
   const radarMap = await readFile(new URL("../src/RadarMap.tsx", import.meta.url), "utf8");
   const controls = await readFile(new URL("../web-ui/src/map_loot_controls.rs", import.meta.url), "utf8");
-  const lootRowIdx = controls.indexOf('class="radar-layers radar-lootrow"');
-  const richChipIdx = controls.indexOf("layer_chip(rich, action)");
-  const looseChipIdx = controls.indexOf("layer_chip(&loose.chip, action)");
-  const priceSelIdx = controls.indexOf('data-tool="loot-rich-price"');
-  assert.match(radarMap, /name="map-loot-controls"/);
-  assert.ok(lootRowIdx > 0 && richChipIdx > lootRowIdx, "loot-rich chip must render inside radar-lootrow");
-  assert.ok(looseChipIdx > richChipIdx, "dedicated loot-loose toggle must sit right beside loot-rich");
-  assert.ok(priceSelIdx > looseChipIdx, "loot-rich-price selector must render right beside loot-loose");
-  assert.equal(radarMap.includes('data-tool="loot-rich"'), false, "loot-rich should not be placed in radar-xtools");
+  assert.match(radarMap, /loot: lootFilters/);
+  assert.match(controls, /"radarMapLayerLoot"[\s\S]*loot_layer\(rich, action\)/);
+  assert.match(controls, /class="radar-layer-price"[\s\S]*?loot_layer\(&loose.chip, action\)[\s\S]*?data-tool="loot-rich-price"/);
   assert.equal(icons.LOOT_DEFAULT.loose, false);
 });
 
@@ -157,15 +151,24 @@ test("filterRichLoose, persistence, price formatting, and styling work accuratel
   assert.equal(icons.richLooseStyle(580_000).high, true);
 });
 
-test("The dedicated toolbar button toggles the Battle Pass document layer", async () => {
+test("Battle Pass documents are a spawn layer in the map layer menu", async () => {
   assert.equal(
     icons.bpDocSummary([10, 2, 20, ["Финансовая документация", "Проектная документация"]]),
     "Финансовая документация, Проектная документация"
   );
   const radarMap = await readFile(new URL("../src/RadarMap.tsx", import.meta.url), "utf8");
   const toolbar = await readFile(new URL("../web-ui/src/map_toolbar.rs", import.meta.url), "utf8");
-  assert.match(toolbar, /data-tool="bp-document-spawns"/);
-  assert.match(radarMap, /case "documents":[\s\S]*?onToggleLayer\("documents"\)/);
+  assert.match(toolbar, /data-tool="map-layers"/);
+  assert.match(radarMap, /const spawnChips = \[[\s\S]*?onToggleLayer\("documents"\)/);
   assert.match(radarMap, /localDocumentSpawns \?\? \[\]/);
   assert.match(radarMap, /documents, quests, friends: players/);
+});
+
+test("Reserve Tank Battery spawns expose a dedicated loot filter chip and style", async () => {
+  assert.equal(icons.LOOT_DEFAULT.tbat, false);
+  assert.ok(icons.LOOT_ICON_PATH.battery, "battery SVG path must exist");
+  assert.equal(icons.TANK_BATTERY_STYLE.high, true);
+  const radarMap = await readFile(new URL("../src/RadarMap.tsx", import.meta.url), "utf8");
+  assert.match(radarMap, /lootChip\("tbat"/);
+  assert.match(radarMap, /doc\.tank_battery/);
 });

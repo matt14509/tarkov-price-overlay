@@ -208,7 +208,29 @@ fn color(red: u32, green: u32, blue: u32, alpha: u32) -> u32 {
 mod tests {
     use super::*;
     use windows_sys::Win32::Foundation::RECT;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowLongW, GetWindowRect, GWL_EXSTYLE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowLongW, GetWindowRect, IsIconic, GWL_EXSTYLE};
+
+    #[test]
+    fn minimizes_and_restores_only_the_window_minimized_by_the_overlay() {
+        use crate::game_visibility::{minimize_main, restore_main};
+
+        let mut window = PreviewWindow::create().unwrap();
+        assert!(!minimize_main(window.handle));
+        window.show(Kind::Primary, Bounds::new(-30000, -30000, 50, 20).unwrap()).unwrap();
+        assert!(minimize_main(window.handle));
+        assert_ne!(unsafe { IsWindowVisible(window.handle) }, 0);
+        assert_ne!(unsafe { IsIconic(window.handle) }, 0);
+        assert!(!minimize_main(window.handle));
+        restore_main(window.handle, false);
+        assert_ne!(unsafe { IsIconic(window.handle) }, 0);
+        restore_main(window.handle, true);
+        assert_eq!(unsafe { IsIconic(window.handle) }, 0);
+        assert_ne!(unsafe { GetForegroundWindow() }, window.handle);
+        assert!(minimize_main(window.handle));
+        window.hide();
+        restore_main(window.handle, true);
+        assert_eq!(unsafe { IsWindowVisible(window.handle) }, 0);
+    }
 
     #[test]
     fn paints_marker_and_frames_with_premultiplied_alpha() {
@@ -239,7 +261,25 @@ mod tests {
             assert_ne!(IsWindowVisible(window.handle), 0);
             assert_ne!(GetForegroundWindow(), window.handle);
         }
+        use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+        let cloak_flags = || {
+            let mut flags = 0u32;
+            let result = unsafe {
+                DwmGetWindowAttribute(window.handle, DWMWA_CLOAKED as u32, (&mut flags as *mut u32).cast(), std::mem::size_of::<u32>() as u32)
+            };
+            assert!(result >= 0);
+            flags
+        };
+        let enabled = crate::game_visibility::suspend(window.handle).unwrap();
+        assert!(enabled);
+        assert_ne!(cloak_flags(), 0);
+        assert_ne!(unsafe { IsWindowVisible(window.handle) }, 0);
+        assert_eq!(unsafe { IsWindowEnabled(window.handle) }, 0);
         window.hide();
+        crate::game_visibility::resume(window.handle, enabled);
+        assert_eq!(cloak_flags(), 0);
+        assert_ne!(unsafe { IsWindowEnabled(window.handle) }, 0);
         assert_eq!(unsafe { IsWindowVisible(window.handle) }, 0);
     }
 }

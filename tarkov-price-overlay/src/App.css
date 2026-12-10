@@ -380,18 +380,18 @@ html, body, #root {
 .item-name {
   font-weight: 500;
   margin-bottom: 6px;
-  color: var(--text-primary);
+  color: var(--item-price-color, var(--text-primary));
   word-break: break-word;
   overflow-wrap: break-word;
   line-height: 1.3;
   font-size: var(--card-fs);
   cursor: help;
 }
-.item-name.price-junk { color: #9aa0a6; }
-.item-name.price-common { color: #8be28b; }
-.item-name.price-good { color: #4fc3f7; }
-.item-name.price-rare { color: #d580ff; }
-.item-name.price-jackpot { color: #ffd43b; }
+.result.price-junk { --item-price-color: #9aa0a6; }
+.result.price-common { --item-price-color: #8be28b; }
+.result.price-good { --item-price-color: #4fc3f7; }
+.result.price-rare { --item-price-color: #d580ff; }
+.result.price-jackpot { --item-price-color: #ffd43b; }
 
 .prices {
   display: flex;
@@ -490,17 +490,7 @@ html, body, #root {
   cursor: pointer;
 }
 
-.slot-price {
-  margin-top: 6px;
-  padding-top: 5px;
-  border-top: 1px dashed rgba(200, 170, 100, 0.2);
-  font-size: var(--card-fs);
-  color: var(--text-secondary);
-}
-.slot-price strong {
-  color: var(--gold-bright);
-  font-family: "Consolas", monospace;
-}
+.slot-price .value { color: var(--item-price-color, var(--text-primary)); white-space: nowrap; }
 
 /* Loot tier letter badge sits next to ₽/slot. Five tiers, colored by
    value: S(gold) / A(warm orange) / B(green) / C(trader gold) / D(grey). */
@@ -539,14 +529,6 @@ html, body, #root {
   background: rgba(140, 140, 140, 0.15);
   color: var(--text-muted);
   border: 1px solid rgba(140, 140, 140, 0.4);
-}
-
-.weight-info {
-  color: var(--text-secondary);
-}
-.weight-per {
-  color: var(--text-muted);
-  font-size: var(--card-fs-xs);
 }
 
 .all-traders {
@@ -1474,7 +1456,6 @@ html, body, #root {
 /* 본문 섹션 제목·배지 안의 아이콘: 글자보다 살짝 작게, 작은 배지(FiR·잠금)에선 1em */
 .all-traders > summary .ui-icon,
 .quest-warning .ui-icon,
-.slot-price .ui-icon,
 .key-locks .ui-icon,
 .price-stale .ui-icon {
   width: 1.05em;
@@ -1922,9 +1903,28 @@ html, body, #root {
 .radar-maptools button { display: inline-flex; align-items: center; gap: 3px; font-size: var(--card-fs-xs); padding: 2px 7px; background: rgba(0, 0, 0, 0.65); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: 4px; cursor: pointer; }
 .radar-maptools button:hover { border-color: var(--gold-bright); }
 .radar-maptools button.on { border-color: var(--gold-bright); color: var(--gold-bright); background: rgba(60, 48, 10, 0.85); }
-.radar-maptools:has(.radar-document-toggle) { max-width: calc(100% - 8px); flex-wrap: wrap; justify-content: flex-end; }
-.radar-maptools .radar-document-toggle { white-space: nowrap; }
-.radar-maptools .radar-document-toggle.on { border-color: #54ddd5; color: #a9efeb; background: rgba(17, 39, 43, 0.9); }
+.radar-maptools:has(.radar-layer-button) { z-index: 9; max-width: calc(100% - 8px); flex-wrap: wrap; justify-content: flex-end; }
+.radar-layer-button { white-space: nowrap; }
+.radar-layer-panel {
+  position: absolute; top: 36px; right: 8px; z-index: 8;
+  width: min(390px, calc(100% - 16px)); max-height: min(490px, calc(100% - 44px));
+  overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  box-sizing: border-box; padding: 7px 8px 9px; border: 1px solid var(--border-emphasis); border-radius: 8px;
+  background: #141414; color: var(--text-primary); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+  cursor: default; font-size: var(--card-fs-xs);
+}
+.radar-layer-panel:focus { outline: none; }
+.radar-layer-side { color: var(--gold-light); padding: 2px 4px 4px; }
+.radar-layer-group { min-inline-size: 0; margin: 0; border: 0; padding: 2px 0 0; }
+.radar-layer-group + .radar-layer-group { margin-top: 8px; border-top: 1px solid var(--border-subtle); }
+.radar-layer-group legend { color: var(--gold-light); font-weight: 700; padding: 0 4px; }
+.radar-layer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); column-gap: 5px; }
+.radar-layer-choice { display: flex; align-items: center; gap: 6px; min-height: 25px; min-width: 0; padding: 2px 4px; border-radius: 4px; box-sizing: border-box; cursor: pointer; overflow-wrap: anywhere; }
+.radar-layer-choice:hover, .radar-layer-choice:focus-within { background: var(--bg-gold-soft); }
+.radar-layer-choice input { flex: none; margin: 0; accent-color: var(--gold-bright); cursor: pointer; }
+.radar-layer-count { flex: none; margin-left: auto; opacity: 0.7; font-variant-numeric: tabular-nums; }
+.radar-layer-choice .radar-sw { flex: none; }
+.radar-layer-price { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
 .radar-mapscale { position: absolute; left: 6px; bottom: 4px; font-size: var(--card-fs-xxs); color: var(--text-muted); pointer-events: none; }
 .radar-layers { display: flex; flex-wrap: wrap; gap: 3px 4px; }
 /* 레이어 칩: 켜짐 = 색 점 + 밝은 글자, 꺼짐 = 흐리게 + 취소선(체크박스보다 좁아 미니맵 아래 한 줄에 들어간다) */
@@ -1988,7 +1988,7 @@ html, body, #root {
 .radar-sw.btr { background: #d9a86c; }
 .radar-mapsvg .radar-btrname { fill: #f0cf9c; font-weight: 600; }
 .radar-sw.quest { background: #f0c040; }
-.radar-document { cursor: pointer; }
+.radar-document, .radar-quest-marker { cursor: pointer; }
 .radar-document-sheet, .radar-document-lines { stroke: #11272b; stroke-width: 1; stroke-linejoin: round; }
 .radar-document-sheet { fill: #54ddd5; }
 .radar-document-lines { fill: none; }
@@ -1997,6 +1997,7 @@ html, body, #root {
 .radar-sw.hazard { background: #ff9f1c; }
 .radar-sw.spawn { background: #ff4d4d; }
 .radar-sw.pmcspn { background: #ff477e; box-shadow: 0 0 0 1px #fff; }
+.radar-sw.documents { background: #54ddd5; }
 .radar-pmcspn { cursor: pointer; }
 .radar-sw.pmcthreat { background: #ff5252; box-shadow: 0 0 0 1px #ffb3b3; }
 .radar-threat-label { font-size: calc(9.5px * var(--map-ts, 1)); font-weight: 700; fill: #ff9c9c; paint-order: stroke; stroke: rgba(0, 0, 0, 0.9); stroke-width: 2.5px; pointer-events: none; }
@@ -2014,10 +2015,6 @@ html, body, #root {
 .radar-findloot-minpct:hover { color: var(--gold-bright); border-color: var(--gold-bright); }
 .radar-findloot-caches.on,
 .radar-findloot-minpct.on { background: rgba(255, 176, 96, 0.2); border-color: rgba(255, 176, 96, 0.75); color: #ffd6a6; }
-.radar-rich-chip { border-color: rgba(255, 212, 59, 0.55); color: #ffe58f; opacity: 0.9 !important; }
-.radar-rich-chip.on { background: rgba(255, 212, 59, 0.22); border-color: #ffd43b; color: #fff2b2; opacity: 1 !important; }
-.radar-loose-chip { border-color: rgba(255, 146, 43, 0.55); color: #ffc078; opacity: 0.9 !important; }
-.radar-loose-chip.on { background: rgba(255, 146, 43, 0.22); border-color: #ff922b; color: #ffe8cc; opacity: 1 !important; }
 .radar-rich-price { font: inherit; font-size: var(--card-fs-xxs); padding: 1px 6px; border: 1px solid rgba(255, 146, 43, 0.45); border-radius: 999px; background: rgba(0, 0, 0, 0.55); color: #ffc078; cursor: pointer; }
 .radar-rich-price.on { background: rgba(255, 146, 43, 0.2); border-color: #ff922b; color: #ffe8cc; }
 .radar-rich-price option { background: #14161b; color: #ffffff; }
@@ -2079,7 +2076,6 @@ html, body, #root {
 .radar-labelrow button { background: rgba(255, 224, 130, 0.14); color: #ffe082; border: 1px solid rgba(255, 224, 130, 0.45); border-radius: 5px; padding: 2px 8px; font-size: var(--card-fs-xs); cursor: pointer; }
 .radar-labelrow button:disabled { opacity: 0.35; cursor: default; }
 .radar-raidleft { position: absolute; left: 8px; top: 8px; padding: 2px 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.55); color: #ffe082; font-size: var(--card-fs-xs); font-weight: 700; pointer-events: none; }
-.radar-lootrow { margin-top: 4px; }
 .radar-planpanel { margin-top: 6px; padding: 8px; border: 1px solid rgba(64, 224, 208, 0.35); border-radius: 8px; background: rgba(8, 26, 26, 0.6); font-size: var(--card-fs-xs); }
 .radar-planrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }
 .radar-planrow select, .radar-planrow input { flex: 1 1 120px; min-width: 0; background: rgba(0, 0, 0, 0.35); color: inherit; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 5px; padding: 3px 6px; font-size: var(--card-fs-xs); }
@@ -2116,10 +2112,13 @@ html, body, #root {
 .radar-sw.mykeys { background: #7dff9a; }
 .radar-planrow input.mins { flex: 0 0 110px; }
 .radar-planstops button { padding: 0 5px; margin-left: 2px; }
-.radar-lootrow .radar-chip { font-size: var(--card-fs-xxs); }
 .radar-lootbadge { flex: none; vertical-align: -3px; }
-.radar-chip:not(.on) .radar-lootbadge { opacity: 0.35; }
 .radar-lootmark { cursor: pointer; }
+.radar-loot-floor { font-size: 11px; font-weight: 700; fill: #fff1a8; stroke: #121214; stroke-width: 3px; paint-order: stroke; pointer-events: none; }
+.radar-loot-access { display: grid; gap: 2px; margin-top: 4px; font-size: var(--card-fs-xs); }
+.radar-loot-access ul { margin: 0; padding-left: 17px; }
+.radar-loot-access .radar-link { color: var(--gold-light); }
+.radar-loot-floor-row, .radar-loot-access-note { color: var(--text-secondary); }
 .quest-warning.gunsmith .quest-trader { color: var(--gold-bright); }
 .quest-sub { color: var(--text-muted); }
 .price-stale { font-size: var(--card-fs-xs); color: var(--gold-bright); opacity: 0.9; margin-bottom: 2px; }
@@ -2132,18 +2131,21 @@ html, body, #root {
 .notice-below-x { background: none; border: none; color: inherit; cursor: pointer; padding: 0 2px; font-size: inherit; line-height: 1.2; }
 
 /* Side-by-side mode keeps the card's saved width and gives the rest to the map. */
+.overlay.wide { padding: 0; gap: 0; align-items: stretch; }
+.overlay.wide > .card { border: 0; border-radius: 0; box-shadow: none; max-height: 100vh; }
 .overlay.wide.map-left:not(.stack) { flex-direction: row-reverse; }
 /* 11-18 가로 배치: 지도 패널은 남는 폭만 쓰고(내용 폭 기준이면 지도 가로를 바꿀 때 패널이 시세 카드를 밀어 22px 씩 떨렸다 — 실측),
    시세 카드는 줄어들지 않는다. 위아래 배치(.stack)는 이미 1 1 0 */
 .overlay.wide:not(.stack) .wide-pane { flex: 1 1 0; }
 /* 11-18 나란히 보기를 켜고 끄는 동안(창 크기가 바뀔 때까지) 내용을 감춘다 — 작은 창에서 잘못된 배치가 한 프레임 번쩍이던 것 */
 .overlay.settling { visibility: hidden; }
-.overlay.wide:not(.stack) > .card:not(.wide-pane) { flex-shrink: 0; }
-.wide-pane { flex: 1 1 auto; min-width: 0; height: calc(100vh - 24px); max-height: none; overflow: hidden; display: flex; flex-direction: column; }
+.overlay.wide:not(.stack) > .card:not(.wide-pane) { flex-shrink: 0; height: 100vh; }
+.overlay.wide > .wide-pane { flex: 1 1 auto; min-width: 0; height: 100vh; padding: 0; overflow: hidden; display: flex; flex-direction: column; }
 .wide-pane .radar { flex: 1; min-height: 0; }
 .wide-pane .radar-mapblock { flex: 1; min-height: 0; }
-/* Keep the window resize handle at the actual bottom-right corner on either side. */
-.overlay.wide > .wide-resize-handle { position: fixed; right: 12px; bottom: 12px; width: 18px; height: 18px; z-index: 6; }
+.wide-pane .radar-mapwrap { border: 0; border-radius: 0; }
+.wide-pane .radar-under { padding: 0 8px 6px; }
+.wide-pane .radar-warn, .wide-pane .radar > .hint { margin-left: 8px; margin-right: 8px; }
 /* 지도 나란히 패널: 지도 왼쪽 + 대상 목록 오른쪽 열 */
 .radar-maprow { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
 .radar-maprow .radar-mapblock { flex: 1 1 auto; min-width: 0; }
@@ -2159,17 +2161,14 @@ html, body, #root {
    대상 목록은 지도 밑 한 줄 띠(--side-h). 가로 배치는 폭 1080 세로 모니터에서 지도가 300px 남짓으로 눌렸다(11-04 피드백) */
 /* .stack = 카드와 지도를 위아래로(세로 창이거나 지도 위치를 위·아래로 고름), .portrait = 창이 세로로 김(대상 목록을 지도 밑으로) */
 .overlay.wide.stack { flex-direction: column; align-items: stretch; }
-.overlay.wide.stack > .card:not(.wide-pane) { align-self: flex-start; height: auto !important; max-height: 38vh !important; }
+.overlay.wide.stack > .card:not(.wide-pane) { flex: 0 0 auto; width: 100% !important; height: auto !important; max-height: 38vh !important; }
 .overlay.wide.stack .wide-pane { flex: 1 1 0; height: auto; min-height: 0; }
-/* 지도 위(11-15 피드백 #62): 지도 패널을 위에 고정 높이로 — 카드 몫(38vh)을 늘 비워 둬서 카드 길이가 바뀌어도 지도가 안 움직인다.
-   100vh - 위아래 여백 24 - 카드 38vh - 사이 간격 12 */
-.overlay.wide.stack.map-top .wide-pane { order: -1; flex: 0 0 auto; height: calc(62vh - 36px); }
-/* 세로 창에서 지도 위: 카드 몫을 따로 비우면 지도가 반 가까이 줄어든다(세로 FHD 776 → 427) → 패널을 창 전체 높이로 두고
-   카드를 지도 밑 대상 목록 띠(--side-h)의 왼쪽에 겹쳐 놓는다. 목록은 카드 폭만큼 오른쪽으로 비킨다.
-   카드 위쪽 = 띠 위쪽(창 아래 여백 12 + 패널 안쪽 여백 11 + 띠 높이), 길어지면 띠 높이까지만(그 뒤는 카드 안에서 스크롤) */
-.overlay.wide.stack.map-top.portrait .wide-pane { height: calc(100vh - 24px); }
-.overlay.wide.stack.map-top.portrait > .card:not(.wide-pane) { position: absolute; z-index: 5; left: 27px; top: calc(100vh - 23px - var(--side-h, 28vh)); max-height: var(--side-h, 28vh) !important; }
-.overlay.wide.stack.map-top.portrait .radar-side { margin-left: calc(var(--wide-card-w, 280px) + 12px); }
+.overlay.wide.stack.map-top .wide-pane { order: -1; }
+.overlay.wide.stack.map-top.portrait > .card:not(.wide-pane) {
+  position: absolute; z-index: 5; left: 0; bottom: 0; width: var(--wide-card-w, 280px) !important;
+  height: var(--side-h, 28vh) !important; max-height: var(--side-h, 28vh) !important;
+}
+.overlay.wide.stack.map-top.portrait .radar-side { margin-left: var(--wide-card-w, 280px); }
 .overlay.wide.portrait .radar-maprow { flex-direction: column; align-items: stretch; }
 .overlay.wide.portrait .radar-side { flex: 0 0 auto; height: var(--side-h, 28vh); max-height: var(--side-h, 28vh); }
 
@@ -2253,6 +2252,7 @@ html, body, #root {
 .radar-friendlabel { font-size: calc(10px * var(--map-ts, 1)); font-weight: 700; paint-order: stroke; stroke: rgba(0, 0, 0, 0.9); stroke-width: 2.8px; pointer-events: none; }
 .radar-friend { cursor: pointer; }
 .radar-party-quest { cursor: pointer; }
+.radar-reference-marker { cursor: pointer; }
 .radar-friend.flash .radar-friend-dot { animation: radar-friend-flash 0.5s ease-in-out 4; }
 @keyframes radar-friend-flash { 0%, 100% { r: 5.5px; stroke: #000; } 50% { r: 9px; stroke: #fff; } }
 /* 파티 패널 */
@@ -2323,6 +2323,79 @@ html, body, #root {
 .manual-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: 100%; margin: 0 0 6px; padding: 5px 8px; border-color: var(--gold-light); color: var(--gold-light); }
 /* 11-07 인게임 메모 반영: 파티 내 닉네임 라벨·안내, 피드백 진단 설명 한 줄 */
 .party-name-lbl { font-size: var(--card-fs-xs); color: var(--text-muted); white-space: nowrap; }
+.card.reference-open { display: flex; flex-direction: column; height: var(--reference-height, auto); padding-bottom: 18px; overflow: hidden; }
+.reference-open > :not([data-panel="overlay-header"], [data-panel="reference"], .reference-resize-handle) { display: none !important; }
+.reference-open > [data-panel="overlay-header"] { flex: none; }
+.reference-open > [data-panel="reference"] { display: flex; flex: 1 1 auto; min-height: 0; }
+.reference-open .reference-resize-handle {
+  width: 56px; height: 12px; bottom: 2px; right: calc(50% - 28px); border-radius: 4px; cursor: ns-resize; touch-action: none;
+  background: linear-gradient(var(--gold-light), var(--gold-light)) center / 28px 2px no-repeat;
+}
+.overlay.wide.stack > .card.reference-open {
+  height: var(--reference-height, auto) !important;
+  max-height: calc(100vh - min(220px, 45vh)) !important;
+}
+.overlay.wide.stack.map-top.portrait > .card.reference-open {
+  top: 0; bottom: auto; height: var(--reference-height, auto) !important; max-height: 100vh !important;
+}
+.reference {
+  display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0;
+  max-height: var(--reference-height, min(640px, calc(100vh - 86px)));
+  color: var(--text-primary); font-size: var(--card-fs-sm);
+}
+.reference-head { display: flex; flex: none; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border-subtle); }
+.reference-head h2 { flex: 1; margin: 0; font-size: var(--card-fs); color: var(--gold-light); }
+.reference button, .reference-search { font: inherit; color: inherit; background: #181818; border: 1px solid var(--border-default); border-radius: 5px; padding: 4px 8px; }
+.reference button { cursor: pointer; }
+.reference button:hover, .reference button:focus-visible, .reference button[aria-pressed="true"] { border-color: var(--gold-bright); color: var(--gold-light); }
+.reference-body { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 8px 1px 4px; }
+.reference-search { box-sizing: border-box; width: 100%; padding: 7px 9px; }
+.reference-filters, .reference-actions { display: flex; flex-wrap: wrap; gap: 5px; margin: 7px 0; }
+.reference-filters button, .reference-actions button { font-size: var(--card-fs-xs); }
+.reference-muted { color: #cdc4b0; font-size: var(--card-fs-xs); }
+.reference-notice { margin: 8px 0; }
+.reference-results { display: grid; gap: 3px; margin: 8px 0 0; padding: 0; list-style: none; }
+.reference-results button, .reference-locations button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; text-align: left; overflow-wrap: anywhere; }
+.reference-results small, .reference-locations small { color: var(--gold-light); font-size: var(--card-fs-xs); }
+.reference-results small { flex: none; }
+.reference-article h3 { margin: 3px 0 2px; font-size: calc(var(--card-fs) * 1.15); line-height: 1.25; }
+.reference-article h4 { margin: 10px 0 3px; color: var(--gold-light); }
+.reference-article p { margin: 6px 0; }
+.reference-article p:empty { display: none; }
+.reference-type { font-size: var(--card-fs-xs); color: var(--gold-light); }
+.reference-article ul { margin: 0; padding: 0 0 0 16px; }
+.reference-article li { margin: 2px 0; }
+.reference .reference-link { padding: 0; background: transparent; border: 0; color: var(--gold-light); text-decoration: underline; text-underline-offset: 2px; text-align: left; }
+.reference-locations { display: grid; gap: 4px; }
+.reference-locations button { justify-content: flex-start; }
+.reference-locations svg { flex: none; }
+.reference-locations small { display: block; }
+.reference-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; margin-bottom: 9px; }
+.reference-tabs button { min-width: 0; padding: 6px 3px; overflow-wrap: anywhere; }
+.reference-article-head, .reference-saved-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px; }
+.reference-article-head h3 { overflow-wrap: anywhere; }
+.reference-saved-row { align-items: stretch; }
+.reference button.reference-star { display: grid; place-items: center; min-width: 30px; min-height: 29px; padding: 2px 6px; color: var(--gold-light); font-size: 1.25em; line-height: 1; }
+.reference-star[aria-pressed="true"] { background: rgba(255, 213, 79, 0.12); }
+.reference-saved-tools { display: flex; justify-content: flex-end; }
+.reference-saved-tools button { font-size: var(--card-fs-xs); }
+.reference-raid-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 6px; }
+.reference-raid-controls label { display: grid; gap: 3px; flex: 1; min-width: 120px; }
+.reference-raid-controls select { width: 100%; min-height: 27px; font: inherit; color: inherit; background: #181818; border: 1px solid var(--border-default); border-radius: 5px; padding: 3px 5px; }
+.reference-raid-section { border-top: 1px solid var(--border-subtle); margin-top: 9px; padding-top: 7px; }
+.reference-raid-section h3 { margin: 0 0 4px; color: var(--gold-light); font-size: var(--card-fs); }
+.reference-raid-section h4 { margin: 6px 0 2px; font-size: var(--card-fs-xs); }
+.reference-raid-section p { margin: 4px 0; }
+.reference-raid-section ul { margin: 3px 0; padding-left: 16px; }
+.reference-raid-section .reference-raid-list { list-style: none; padding-left: 0; }
+.reference-raid-quest { padding: 4px 0; }
+.reference-raid-quest-head { display: flex; align-items: start; gap: 5px; }
+.reference-raid-quest details { margin: 3px 0 0 22px; }
+.reference-raid-quest summary { cursor: pointer; color: #cdc4b0; font-size: var(--card-fs-xs); }
+.reference-raid-quest .reference-locations { margin-top: 4px; }
+.reference-raid-quest .reference-locations button { justify-content: space-between; }
+.reference-raid-exit { padding: 2px 0; }
+.reference-raid-exit small { margin-left: 6px; color: #cdc4b0; font-size: var(--card-fs-xs); }
 .party-hint { font-size: var(--card-fs-xs); color: var(--text-muted); margin: -2px 0 4px; }
 .feedback-diag-note { font-size: var(--card-fs-xs); color: var(--text-muted); line-height: 1.35; margin: 0 0 6px; }
 /* 1.3.1 처음 사용자에게만 상단 아이콘 이름(시작 카드와 같은 수명) */

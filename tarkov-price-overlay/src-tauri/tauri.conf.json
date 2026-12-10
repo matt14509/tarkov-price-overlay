@@ -55,7 +55,7 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "externalBin": ["binaries/tarkov-server"],
+    "externalBin": ["binaries/tarkov-server", "binaries/tarkov-flea"],
     "resources": {
       "binaries/_internal": "_internal",
       "binaries/tarkov-server.pkg": "tarkov-server.pkg",

@@ -25,6 +25,7 @@ import { CARD_FONT_BUMP_KEY, CARD_FONT_DEFAULT, cardFontOptions, resolveCardFont
 import { PLAYER_LEVEL_MAX, PLAYER_LEVEL_MIN, loadPlayerLevel, parsePlayerLevelInput, savePlayerLevel } from "./fleaLevel";
 import { itemPriceColorTier } from "./priceColor";
 import { sameAutoShot, type AutoShotAction, type AutoShotStatus } from "./autoShot";
+import type { ReferenceAction, ReferenceLocation, ReferenceView } from "./reference";
 import { cmpVersion } from "./version";
 import { MINI_LABEL, type MiniPayload } from "./MiniWindow";
 import { sellAdvice, stillNeeded, WEAK_ALTERNATIVES, type AdviceQuest, type AdviceHideout } from "./sellAdvice";
@@ -167,7 +168,7 @@ const DODGE_MOD_BIT: Record<string, number> = { ctrl: 1, shift: 2, alt: 4, none:
 // 꼬리표 = SHA-256("reply-id:"+설치ID) 앞 16자, 키 = SHA-256("reply-key:"+설치ID)(AES-GCM). 본 것(n = 답장 시각)은 기억.
 const REPLIES_SEEN_KEY = "tarkov.repliesSeen";
 type DevReply = { n: number; text: string; at: number; msg: string };
-type OverlayHeaderAction = "drag" | "reset" | "history" | "radar" | "wide" | "settings" | "hide";
+type OverlayHeaderAction = "drag" | "reset" | "history" | "radar" | "reference" | "wide" | "settings" | "hide";
 type MapSettingsAction =
   | { kind: "check"; setting: "wide" | MapPreference; enabled: boolean }
   | { kind: "side"; value: WideMapSide }
@@ -1155,14 +1156,6 @@ type Region = {
   // Master auto-hide switch. Off = the card stays up until the user hides it
   // explicitly (✕ / toggle hotkey). hideDelaySec only applies while this is on.
   autoHide: boolean;
-  // Display prefs — what to show in the result card. Default minimal:
-  // only flea / trader / slot price are shown.
-  show24hRange: boolean;
-  showLastTrade: boolean;
-  // 직전 거래 가격을 플리·상인과 같은 본 가격 스타일로 강조(피드백 #50).
-  // 기본 꺼짐 — 다른 사용자의 카드 모양은 그대로 둔다.
-  highlightLastTrade: boolean;
-  showWeight: boolean;
   showBuyFor: boolean;
   showBartersFor: boolean;
   showBartersUsing: boolean;
@@ -1192,7 +1185,6 @@ type Region = {
   // Loot-tier letter badge (D/C/B/A/S) next to ₽/slot. When off, the
   // slot price renders bare. Tier rules live in computeLootTier().
   showLootTier: boolean;
-  // 11-05 플리 실수령(수수료 차감)·보관/판매 판정 줄
   showSellAdvice: boolean;
   // Ammo Matrix panel: auto-expands on the card when the lookup result is
   // a weapon or a round. Off entirely hides the panel even on ammo/weapon.
@@ -1214,7 +1206,6 @@ const SECTION_KEYS = [
   "hideoutNeeds",
   "ammoMatrix",
   "quests",
-  "slotLine",
 ] as const;
 type SectionKey = (typeof SECTION_KEYS)[number];
 
@@ -1266,11 +1257,7 @@ const DEFAULT_REGION: Region = {
   gameMode: "regular",
   hideDelaySec: 5,
   autoHide: true,
-  show24hRange: true,
-  showLastTrade: true,
-  highlightLastTrade: false,
   showCraftsUsing: true,
-  showWeight: true,
   showBuyFor: true,
   showBartersFor: true,
   showBartersUsing: true,
@@ -1301,7 +1288,7 @@ const WIDE_KEY = "tarkov.wideMode";
 // 11-28 피드백 #67: "0" = 레이드가 끝나도 미니맵 그대로(기본 = 레이드 끝에 숨기고 다음 레이드 로딩 때 다시 띄움)
 const WIDE_PREV_POS_KEY = "tarkov.wideMode.prevPos";
 // 나란히 모드 창을 사용자가 끌어서 바꾼 크기·위치(물리 px). 없으면 모니터 전체(11-04 피드백 #54)
-const WIDE_RECT_KEY = "tarkov.wideMode.rect"; // 지도 표시 중 카드 전체 불투명도 하한(%)
+const WIDE_RECT_KEY = "tarkov.wideMode.rect";
 const HOTKEY_KEY = "tarkov.hotkey";
 const TOGGLE_HOTKEY_KEY = "tarkov.toggleHotkey";
 // "조회 키를 게임에도 전달": RegisterHotKey 대신 키 상태만 엿들어 게임 스크린샷 키와 같은 키를 쓸 수 있게
@@ -1320,6 +1307,7 @@ const CARD_WIDTH_KEY = "tarkov.cardWidth";
 // User-overridden card height (px). null = auto (fits content, clamped to
 // screen). Set by dragging the resize handle in the card's bottom-right corner.
 const CARD_HEIGHT_KEY = "tarkov.cardHeight";
+const REFERENCE_HEIGHT_KEY = "tarkov.referenceHeight";
 // Capture-region preview anchor mode. "center" pins the rectangles to the
 // primary monitor center while the user adjusts sliders (so rectangles stay
 // put for fine adjustment); "cursor" keeps the legacy cursor-following
@@ -1359,8 +1347,6 @@ const questModeOfGameMode = (g: GameMode): "pvp" | "pve" | "season" =>
   g === "pve" ? "pve" : g === "pvp-season" ? "season" : "pvp";
 const WIN_BASE_W = 800;
 // 나란히 모드 창 최소 크기(논리 px) — 이보다 작으면 시세 카드와 지도가 한 줄에 안 들어간다
-const WIDE_MIN_W = 720;
-const WIDE_MIN_H = 420;
 const FONT_DEFAULT = 13;
 // Card width drag-resize bounds (px). Min keeps the layout from collapsing;
 // max stays within the 800px logical window so the card never clips at the
@@ -1370,6 +1356,7 @@ const CARD_W_MAX = 760;
 // Card height drag-resize floor (px). The ceiling is the screen height
 // (screenMaxH) computed at runtime. null = auto (fits content).
 const CARD_H_MIN = 80;
+const REFERENCE_H_MIN = 220;
 // Overlay padding (12px top + 12px bottom) — kept in sync with .overlay in App.css.
 const WIN_VPAD = 24;
 // Leave a small margin from the screen edge so the OS taskbar / window chrome
@@ -1626,13 +1613,10 @@ function formatHotkeyLabel(
 function eventToAccelerator(e: KeyboardEvent): string | null {
   let key: string | null = null;
   const c = e.code;
-  if (/^F([1-9]|1[0-2])$/.test(c)) key = c;
+  if (/^F([1-9]|1\d|2[0-4])$/.test(c)) key = c;
   else if (/^Key[A-Z]$/.test(c)) key = c.slice(3);
   else if (/^Digit[0-9]$/.test(c)) key = c.slice(5);
-  else if (c === "Space") key = "Space";
-  else if (c === "Enter") key = "Enter";
-  else if (c === "Tab") key = "Tab";
-  else if (c === "Escape") return null; // reserve Escape to cancel recording
+  else if (/^(Space|Enter|Tab|Delete|Insert|Home|End|PageUp|PageDown|Backspace|Arrow(Up|Down|Left|Right)|ScrollLock)$/.test(c)) key = c;
   if (!key) return null;
 
   const mods: string[] = [];
@@ -1795,6 +1779,19 @@ function App() {
   const [rstTraders, setRstTraders] = useState<string[]>(() => loadTraders(localStorage));
   const [rstList, setRstList] = useState<ResetRow[]>([]); // 설정의 상인 고르기용(고른 것 + 안 고른 것)
   const [rstToast, setRstToast] = useState<string | null>(null);
+  const [fleaSaleToast, setFleaSaleToast] = useState<string | null>(null);
+  useEffect(() => {
+    let timer = 0;
+    const unlisten = listen<string>("flea-sale-status", ({ payload }) => {
+      setFleaSaleToast(payload);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setFleaSaleToast(null), 6500);
+    });
+    return () => {
+      window.clearTimeout(timer);
+      unlisten.then((off) => off()).catch(() => {});
+    };
+  }, []);
   const rstNotifiedRef = useRef<Set<string>>(new Set());
   const rstKeys = [...rstTraders].sort().join(",");
   useEffect(() => {
@@ -1877,6 +1874,11 @@ function App() {
       return { ...r, sectionOrder: arr };
     });
   const [showSettings, setShowSettings] = useState(false);
+  const [reference, setReference] = useState<ReferenceView | "search" | null>(null);
+  const [referenceMap, setReferenceMap] = useState<{ map: string; point?: ReferenceLocation } | null>(null);
+  const referencePoint = referenceMap?.point ?? null;
+  const referenceOpenRef = useRef(false);
+  referenceOpenRef.current = reference !== null;
   const [hotkey, setHotkey] = useState<string>(loadHotkey);
   const [toggleHotkey, setToggleHotkey] =
     useState<string>(loadToggleHotkey);
@@ -2169,6 +2171,12 @@ function App() {
   const [cardWidth, setCardWidth] = useState<number | null>(loadCardWidth);
   // User-dragged card height override (px). null = auto (fits content).
   const [cardHeight, setCardHeight] = useState<number | null>(loadCardHeight);
+  const [referenceHeight, setReferenceHeight] = useState<number | null>(() => {
+    const value = Number(localStorage.getItem(REFERENCE_HEIGHT_KEY));
+    return Number.isFinite(value) && value >= REFERENCE_H_MIN ? value : null;
+  });
+  const referenceHeightRef = useRef(referenceHeight);
+  referenceHeightRef.current = referenceHeight;
   // Mirror of cardHeight for the ResizeObserver callback (closures capture a
   // stale state value; the observer must read the current override).
   const cardHeightRef = useRef<number | null>(cardHeight);
@@ -2180,16 +2188,11 @@ function App() {
   showSettingsRef.current = showSettings;
   const captureModalOpenRef = useRef<boolean>(captureModalOpen);
   captureModalOpenRef.current = captureModalOpen;
-  // The card-height override applies ONLY to the plain price-card view. The
-  // settings panel and the capture modal each render full-height content
-  // with their own sizing, so the override must yield to them — otherwise
-  // the card box stays locked to the dragged height while the window sizes
-  // to the sub-panel's content, leaving an empty gap or clipping it.
-  // 지도도 마찬가지 — 크기 슬라이더가 패널 크기를 정하므로 끌어 놓은 카드 높이에 갇히면 안 된다.
-  const cardHeightOverrideForResize = (): number | null =>
-    showSettingsRef.current || captureModalOpenRef.current || radarActiveRef.current
-      ? null
-      : cardHeightRef.current;
+  const cardHeightOverrideForResize = (): number | null => {
+    if (referenceOpenRef.current) return referenceHeightRef.current;
+    if (showSettingsRef.current || captureModalOpenRef.current || radarActiveRef.current) return null;
+    return cardHeightRef.current;
+  };
   // True while the bottom-right resize handle is being dragged. Keeps the
   // click-through poll from re-enabling pass-through when the cursor briefly
   // leaves the card rect mid-drag (the window would otherwise eat the drag).
@@ -2353,6 +2356,7 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const pickRadarMini = (v: boolean) => {
+    if (v) setReferenceMap(null);
     dailyAdd(v ? "mmn" : "mmf"); // 11-10 통계: 미니 지도로 줄임·다시 펼침
     if (!v) miniReturnRef.current = false;
     setRadarMini(v);
@@ -2402,7 +2406,7 @@ function App() {
   // 원래 자리에 시세 카드가 뜬다(다음 스크린샷으로 지도가 다시 열리면 다시 PiP).
   // 11-06 사용자 결정: 미니맵 모드와 PiP 를 하나로 — 미니맵 모드를 켜면 늘 이 방식(창 = 지도 크기, 따로 둔 자리, 자동으로 안 숨김).
   // F2 조회 땐 원래 카드 자리·크기로 시세를 보여 주고, 카드 숨김 시간이 지나면 작은 지도로 돌아온다(miniReturnRef).
-  const pipActive = radarMini && radarActive && !showSettings && !wideMode;
+  const pipActive = radarMini && radarActive && !showSettings && !wideMode && !reference && !referenceMap;
   const pipActiveRef = useRef(pipActive);
   pipActiveRef.current = pipActive;
   const pipPrevRef = useRef<{ x: number; y: number } | null>(null); // PiP 들어가기 전 창 위치(물리 px)
@@ -2416,7 +2420,6 @@ function App() {
     if (pipActive) miniAutoHiddenRef.current = false; // 11-28 #67 어떤 길로든 미니맵이 다시 떴으면 '우리가 숨긴 것' 표시를 푼다
   }, [pipActive]);
   const paneRef = useRef<HTMLDivElement>(null);
-  const wideResizeRef = useRef<HTMLDivElement>(null);
   // 세로 모니터(높이 > 폭)에서 나란히 모드 = 카드 위·지도 아래 전체 폭·목록은 지도 밑(11-04 피드백 "세로 서브모니터에서 공간 활용이 아쉽다")
   const [portrait, setPortrait] = useState(false);
   const [sideH, setSideH] = useState(0); // 세로 배치에서 대상 목록에 주는 높이(px)
@@ -3464,7 +3467,6 @@ function App() {
     const rect = cardEl.getBoundingClientRect();
     if (!(rect.width > 0 && rect.height > 0)) return false;
     const paneRect = paneRef.current?.getBoundingClientRect() ?? null; // 지도 나란히 패널도 클릭을 받아야 한다
-    const resizeRect = wideResizeRef.current?.getBoundingClientRect() ?? null;
     const g = winGeomRef.current;
     let winPos: { x: number; y: number };
     let winScale: number;
@@ -3487,9 +3489,7 @@ function App() {
       cursor.x < winPos.x + Math.ceil((r.left + r.width) * dpr) + EDGE_PAD &&
       cursor.y >= winPos.y + Math.floor(r.top * dpr) - EDGE_PAD &&
       cursor.y < winPos.y + Math.ceil((r.top + r.height) * dpr) + EDGE_PAD;
-    const over = hit(rect) ||
-      (!!paneRect && paneRect.width > 0 && hit(paneRect)) ||
-      (!!resizeRect && resizeRect.width > 0 && hit(resizeRect));
+    const over = hit(rect) || (!!paneRect && paneRect.width > 0 && hit(paneRect));
     // 카드 위에서 누른 채 끄는 중이면 판정이 잠깐 '밖'으로 흔들려도 카드 위로 본다(11-05 모니터 넘겨 끌 때 창이 사라지던 것)
     holdRef.current = holdStep(holdRef.current, over, !!cursor.left);
     return holdRef.current.over;
@@ -3529,7 +3529,7 @@ function App() {
     if (wideModeRef.current) return;
     if (pipActiveRef.current) return; // 미니맵(작은 지도)은 계속 떠 있어야 한다
     // Don't auto-hide while settings is open — the user is mid-interaction.
-    if (settingsOpenRef.current) return;
+    if (settingsOpenRef.current || referenceOpenRef.current) return;
     if (tourStepRef.current !== null) return; // 11-08 둘러보기를 읽는 중(처음 사용자) — 카드가 사라지면 안 된다
     // Cursor parked on the card keeps it alive. Without this, any
     // scheduleHide fired while the user is ALREADY hovering (lookup
@@ -3867,10 +3867,12 @@ function App() {
   const companionOnRef = useRef(companionOn);
   companionOnRef.current = companionOn;
   const companionMap = radarData?.map?.id ?? null;
-  const companionMode = radarData?.quest_mode ?? radarData?.setting_mode ?? "regular";
+  const mapMode = (radarData?.quest_mode ?? radarData?.setting_mode ?? region.gameMode) as GameMode;
+  const mapModeRef = useRef(mapMode);
+  mapModeRef.current = mapMode;
   const companionQuests = useMemo(
-    () => companionOn && party.showQuests ? partyQuestsForMap(party.questShares, companionMap, companionMode) : undefined,
-    [companionOn, party.showQuests, party.questShares, companionMap, companionMode],
+    () => companionOn && party.showQuests ? partyQuestsForMap(party.questShares, companionMap, mapMode) : undefined,
+    [companionOn, party.showQuests, party.questShares, companionMap, mapMode],
   );
   const miniPayloadRef = useRef<MiniPayload | null>(null);
   miniPayloadRef.current = { data: radarData, lang: region.lang, showScav: radarShowScav, snap: miniSnap, fontSize: region.fontSize, opacity: region.opacity, bgOpacity: region.bgOpacity, partyQuests: companionQuests };
@@ -4022,33 +4024,19 @@ function App() {
             const mons = await availableMonitors();
             mon = mons.find((m) => pt.x >= m.position.x && pt.x < m.position.x + m.size.width && pt.y >= m.position.y && pt.y < m.position.y + m.size.height) ?? null;
           } catch {}
-          if (!mon) mon = await currentMonitor();
+          if (!mon) mon = await currentMonitor() ?? await primaryMonitor();
           if (dead) return;
-          wideSaveArmedAtRef.current = Date.now() + 1500; // 켜는 순간의 이동·크기 변경은 '사용자가 바꾼 크기'가 아니다
-          await win.setMinSize(new LogicalSize(WIDE_MIN_W, WIDE_MIN_H)).catch(() => {});
-          // 11-07 나란히에서만 최대화 허용 — 모니터 위로 끌어 올리는 Windows 스냅이 '모니터 채우기'가 된다(아래 save 가 받음).
-          // 보통 모드는 tauri.conf maximizable=false(최대화되면 내용 높이 로직이 되돌려 커졌다 줄어드는 현상)
-          await invoke("set_maximizable_keep_visible", { maximizable: true }).catch(() => {}); // 11-17 F2 로 띄운 창이 숨던 것 — 셸이 다시 보이게 한다
+          await invoke("set_overlay_wide_mode", { wide: true }).catch(() => {});
           const saved = await savedWideRect();
           if (dead) return;
-          if (saved) {
-            await win.setPosition(new PhysicalPosition(saved.x, saved.y));
-            await win.setSize(new PhysicalSize(saved.w, saved.h));
-            log(`wide: on (saved ${saved.w}x${saved.h} @ ${saved.x},${saved.y})`);
-          } else {
-            if (mon) {
-              await win.setPosition(new PhysicalPosition(mon.position.x, mon.position.y));
-              await win.setSize(new PhysicalSize(mon.size.width, mon.size.height));
-            }
-            log(`wide: on (monitor ${mon?.name ?? "?"} ${mon?.size.width}x${mon?.size.height})`);
-          }
+          const fill = saved ?? (mon && { x: mon.position.x, y: mon.position.y, w: mon.size.width, h: mon.size.height });
+          if (fill) await applyWideRect(fill);
           void loadRadar();
           await settle();
         } else {
           const raw = localStorage.getItem(WIDE_PREV_POS_KEY);
           localStorage.removeItem(WIDE_PREV_POS_KEY);
-          await win.setMinSize(null).catch(() => {}); // 일반 카드 창은 내용 높이(100px~)까지 줄어든다
-          await invoke("set_maximizable_keep_visible", { maximizable: false }).catch(() => {});
+          await invoke("set_overlay_wide_mode", { wide: false }).catch(() => {});
           dprHoldRef.current = null; // 배율 왕복 멈춤이 남아 있으면 내용 크기로 못 돌아간다
           dprFlipsRef.current = [];
           applyRef.current?.(); // 내용 크기로 되돌린다
@@ -4069,30 +4057,21 @@ function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wideMode]);
-  // ── 나란히 모드 창 크기·위치(피드백 #54) ─────────────────────────────
-  // 모니터 전체가 기본. 패널 오른쪽 아래 모서리를 끌면 크기, 시세 카드 머리글을 끌면 위치가 바뀌고 그 값을 기억한다
-  // (다음에 켤 때 그대로). 모서리를 두 번 누르면 지금 모니터 전체로 되돌리고 기억도 지운다.
-  // 저장값의 왼쪽 위가 지금 연결된 어느 모니터에도 없으면(모니터를 뺐을 때) 무시하고 모니터 전체로.
-  const wideSaveArmedAtRef = useRef(0);
-  const savedWideRect = async (): Promise<{ x: number; y: number; w: number; h: number } | null> => {
+  const wideGeometryUntilRef = useRef(0);
+  const applyWideRect = async (rect: { x: number; y: number; w: number; h: number }) => {
+    const win = getCurrentWindow();
+    wideGeometryUntilRef.current = Date.now() + 600;
+    await win.setPosition(new PhysicalPosition(rect.x, rect.y));
+    await win.setSize(new PhysicalSize(rect.w, rect.h));
+    localStorage.setItem(WIDE_RECT_KEY, JSON.stringify(rect));
+  };
+  const savedWideRect = async () => {
     try {
       const r = JSON.parse(localStorage.getItem(WIDE_RECT_KEY) || "null");
       if (!r || ![r.x, r.y, r.w, r.h].every(Number.isFinite) || r.w < 200 || r.h < 150) return null;
       const mons = await availableMonitors();
-      // 모니터 작업 영역(작업표시줄 제외) 안으로 맞춘다 — 창을 모니터 끝 너머로 끌어 저장하면(11-05 실측: 1920 모니터에 폭 1951)
-      // 오른쪽 아래 크기 손잡이가 화면 밖으로 나가 다시 줄일 방법이 없었다.
-      const areas = mons.map((m) => {
-        const wa = m.workArea ?? { position: m.position, size: m.size };
-        return { x: wa.position.x, y: wa.position.y, w: wa.size.width, h: wa.size.height };
-      });
-      const fit = (await loadWebUi()).fit_wide_rect(r, areas);
-      if (!fit) return null;
-      const { x, y, w, h } = fit;
-      if (x !== r.x || y !== r.y || w !== r.w || h !== r.h) {
-        log(`wide: saved rect ${r.w}x${r.h} @ ${r.x},${r.y} → clamped ${w}x${h} @ ${x},${y}`);
-        localStorage.setItem(WIDE_RECT_KEY, JSON.stringify({ x, y, w, h }));
-      }
-      return { x, y, w, h };
+      const areas = mons.map(({ position, size }) => ({ x: position.x, y: position.y, w: size.width, h: size.height }));
+      return (await loadWebUi()).wide_monitor_rect(r, areas);
     } catch {
       return null;
     }
@@ -4101,65 +4080,47 @@ function App() {
     if (!wideMode) return;
     const win = getCurrentWindow();
     let timer = 0;
-    const save = () => {
-      if (Date.now() < wideSaveArmedAtRef.current) return;
+    let dead = false;
+    const fit = () => {
+      if (dead || Date.now() < wideGeometryUntilRef.current) return;
       window.clearTimeout(timer);
       timer = window.setTimeout(async () => {
-        resizingRef.current = false; // 모서리 끌기가 끝났다(크기 변경 이벤트가 0.4초 멈춤)
-        if (!wideModeRef.current || Date.now() < wideSaveArmedAtRef.current) return;
+        if (dead || Date.now() < wideGeometryUntilRef.current) return;
         try {
-          // 11-07 사용자: 모니터 맨 위로 끌어 최대화하면 커졌다 바로 줄어듦 → 최대화는 '이 모니터 채우기'로 받고 최대화 상태는 푼다
-          if (await win.isMaximized().catch(() => false)) {
-            log("wide: maximized → fill monitor");
-            await invoke("unmaximize_keep_visible").catch(() => {}); // 11-17 F2 로 띄운 창이 숨지 않게(셸이 다시 보이게 한다)
-            await resetWideRect();
+          if (await win.isMinimized() || dead) return;
+          const cursor = await invoke<{ left?: boolean }>("get_cursor_position").catch(() => null);
+          if (cursor?.left) {
+            fit();
             return;
           }
-          const [pos, size] = await Promise.all([win.outerPosition(), win.outerSize()]);
-          localStorage.setItem(WIDE_RECT_KEY, JSON.stringify({ x: pos.x, y: pos.y, w: size.width, h: size.height }));
-          // 모니터 작업 영역 밖으로 늘리거나 옮겼으면 바로 안쪽으로(손잡이가 화면 밖으로 나가지 않게)
-          const c = await savedWideRect();
-          if (c && (c.x !== pos.x || c.y !== pos.y || c.w !== size.width || c.h !== size.height)) {
-            wideSaveArmedAtRef.current = Date.now() + 1500;
-            await win.setPosition(new PhysicalPosition(c.x, c.y));
-            await win.setSize(new PhysicalSize(c.w, c.h));
+          const [mon, pos, size] = await Promise.all([
+            currentMonitor().then((monitor) => monitor ?? primaryMonitor()),
+            win.outerPosition(),
+            win.outerSize(),
+          ]);
+          if (!mon || dead) return;
+          const { position: { x, y }, size: { width: w, height: h } } = mon;
+          if (pos.x !== x || pos.y !== y || size.width !== w || size.height !== h) {
+            if (await win.isMaximized().catch(() => false)) await invoke("unmaximize_keep_visible").catch(() => {});
+            if (!dead) await applyWideRect({ x, y, w, h });
           }
         } catch {}
       }, 400);
     };
-    const unMoved = win.onMoved(save);
-    const unResized = win.onResized(save);
+    const unMoved = win.onMoved(fit);
+    const unResized = win.onResized(fit);
     return () => {
+      dead = true;
       window.clearTimeout(timer);
       unMoved.then((f) => f()).catch(() => {});
       unResized.then((f) => f()).catch(() => {});
     };
   }, [wideMode]);
-  const onWideResizeDown = (e: React.PointerEvent) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    // 끄는 동안 클릭 투과를 켜지 않게(커서가 잠깐 패널 밖으로 빠져도) — 크기 변경이 멈추면 save 가 푼다
-    resizingRef.current = true;
-    window.setTimeout(() => {
-      resizingRef.current = false;
-    }, 15000); // 안전장치: 끌기 이벤트가 전혀 안 오면
-    getCurrentWindow()
-      .startResizeDragging("SouthEast")
-      .catch((err) => {
-        resizingRef.current = false;
-        log(`wide: resize drag failed ${String(err)}`);
-      });
-  };
   const resetWideRect = async () => {
-    localStorage.removeItem(WIDE_RECT_KEY);
-    wideSaveArmedAtRef.current = Date.now() + 1500;
     try {
-      const win = getCurrentWindow();
-      const mon = await currentMonitor();
+      const mon = await currentMonitor() ?? await primaryMonitor();
       if (mon) {
-        await win.setPosition(new PhysicalPosition(mon.position.x, mon.position.y));
-        await win.setSize(new PhysicalSize(mon.size.width, mon.size.height));
-        log(`wide: reset to monitor ${mon.size.width}x${mon.size.height}`);
+        if (wideModeRef.current) await applyWideRect({ x: mon.position.x, y: mon.position.y, w: mon.size.width, h: mon.size.height });
       }
     } catch {}
   };
@@ -4217,6 +4178,7 @@ function App() {
         if (lt != null && lt !== radarLoadingTsRef.current) {
           radarLoadingTsRef.current = lt;
           radarMapRef.current = null; // 새 레이드 — 수동 선택은 풀고 로그 맵으로
+          setReferenceMap(null);
           radarManualFallbackRef.current = null; // 로그로 맵이 잡히는 PC — 되돌릴 수동 맵 없음
           log(`radar: map loading ${d.loading!.map}`);
           prefetchMap(d.loading!.map, region.lang, region.gameMode);
@@ -4238,6 +4200,13 @@ function App() {
         const rst = d.raid?.state ?? null;
         const prevRst = raidStateRef.current;
         raidStateRef.current = rst;
+        const displayed = radarDataRef.current;
+        if (displayed && ((d.raid && d.raid.state !== displayed.raid?.state) ||
+            (d.raid_side && d.raid_side !== displayed.raid_side))) {
+          setRadarData((current) => current && {
+            ...current, raid: d.raid ?? current.raid, raid_side: d.raid_side ?? current.raid_side,
+          });
+        }
         // 사용자가 토글 단축키로 이미 숨긴 미니맵(cardVisible 꺼짐)은 건드리지 않는다 — '우리가 숨김' 표시가 없으니 다음 레이드에도 안 띄움
         if (prevRst === "raid" && rst === "out" && miniAutoHideRef.current && pipActiveRef.current && cardVisibleRef.current) {
           log("radar: mini auto-hide (raid ended)");
@@ -4297,6 +4266,7 @@ function App() {
           if (!first && d.shot && d.shot.age <= RADAR_POPUP_MAX_AGE_SEC) {
             if (radarMapRef.current) radarManualFallbackRef.current = radarMapRef.current;
             radarMapRef.current = null; // 새 레이드일 수 있으니 수동 선택은 풀고 로그로 다시 감지(못 찾으면 loadRadar 가 되돌린다)
+            setReferenceMap(null);
             log(`radar: new screenshot ${id}`);
             if (d.auto_shot?.enabled && (wideModeRef.current || radarActiveRef.current || pipActiveRef.current)) {
               if (wideModeRef.current) showCard();
@@ -5092,6 +5062,13 @@ function App() {
     )
       .filter(([slot, k]) => slot !== recordingTarget && !!k)
       .map(([, k]) => k as string);
+    const floor = FLOOR_HOTKEYS[floorHotkey];
+    if (floor) otherSlots.push(floor.up, floor.down);
+    if (recordingTarget === "auto") {
+      for (const key of [autoShot?.key, autoShot?.manual_key ?? autoShot?.game_key]) {
+        if (key) otherSlots.push(key);
+      }
+    }
     const onKey = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
@@ -5240,6 +5217,7 @@ function App() {
     // 미니맵 끌기가 멈추면(0.25초, 마우스 버튼을 놓은 뒤) 자리 저장 — 자석이 켜져 있으면 작업 영역 가장자리 48px 안이면 붙인다
     const settlePip = async () => {
       try {
+        if (await win.isMinimized()) return;
         const cur = await invoke<{ left?: boolean }>("get_cursor_position").catch(() => ({ left: false }));
         if (cur.left) {
           pipSnapTimer = window.setTimeout(() => void settlePip(), 250); // 아직 끄는 중(버튼 누른 채 멈춤)
@@ -5287,7 +5265,8 @@ function App() {
           applyRef.current?.();
           return;
         }
-        win.outerPosition().then((pos) => {
+        win.isMinimized().then((minimized) => minimized ? null : win.outerPosition()).then((pos) => {
+          if (!pos) return;
           localStorage.setItem(
             POSITION_KEY,
             JSON.stringify({ x: pos.x, y: pos.y })
@@ -5330,7 +5309,7 @@ function App() {
     let raf = 0;
     const apply = () => {
       // 창을 옮기는 중·배율이 바뀌는 중엔 쉰다 — 멈춘 뒤 0.2초에 move/배율 감시가 recompute → apply 를 한 번 부른다
-      if (windowSettlingRef.current) return;
+      if (windowSettlingRef.current || window.innerWidth === 0 || window.innerHeight === 0) return;
       // 배율 왕복 차단: 2초 안에 배율이 3번 바뀌면(크기를 맞출 때마다 Windows 가 창을 다른 모니터 것으로 본다) 그 자리에선 더 맞추지 않는다.
       // 실측(경계에 걸친 x=2110): 3초에 setSize 390회, 1000x562@1 ↔ 800x450@1.25 왕복. 사용자가 창을 옮기면 move 감시가 푼다
       const dpr = window.devicePixelRatio || 1;
@@ -5360,11 +5339,6 @@ function App() {
       }
       if (wideModeRef.current) return; // 지도 나란히: 창은 모니터 크기 그대로
       if (pipActiveRef.current) return; // PiP: 창 = 지도 크기(PiP 효과가 정한다)
-      // When the user has dragged an explicit card height (price-card view
-      // only — settings mode returns null), size the window to that override
-      // instead of the content's scrollHeight. Otherwise the window stays at
-      // content height and clips the dragged-taller card, making vertical
-      // resize appear to do nothing.
       const override = cardHeightOverrideForResize();
       // scrollHeight 엔 카드 테두리(위아래 1px씩)가 빠져 있다 — 그대로 쓰면 창이 늘 2px 모자라 내용이 꽉 찰 때마다
       // 카드에 스크롤 막대가 생겼다(11-02 '스크롤이 두 개' 제보의 나머지 절반). offsetHeight−clientHeight = 테두리
@@ -5395,6 +5369,7 @@ function App() {
     const recompute = async () => {
       try {
         const win = getCurrentWindow();
+        if (await win.isMinimized()) return;
         const [pos, mon] = await Promise.all([
           win.outerPosition(),
           currentMonitor(),
@@ -5473,6 +5448,10 @@ function App() {
         const r = loadRegion();
         // 1.3.1 자동 조회 — 읽었을 때만 카드, 못 읽거나 오류면 아무것도 안 바꾼다(카드·지도·실패음·도움 상자·숨김 타이머 전부)
         const auto = !!event.payload.auto;
+        const fromReference = referenceOpenRef.current;
+        if (auto && fromReference) return;
+        const shared = hotkeyPassthroughRef.current;
+        if (!auto && shared) sharedPressAtRef.current = performance.now();
         let quiet = false;
         log(`React: got hotkey-lookup payload=${JSON.stringify(event.payload)} region=${JSON.stringify(r)}`);
         // Ensure the OS window is visible — the user may have hidden it via
@@ -5492,13 +5471,19 @@ function App() {
           showCard(); // bring card up + cancel any in-flight hide
           setShowSettings(false);
         };
+        if (fromReference) {
+          referenceOpenRef.current = false;
+          setReference(null);
+          setRadarActive(false);
+          if (!wideModeRef.current) setReferenceMap(null);
+        }
         // F2는 시세 카드로. 단, 게임 스크린샷 키와 공유 중이면 지도를 띄워 둔 채 조회한다 —
         // 인벤토리 밖에서 누른 F2는 '스크린샷+지도 갱신'이 목적이라 빈 조회로 지도를 덮지 않게.
         // 공유 중이면 읽었을 때만 카드에 시세를 띄운다.
         const wasm = currentWebUi();
         const atPress = auto ? { reveal: false, loading: false }
-          : wasm?.lookup_press(hotkeyPassthroughRef.current, radarActiveRef.current, wideModeRef.current)
-            ?? { reveal: true, loading: true };
+          : fromReference ? { reveal: true, loading: true }
+            : wasm?.lookup_press(shared, radarActiveRef.current, wideModeRef.current) ?? { reveal: true, loading: true };
         if (atPress.reveal) await reveal();
         diag(auto ? "auto lookup" : "f2");
         // 12-02 하루 요약: als 자동 조회 시작 · alf 자동 카드가 뜨고 5초 안에 F2(자동 카드가 부족했다는 신호)
@@ -5510,10 +5495,7 @@ function App() {
           setAdminFirst(false); // 키가 앱에 닿았다 = 관리자 권한 문제가 아니다 → 안내는 원래 순서로
         }
         if (pipActiveRef.current && !auto) miniReturnRef.current = true; // 작은 지도에서 누른 조회 — 카드를 다 보면 작은 지도로
-        if (auto) {
-          // 지도·공유 키 상태는 읽었을 때만 바꾼다
-        } else if (!hotkeyPassthroughRef.current) setRadarActive(false);
-        else sharedPressAtRef.current = performance.now();
+        if (!auto && !shared) setRadarActive(false);
         if (atPress.loading) {
           setStatus("loading");
           setError("");
@@ -5541,7 +5523,7 @@ function App() {
           // not a ticket it assigns after its own cursor/clamp work).
           client_seq: seq,
           // 11-08 스크린샷 키와 공유 중인 누름 — 툴팁·바닥 이름표가 없으면 사이드카가 OCR 을 건너뛴다(레이드 중 프레임 드랍)
-          shared: hotkeyPassthroughRef.current,
+          shared,
           auto, // 11-09 자동 조회 — 사이드카가 툴팁 상자 둘만 읽는다
         });
         // Abort the previous in-flight request so its catch sees AbortError +
@@ -5591,7 +5573,7 @@ function App() {
             }
             setRadarActive(false);
           }
-          const view = wasm?.lookup_target(hotkeyPassthroughRef.current, data.item_name != null, wideModeRef.current) ?? "result";
+          const view = wasm?.lookup_target(shared && !fromReference, data.item_name != null, wideModeRef.current) ?? "result";
           if (view === "result") {
             setResult(data);
             setStatus("success");
@@ -5806,13 +5788,6 @@ function App() {
   const fmt = (n: number | null | undefined) =>
     n == null ? "—" : n.toLocaleString() + " ₽";
 
-  const fmtSlot = (price: number | null, w: number | null, h: number | null) => {
-    if (price == null || !w || !h) return null;
-    const slots = w * h;
-    if (slots <= 1) return null; // 1x1: per-slot is identical, skip
-    return Math.round(price / slots).toLocaleString() + " " + t.perSlotUnit;
-  };
-
   const fmtDuration = (sec: number): string => {
     if (!sec || sec <= 0) return "";
     const h = Math.floor(sec / 3600);
@@ -5920,14 +5895,11 @@ function App() {
     }
   };
 
-  // Unified bottom-right resize handle. Horizontal always resizes the card
-  // width. Vertical is context-aware: in settings mode it resizes the
-  // settings scroll panel (folding in what used to be a separate ns-resize
-  // bar under the panel), otherwise it resizes the card height. This is the
-  // single resize affordance for every view. Double-click resets.
   const onResizeHandleDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+    const inReference = reference !== null;
     const inSettings = showSettings && !captureModalOpen;
     const startX = e.clientX;
     const startY = e.clientY;
@@ -5938,6 +5910,8 @@ function App() {
     const settingsEl = settingsRef.current;
     const startSettingsH = settingsEl?.offsetHeight ?? 400;
     const maxH = screenMaxH() - WIN_VPAD;
+    const readingLimit = wideMode ? window.innerHeight : maxWinHRef.current - WIN_VPAD;
+    const clampReferenceH = (y: number) => Math.min(readingLimit, Math.max(REFERENCE_H_MIN, Math.round(startH + y - startY)));
     const clampW = (raw: number) =>
       Math.max(CARD_W_MIN, Math.min(CARD_W_MAX, Math.round(raw)));
     const clampH = (raw: number) =>
@@ -5948,7 +5922,9 @@ function App() {
       Math.max(200, Math.min(settingsMax, Math.round(raw)));
     resizingRef.current = true;
     cancelHideTimer();
-    document.body.style.cursor = "nwse-resize";
+    document.body.style.cursor = inReference ? "ns-resize" : "nwse-resize";
+    const pointerId = e.pointerId;
+    if (inReference) e.currentTarget.setPointerCapture(pointerId);
     // rAF-throttle the updates: pointermove can fire far faster than the
     // display refresh (gaming mice poll at 500–1000 Hz). Coalescing to one
     // update per frame keeps the drag smooth instead of flooding React /
@@ -5958,6 +5934,10 @@ function App() {
     let moveRaf = 0;
     const flushMove = () => {
       moveRaf = 0;
+      if (inReference) {
+        setReferenceHeight(clampReferenceH(pendingY));
+        return;
+      }
       setCardWidth(clampW(startW + (pendingX - startX)));
       if (inSettings) {
         // Resize the settings scroll box directly; its ResizeObserver
@@ -5971,31 +5951,44 @@ function App() {
       }
     };
     const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       pendingX = ev.clientX;
       pendingY = ev.clientY;
       if (!moveRaf) moveRaf = requestAnimationFrame(flushMove);
     };
     const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
       if (moveRaf) cancelAnimationFrame(moveRaf);
       resizingRef.current = false;
       document.body.style.cursor = "";
+      const finalX = ev.type === "pointercancel" ? pendingX : ev.clientX;
+      const finalY = ev.type === "pointercancel" ? pendingY : ev.clientY;
+      if (inReference) {
+        const height = clampReferenceH(finalY);
+        setReferenceHeight(height);
+        try {
+          localStorage.setItem(REFERENCE_HEIGHT_KEY, String(height));
+        } catch {}
+        return;
+      }
       // Apply final exact values synchronously (the last rAF may not have
       // flushed the very last move before pointerup).
-      const finalW = clampW(startW + (ev.clientX - startX));
+      const finalW = clampW(startW + (finalX - startX));
       setCardWidth(finalW);
       try {
         localStorage.setItem(CARD_WIDTH_KEY, String(finalW));
       } catch {}
       if (inSettings) {
-        const finalSH = clampSettingsH(startSettingsH + (ev.clientY - startY));
+        const finalSH = clampSettingsH(startSettingsH + (finalY - startY));
         if (settingsEl) settingsEl.style.height = `${finalSH}px`;
         try {
           localStorage.setItem(SETTINGS_HEIGHT_KEY, String(finalSH));
         } catch {}
       } else {
-        const finalH = clampH(startH + (ev.clientY - startY));
+        const finalH = clampH(startH + (finalY - startY));
         setCardHeight(finalH);
         try {
           localStorage.setItem(CARD_HEIGHT_KEY, String(finalH));
@@ -6005,12 +5998,68 @@ function App() {
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   };
 
   // 11-07 머리글 끌기를 직접 처리. Tauri 의 data-tauri-drag-region(drag.js)은 mousedown detail===2(더블클릭)에
   // internal_toggle_maximize 를 걸고, 그 명령은 resizable 이면 maximizable 과 무관하게 창을 최대화한다 → 나란히 모드에서
   // 머리글을 두 번 누르면 창이 모니터 크기로 커졌다가(최대화) 크기 기억 로직·복원에 되돌아와 '커졌다 바로 줄어드는' 현상.
   // 첫 클릭(detail 1)만 끌기, 더블클릭은 아무것도 안 함. 머리글 안 버튼·입력칸은 제외.
+  const openReference = (entry?: ReferenceView) => {
+    showCard();
+    setShowSettings(false);
+    setCaptureModalOpen(false);
+    setHistoryVisible(false);
+    setReference(entry ?? "search");
+  };
+  const openMapReference = (entry?: ReferenceView) => {
+    openReference(entry && entry !== "raid" && entry.kind === "quest" ? { ...entry, mode: mapMode } : entry);
+  };
+  useEffect(() => {
+    if (!IS_MAIN_WINDOW) return;
+    const unlisten = listen<string>("mini-reference-quest", ({ payload }) => {
+      if (!companionOnRef.current || typeof payload !== "string" || !payload) return;
+      openReference({ kind: "quest", id: payload, mode: mapModeRef.current });
+      invoke("show_overlay_passive").catch(() => {});
+    });
+    return () => { unlisten.then((stop) => stop()); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const handleReference = (action: ReferenceAction) => {
+    switch (action.kind) {
+      case "close":
+        setReference(null);
+        break;
+      case "wiki": {
+        try {
+          const url = new URL(action.url);
+          if (url.origin === "https://escapefromtarkov.fandom.com" && url.pathname.startsWith("/wiki/")) {
+            void openUrl(url.href).catch((err) => log("reference wiki: " + String(err)));
+          }
+        } catch {}
+        break;
+      }
+      case "map":
+      case "map_overview": {
+        const map = action.kind === "map" ? action.location.map : action.map;
+        setReference(null);
+        setReferenceMap({ map, point: action.kind === "map" ? action.location : undefined });
+        if (action.kind === "map_overview" || radarData?.map?.id !== map) radarMapRef.current = map;
+        if (wideMode) {
+          showCard();
+          void loadRadar();
+        } else {
+          void openRadar(false);
+        }
+        break;
+      }
+      case "prices":
+        setReference(null);
+        setRadarActive(false);
+        void lookupByName(action.name, action.id);
+        break;
+    }
+  };
   const handleOverlayHeader = (action: OverlayHeaderAction) => {
     switch (action) {
       case "drag":
@@ -6021,6 +6070,7 @@ function App() {
         else resetCardSize();
         break;
       case "history":
+        setReference(null);
         setHistoryVisible((visible) => {
           if (!visible) {
             setShowSettings(false);
@@ -6031,13 +6081,22 @@ function App() {
         });
         break;
       case "radar":
-        if (radarActive) setRadarActive(false);
+        setReference(null);
+        if (radarActive) {
+          setReferenceMap(null);
+          setRadarActive(false);
+        }
         else void openRadar(false);
+        break;
+      case "reference":
+        if (reference) setReference(null);
+        else openReference();
         break;
       case "wide":
         toggleWide();
         break;
       case "settings":
+        setReference(null);
         setShowSettings((shown) => {
           if (shown) setShowDonate(false);
           else setHistoryVisible(false);
@@ -6045,6 +6104,7 @@ function App() {
         });
         break;
       case "hide":
+        setReference(null);
         // Close settings and calibration before hiding so their preview loop also stops.
         setCardVisible(false);
         userLoweredRef.current = true;
@@ -6103,6 +6163,13 @@ function App() {
     }
   };
   const resetCardSize = () => {
+    if (reference) {
+      setReferenceHeight(null);
+      try {
+        localStorage.removeItem(REFERENCE_HEIGHT_KEY);
+      } catch {}
+      return;
+    }
     // Width resets in every mode (the handle drives width everywhere).
     setCardWidth(null);
     try {
@@ -6152,19 +6219,25 @@ function App() {
     }
   };
 
-  const miniOn = radarMini && radarActive && !showSettings && !wideMode; // 미니맵 모드가 실제로 보이는 조건(나란히·설정 중엔 아님)
+  const miniOn = pipActive;
+  const viewedRadar = referenceMap && radarData?.map_source === "manual" && radarData.map?.id === referenceMap.map
+    ? { ...radarData, shot: null, targets: radarData.targets.map((target) => ({ ...target, dist: null, rel: null, dy: null })) }
+    : radarData;
   // 지도가 열려 있으면 카드 폭을 지도 크기 + 카드 안쪽 여백(14×2 + 테두리 2)에 맞춰 넓힌다(사용자가 더 넓혔으면 그대로)
   // 설정이 열려 있으면 최소 360px — 긴 라벨·셀렉트·버튼 묶음이 좁은 카드에서 서로 밀어내지 않게(11-02 점검)
   // 미니맵 모드는 지도 크기 그대로(카드 기본 폭·사용자가 넓힌 폭 무시 — '어느 선 이하로 안 줄어든다' 피드백)
-  const cardW = miniOn ? `${miniSize}px` : `${Math.min(CARD_W_MAX, Math.max(cardWidth ?? Math.round((280 * region.fontSize) / FONT_DEFAULT), radarActive && !showSettings ? (radarWidth > 0 ? radarWidth : radarSize) + 30 : 0, showSettings ? 360 : 0))}px`;
+  const cardW = miniOn ? `${miniSize}px` : `${Math.min(CARD_W_MAX, Math.max(cardWidth ?? Math.round((280 * region.fontSize) / FONT_DEFAULT), radarActive && !showSettings ? (radarWidth > 0 ? radarWidth : radarSize) + 30 : 0, showSettings ? 360 : 0, reference && !wideMode ? 410 : 0))}px`;
   const overlayClasses = currentWebUi()?.overlay_classes(wideMode, wideMapSide, portrait, pipActive, dodging, wideSettling) ?? "overlay";
+  const priceTier = result?.item_name
+    ? itemPriceColorTier(result.flea_price, result.trader_price, result.width, result.height)
+    : null;
   return (
     <div className={overlayClasses}
       // 세로 창 + 지도 위(피드백 #62): 카드를 대상 목록 띠 왼쪽에 놓는 데 쓰는 값(App.css .map-top.portrait)
       style={wideMode ? ({ ["--wide-card-w" as string]: cardW, ["--side-h" as string]: sideH ? `${sideH}px` : undefined } as React.CSSProperties) : undefined}
     >
       {/* 11-16 상인 재입고 알림 띠 — 창이 보일 때만 의미가 있다(숨겨져 있으면 윈도우 알림만). 클릭은 통과 */}
-      {rstToast && <div className="rst-toast">{rstToast}</div>}
+      {(fleaSaleToast || rstToast) && <div className="rst-toast" role="status">{fleaSaleToast || rstToast}</div>}
       {hoverTip && (
         <div
           className="hover-fullname"
@@ -6178,16 +6251,17 @@ function App() {
       )}
       <div
         ref={cardRef}
-        className={`card${cardVisible ? "" : " card-hidden"}${pinned ? " card-pinned" : ""}${miniOn ? " card-mini" : ""}`}
+        className={`card${cardVisible ? "" : " card-hidden"}${pinned ? " card-pinned" : ""}${miniOn ? " card-mini" : ""}${reference ? " reference-open" : ""}`}
         style={{
           "--card-fs": `${region.fontSize}px`,
           width: cardW,
+          "--reference-height": reference && referenceHeight != null ? `${referenceHeight}px` : undefined,
           // Explicit height only when the user dragged one AND we're in the
           // plain price-card view; otherwise auto (content height, capped by
           // max-height in CSS). Settings/capture-modal must not inherit the
           // card-height override — they size themselves and the window-resize
           // observer ignores the override in those modes too (kept in sync).
-          ...(cardHeight != null && !showSettings && !captureModalOpen && !radarActive
+          ...(cardHeight != null && !wideMode && !showSettings && !captureModalOpen && !radarActive && !reference
             ? { height: `${cardHeight}px`, maxHeight: `${cardHeight}px` }
             : {}),
           // Auto-hide already handles the full 0→opacity transition via
@@ -6217,11 +6291,19 @@ function App() {
         <WasmPanel name="overlay-header" data={{
           t: panelStrings(t, ["hdr"], [
             "title", "history", "radarOpen", "wideModeBtn", "settings", "pinnedBadgeTitle",
-            "hideToTaskbarTitle", "hideToTrayTitle",
+            "hideToTaskbarTitle", "hideToTrayTitle", "refTitle",
           ]),
           labels: startCard, hotkey: formatHotkeyLabel(hotkey, t), mouseHotkey: isMouseHotkey(hotkey),
-          wide: wideMode, radar: radarActive, pinned, taskbar: showInTaskbar,
+          wide: wideMode, radar: radarActive, reference: Boolean(reference), pinned, taskbar: showInTaskbar,
         }} onAction={handleOverlayHeader} />
+        {reference && <WasmPanel name="reference" key={typeof reference === "string" ? reference : `${reference.kind}:${reference.id}:${reference.mode ?? ""}`} data={{
+          t: panelStrings(t, ["ref", "radarPrep", "radarSide"], ["radarSwitch", "radarKey", "radarFlare", "radarItem", "radarPaid", "radarCoop", "radarNoBag", "radarClimb", "radarTime"]),
+          engine: PYTHON_API, lang: dataLang(region.lang),
+          mode: (typeof reference === "object" ? reference.mode : undefined) ?? (radarData?.raid?.state === "raid" ? mapMode : region.gameMode),
+          initial: typeof reference === "string" ? null : reference,
+          initial_raid: reference === "raid",
+          initial_map: radarData?.map?.id ?? null,
+        }} onAction={handleReference} />}
         <WasmPanel name="overlay-notices" data={{
           t: panelStrings(t, ["forcedUpdate", "statsConsent", "admin", "devReply"], [
             "announceOpenLink", "dismiss", "updateOpenPage", "relaunchAsAdmin",
@@ -6838,7 +6920,7 @@ function App() {
               const labels: Record<SectionKey, string> = {
                 buyFor: t.displayBuyFor, bartersFor: t.displayBartersFor, bartersUsing: t.displayBartersUsing,
                 craftsFor: t.displayCraftsFor, craftsUsing: t.displayCraftsUsing, gunsmith: t.gunsmithTitle,
-                hideoutNeeds: t.displayHideoutNeeds, ammoMatrix: t.displayAmmoMatrix, quests: t.displayQuests, slotLine: t.secSlotLine,
+                hideoutNeeds: t.displayHideoutNeeds, ammoMatrix: t.displayAmmoMatrix, quests: t.displayQuests,
               };
               const switches: Partial<Record<SectionKey, keyof Region>> = {
                 buyFor: "showBuyFor", bartersFor: "showBartersFor", bartersUsing: "showBartersUsing",
@@ -6848,8 +6930,7 @@ function App() {
               const rows = [
                 { label: t.detailsOpenDefault, hint: t.detailsOpenHint, control: { key: "detailsOpenDefault", checked: !!region.detailsOpenDefault } },
                 ...([
-                  ["show24hRange", t.displayRange24], ["showLastTrade", t.displayLastTrade], ["highlightLastTrade", t.displayHighlightLastTrade],
-                  ["showLootTier", t.displayLootTier], ["showSellAdvice", t.displaySellAdvice], ["showWeight", t.displayWeight],
+                  ["showLootTier", t.displayLootTier], ["showSellAdvice", t.displaySellAdvice],
                 ] as const).map(([key, label]) => ({ label, hint: null, control: { key, checked: !!region[key] } })),
               ];
               const order = region.sectionOrder.map((id) => {
@@ -7250,7 +7331,7 @@ function App() {
         {!showSettings && radarActive && (
           <RadarPanel
             party={party}
-            data={radarData}
+            data={viewedRadar}
             loading={radarLoading}
             t={t}
             lang={region.lang}
@@ -7260,6 +7341,7 @@ function App() {
               localStorage.setItem(RADAR_SCAV_KEY, String(v));
             }}
             onPickMap={(id) => {
+              setReferenceMap(null);
               radarMapRef.current = id;
               void loadRadar();
             }}
@@ -7272,7 +7354,7 @@ function App() {
               } catch {}
               void loadRadar();
             }}
-            onClose={() => setRadarActive(false)}
+            onClose={() => { setReferenceMap(null); setRadarActive(false); }}
             size={radarSize}
             mini={miniOn}
             onMini={pickRadarMini}
@@ -7284,6 +7366,8 @@ function App() {
             onTextScale={pickMapTextScale}
             dragRegion={!pinned}
             highlightKey={keyLocks ? result?.item_id ?? null : null}
+            referencePoint={referencePoint}
+            onReference={openMapReference}
             onSize={(px) => {
               setRadarSize(px);
               try {
@@ -7371,7 +7455,7 @@ function App() {
         )}
         {/* 11-17: 못 찾은 조회는 둘러보기 중에도 보인다(찾으면 둘러보기가 끝난다) — 처음 눌러 본 조회가 실패하면 아무 반응이 없었다 */}
         {!showSettings && !radarActive && (tourStep === null || result?.item_name == null) && status === "success" && result && (
-          <div className="result">
+          <div className={priceTier ? `result price-${priceTier}` : "result"}>
             <div className="item-row">
               {result.icon && (
                 <img
@@ -7385,22 +7469,16 @@ function App() {
                   }}
                 />
               )}
-              {(() => {
-                const tier = result.item_name
-                  ? itemPriceColorTier(result.flea_price, result.trader_price, result.width, result.height)
-                  : null;
-                return (
-                  <div
-                    className={`item-name${tier ? ` price-${tier}` : ""}`}
-                    data-fullname={result.item_name ?? undefined}
-                  >
-                    {result.item_name ??
-                      (result.raw_text.trim()
-                        ? `(${t.noMatch}) "${result.raw_text}"`
-                        : `(${t.noMatch})`)}
-                  </div>
-                );
-              })()}
+              <div className="item-name" data-fullname={result.item_name ?? undefined}>
+                {result.item_name ??
+                  (result.raw_text.trim() ? `(${t.noMatch}) "${result.raw_text}"` : `(${t.noMatch})`)}
+              </div>
+              {result.item_id && (
+                <button type="button" className="wiki-btn" title={t.refTitle} aria-label={t.refTitle}
+                  onClick={() => openReference({ kind: "item", id: result.item_id! })}>
+                  <svg className="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.3" /><path d="m10 10 4 4" /></svg>
+                </button>
+              )}
               {/* Wiki shortcut (asked for twice via in-app feedback). Opens in
                   the default browser — never inside the overlay, which is a
                   transparent always-on-top window. Only rendered when the
@@ -7644,20 +7722,9 @@ function App() {
               </div>
             )}
             {result.item_name && (() => {
-              const slot = fmtSlot(
-                result.flea_price ?? result.trader_price,
-                result.width,
-                result.height
-              );
-              // Compute the raw ₽/slot too (fmtSlot returns a string for
-              // display, but tier rules need the number). Mirror the same
-              // price fallback chain — flea first, then top trader.
-              const rawPrice =
-                result.flea_price ?? result.trader_price ?? null;
-              const slots =
-                (result.width ?? 0) * (result.height ?? 0);
-              const rubPerSlot =
-                rawPrice && slots > 0 ? rawPrice / slots : null;
+              const rawPrice = result.flea_price ?? result.trader_price;
+              const slots = (result.width ?? 0) * (result.height ?? 0);
+              const slotPrice = rawPrice == null ? null : rawPrice / Math.max(1, slots);
               // 11-05: 고른 서버 기준으로 끝낸(완료·실패, 카드에서 직접 달성 찍은 것 포함) 퀘스트와
               // 이미 지은 은신처 단계는 등급 가산·보관 판정에서 뺀다 — 전엔 다 쓴 퀘스트템이 계속 C 이상이었다.
               // 상태를 모르는 퀘스트(연동 꺼짐)·은신처 레벨 미입력은 예전처럼 아직 필요로 본다.
@@ -7685,8 +7752,6 @@ function App() {
                 count: n.count,
               }));
               const need = stillNeeded(adviceQuests, adviceHideout, hideoutLevels);
-              // 판매 판단(11-06 인게임): 실수령은 플리 줄 바로 밑(상인 밑이라 헷갈렸다), 판정 한 줄(플리↔상인 비교)은 빼고
-              // 보관 안내는 퀘스트만(은신처는 필요한 곳이 너무 많아 안내가 안 보였다 — sellAdvice.ts)
               const sellAdv = region.showSellAdvice
                 ? sellAdvice({
                     basePrice: result.base_price,
@@ -7702,8 +7767,8 @@ function App() {
               const hasKappa = need.kappa;
               const hasQuestOrHideout = need.any;
               const lootTier =
-                rubPerSlot != null
-                  ? computeLootTier(rubPerSlot, hasQuestOrHideout, hasKappa, false)
+                region.showLootTier && slotPrice && slots > 0
+                  ? computeLootTier(slotPrice, hasQuestOrHideout, hasKappa, false)
                   : null;
               const bestTraderName =
                 result.sell_for[0]?.name ?? null;
@@ -7872,14 +7937,12 @@ function App() {
                   <WasmPanel
                     name="prices"
                     data={{
-                      t: panelStrings(t, ["flea", "sellKeep"], ["trader", "playerLevelHint", "playerLevelShort", "sellFir"]),
+                      t: panelStrings(t, ["flea", "sellKeep"], ["trader", "playerLevelHint", "playerLevelShort", "sellFir", "slotPrice", "lootTierHint"]),
                       flea: result.flea_price, trader: result.trader_price, traderName: bestTraderName,
                       fleaLevel: result.flea_min_level, playerLevel, levelOpen: levelEditOpen, levelDraft: playerLevelDraft,
                       levelMin: PLAYER_LEVEL_MIN, levelMax: PLAYER_LEVEL_MAX, noFlea: !!result.no_flea,
-                      pct: result.flea_change_48h_pct, advice: sellAdv,
-                      showRange: !!region.show24hRange, low: result.flea_low_24h, high: result.flea_high_24h,
-                      showLast: !!region.showLastTrade, highlightLast: !!region.highlightLastTrade,
-                      last: result.flea_last_low, offers: result.flea_last_offer_count,
+                      pct: result.flea_change_48h_pct, keep: sellAdv?.keep ?? null,
+                      slotPrice, slotSize: slots > 1 ? `${result.width}×${result.height}` : null, lootTier,
                     }}
                     onAction={(event: { kind: "update_level"; value: string } | { kind: "toggle_level" | "close_level" | "commit_level" }) => {
                       if (event.kind === "update_level") updatePlayerLevelInput(event.value);
@@ -8455,73 +8518,6 @@ function App() {
                         </div>
                       );
                     })()}
-                  {(() => {
-                    // `<= 1` (not `=== 1`) so items with missing width/height
-                    // metadata (rare — usually quest/special items where
-                    // tarkov.dev hasn't filled the size props) still render
-                    // the price/tier line. Without this guard, slots=0 fell
-                    // through both branches and the 📦 row vanished entirely.
-                    const isSingleSlot = slots <= 1;
-                    const showTierBadge = region.showLootTier && lootTier;
-                    const showWeightLine =
-                      region.showWeight &&
-                      result.weight != null &&
-                      result.weight > 0;
-                    // Single-slot items show "📦 N ₽ [tier]" (size omitted
-                    // since 1×1 is implicit). Multi-slot items show the
-                    // full "📦 W×H → N ₽/slot [tier]" line.
-                    const showSlotLine =
-                      slot || (isSingleSlot && (showTierBadge || rawPrice != null));
-                    return (
-                      (showSlotLine || showWeightLine) && (
-                        <div className="slot-price" style={secStyle("slotLine")}>
-                          {showSlotLine && (
-                            <span>
-                              <Icon name="box" />{" "}
-                              {isSingleSlot ? (
-                                rawPrice != null && (
-                                  <strong>{fmt(rawPrice)}</strong>
-                                )
-                              ) : (
-                                <>
-                                  {result.width}×{result.height}
-                                  {slot && (
-                                    <>
-                                      {" → "}
-                                      <strong>{slot}</strong>
-                                    </>
-                                  )}
-                                </>
-                              )}
-                              {showTierBadge && (
-                                <span
-                                  className={`loot-tier loot-tier-${lootTier}`}
-                                  title={t.lootTierHint}
-                                >
-                                  {lootTier}
-                                </span>
-                              )}
-                            </span>
-                          )}
-                          {showWeightLine && (
-                            <span className="weight-info">
-                              {slot || isSingleSlot ? " · " : ""}<Icon name="scale" /> {result.weight!.toFixed(2)}kg
-                              {result.flea_price != null &&
-                                result.weight! >= 0.05 && (
-                                  <span className="weight-per">
-                                    {" "}
-                                    ({Math.round(
-                                      result.flea_price / result.weight!
-                                    ).toLocaleString()}{" "}
-                                    {t.perKgUnit})
-                                  </span>
-                                )}
-                            </span>
-                          )}
-                        </div>
-                      )
-                    );
-                  })()}
                 </div>
               );
             })()}
@@ -8533,10 +8529,10 @@ function App() {
         {/* Pin hides the handle to block accidental resizes — EXCEPT while
             settings is open: the user is deliberately interacting there and
             this handle is the only way to size the settings panel. */}
-        {cardVisible && !captureModalOpen && (!pinned || showSettings) && (
+        {cardVisible && !captureModalOpen && (reference || !pinned || showSettings) && (
           <div
-            className="card-resize-handle"
-            title={t.cardResizeHint}
+            className={reference ? "card-resize-handle reference-resize-handle" : "card-resize-handle"}
+            title={reference ? t.refResizeHint : t.cardResizeHint}
             onPointerDown={onResizeHandleDown}
             onDoubleClick={resetCardSize}
           />
@@ -8556,7 +8552,7 @@ function App() {
         >
           <RadarPanel
             party={party}
-            data={radarData}
+            data={viewedRadar}
             loading={radarLoading}
             mapAlpha={mapAlpha}
             onMapAlpha={pickMapAlpha}
@@ -8570,6 +8566,7 @@ function App() {
               localStorage.setItem(RADAR_SCAV_KEY, String(v));
             }}
             onPickMap={(id) => {
+              setReferenceMap(null);
               radarMapRef.current = id;
               void loadRadar();
             }}
@@ -8585,21 +8582,14 @@ function App() {
             onClose={toggleWide}
             size={paneSize}
             highlightKey={keyLocks ? result?.item_id ?? null : null}
+            referencePoint={referencePoint}
+            onReference={openMapReference}
             onSize={() => {}}
             fill
             autoShot={autoShot}
             onToggleAutoShot={toggleAutoShot}
           />
         </div>
-      )}
-      {wideMode && cardVisible && !pinned && (
-        <div
-          ref={wideResizeRef}
-          className="card-resize-handle wide-resize-handle"
-          title={t.wideResizeHint}
-          onPointerDown={onWideResizeDown}
-          onDoubleClick={() => void resetWideRect()}
-        />
       )}
     </div>
   );

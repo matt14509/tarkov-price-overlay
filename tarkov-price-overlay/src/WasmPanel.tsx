@@ -50,7 +50,7 @@ type WebUi = {
   decode_party_quests(code: string): PartyQuestSnapshot | null;
   save_map_collapsed(bottom: boolean, collapsed: boolean): boolean;
   wide_side_reserve(vertical: boolean, hidden: boolean, width: number): number;
-  fit_wide_rect(rect: WideRect, monitors: WideRect[]): WideRect | null;
+  wide_monitor_rect(rect: WideRect, monitors: WideRect[]): WideRect | null;
   load_map_preference(id: MapPreference): boolean;
   save_map_preference(id: MapPreference, enabled: boolean): boolean;
   request_map_folder(engine: string, action: { kind: "load" } | { kind: "set_path"; path: string }): Promise<MapFolder>;

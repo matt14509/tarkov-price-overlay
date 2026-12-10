@@ -10,6 +10,7 @@ import { loadManualStarted, toggleManualStarted, pruneManualStarted, onManualSta
 import { PYTHON_API } from "./engine";
 import type { RadarState, RadarTarget } from "./Radar";
 import type { Friend, PartyMapQuests } from "./party";
+import type { ReferenceLocation, ReferenceView } from "./reference";
 import { stat } from "./statBus";
 import { loadWebUi, panelStrings, WasmPanel } from "./WasmPanel";
 import { battlePassDocumentsForMap } from "./battlePassDocuments";
@@ -48,7 +49,6 @@ function useMapTextScale(): number {
   }, []);
   return v / 100;
 }
-import { RaidPrep } from "./RaidPrep";
 import { PlanOverlay, PlanPanel, loadPlans, savePlans, newPlanId, nearestGroup, planExit, planWarnings, PLAN_REACH_M, type LootPlan, type SpawnGroup } from "./LootPlan";
 import { remapDone } from "./planDone";
 import {
@@ -57,6 +57,7 @@ import {
   LOOT_ICON_PATH,
   RICH_LOOSE_PRICE_OPTIONS,
   STASH_KIND_COLOR,
+  TANK_BATTERY_STYLE,
   countRichContainers,
   countStashKinds,
   bpDocSummary,
@@ -74,6 +75,7 @@ import {
   type LootRow,
   type LooseLootRow,
   type BpDocRow,
+  type TankBatteryRow,
 } from "./lootIcons";
 import { computeQuestArrows } from "./questArrows";
 import { activeArrowFocusSet, filterQuestsForArrows, questArrowId, uniqueArrowQuests } from "./questArrowFocus";
@@ -81,6 +83,7 @@ import { EXTRACT_SHIELD, extractBadgeSize, extractFactionTheme, isExtractVisible
 import type { AutoShotStatus } from "./autoShot";
 import { clusterPmcSpawns, PMC_SPAWN_STYLE, pmcSpawnRadius } from "./pmcSpawns";
 import { PMC_THREAT_MAX_WINDOW_SEC, computePmcThreats } from "./pmcThreat";
+import { nearbyLootDoors, RICH_LOOT_KEYS } from "./lootAccess";
 import {
   CACHE_CONTAINER_KEYS,
   FIND_LOOT_PCT_OPTIONS,
@@ -104,6 +107,10 @@ const HOLD_KEY = "tarkov.radar.mapHold"; // "1" = 화면 잠금(새 스크린샷
 const FLOOR_KO: Record<string, string> = {
   "2nd Floor": "2층", "3rd Floor": "3층", "4th Floor": "4층", "5th Floor": "5층", "Second Level": "2층",
   Underground: "지하", Tunnels: "터널", Bunkers: "벙커", Garage: "주차장", Technical: "기술층",
+};
+const FLOOR_RU: Record<string, string> = {
+  "2nd Floor": "2-й этаж", "3rd Floor": "3-й этаж", "4th Floor": "4-й этаж", "5th Floor": "5-й этаж", "Second Level": "2-й этаж",
+  Underground: "Подвал", Tunnels: "Тоннели", Bunkers: "Бункеры", Garage: "Паркинг", Technical: "Техэтаж",
 };
 
 /** 내 높이·위치로 층 고르기 — extents 의 높이 범위 안이고(구역이 있으면 그 사각형 안) 처음 맞는 층. 없으면 null(지상) */
@@ -129,7 +136,7 @@ const DIM = 0.45;
 export const SCAV_COLOR = extractFactionTheme("scav").badge;
 
 type Pt = [number, number, number]; // x, y, z
-type MapSelection = { name: string; en?: string; p: Pt; keyId?: string; questId?: string; labelIdx?: number; sw?: SwitchStep[]; document?: boolean; partyQuest?: string };
+type MapSelection = { name: string; en?: string; p: Pt; keyId?: string; questId?: string; labelIdx?: number; sw?: SwitchStep[]; document?: boolean; partyQuest?: string; lootKind?: string; lootDoorIndex?: number };
 export type SwitchStep = { id: string; kind: string; p: Pt }; // kind = lever·power·button·console·urinal·pump
 export type MapDoc = {
   slug: string;
@@ -153,6 +160,7 @@ export type MapDoc = {
   loot?: LootRow[]; // 루팅 상자: 묶음(w 무기·탄 t 기술 m 의료 v 금고·현금 j 재킷 s 캐리어 f 서랍 c 은닉처 b 가방·상자 d 시체) + 종류
   loose?: LooseLootRow[]; // 바닥 고가 루트 스폰: [x, y, z, maxPrice, [[shortName, price], ...]]
   bp_docs?: BpDocRow[];
+  tank_battery?: TankBatteryRow[];
   loot_names?: Record<string, string>; // 상자 종류 → 지금 언어의 이름
   spawns: [number, number, number, string][]; // 마지막 = p(PMC) s(스캐브) b(보스) n(스나이퍼) o
   bosses?: BossZone[]; // 보스 스폰 구역(구역별 합침, 마을 단위 무리마다 하나). anywhere = 맵 전역(아무 스캐브 스폰·돌아다니는 파르티잔) → 상자 없이 표식 하나 · main = 배지·이름표를 다는 무리
@@ -188,6 +196,9 @@ type Props = {
   mapAlpha?: number; // 지도 그림·바탕 불투명도 0~1(표식은 그대로) — 11-05 피드백 '맵도 0~100'
   friends?: Friend[]; // 파티 방 친구 중 이 맵에 있는 사람(위치 있는 것만) — 11-05
   partyQuests?: PartyMapQuests[];
+  showQuestContent: boolean;
+  referencePoint?: ReferenceLocation | null;
+  onReference?: (entry?: ReferenceView) => void;
   // 11-17 지도 크기 조절 — 아래 도구 줄 '지도 크기'를 누르면 지도에 점선 테두리와 손잡이(오른쪽·아래·오른쪽 아래 모서리)가 나오고,
   // 끄는 대로 바로 바뀐다(OBS·Figma 의 크기 손잡이 방식). 1.3.3 에서 지도 아래 줄이 늘어 기존 '크기' 칸이 창 밖으로 밀렸고,
   // 지도 위 −/＋ 는 '내 위치' 버튼이 나타나며 줄이 밀려 잘못 눌렸고, 막대는 세로만 됐다(사용자 지적 3번).
@@ -221,9 +232,6 @@ const LABEL_ON = false;
 const LOOT_ON = true;
 // 11-18 잠긴 문의 '문 근처 상자' 수는 방 안 파밍 종류를 정확히 가릴 근거가 생기기 전까지 내지 않는다(사용자 결정). 열쇠 이름은 그대로.
 const LOCK_LOOT_ON = false;
-// 11-20 사용자: 공개판 레이드 준비는 사이트 레이드 준비(할 퀘스트 고르기·챙길 것)와 달라 혼란 → 공개판에서는 뺀다.
-// 퀘스트 고르기가 들어간 레이드 준비는 다른 판에서 이 값을 켜서 쓴다.
-const PREP_ON = false;
 // 11-20 통계: 지도 표시 칩을 켠 횟수를 칩마다(하루 요약). 합계 mly 는 예전 값과 비교하려고 그대로 둔다
 const CHIP_STAT: Record<string, string> = {
   pmc: "mlp", scav: "mls", transit: "mlt", quest: "mlq", hazard: "mlh", spawn: "mlb",
@@ -429,15 +437,16 @@ function hazardPt(h: MapDoc["hazards"][number]): Pt | null {
   return null;
 }
 
-export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onToggleLayer, hiddenQuests, arrowFocusIds, onToggleArrowFocus, onClearArrowFocus, size, fixed, highlightKey, bigMe, mini, mapAlpha = 1, friends, partyQuests, onSize, sizeRange, width, onWidth, widthRange, onSizeReset, extraTools, partyPanel, hideBottom, onToggleBottom, hideSide, onToggleSide, mapAge, onMapClose, autoShot, onToggleAutoShot }: Props) {
+export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onToggleLayer, hiddenQuests, arrowFocusIds, onToggleArrowFocus, onClearArrowFocus, size, fixed, highlightKey, bigMe, mini, mapAlpha = 1, friends, partyQuests, showQuestContent, referencePoint, onReference, onSize, sizeRange, width, onWidth, widthRange, onSizeReset, extraTools, partyPanel, hideBottom, onToggleBottom, hideSide, onToggleSide, mapAge, onMapClose, autoShot, onToggleAutoShot }: Props) {
   const ts = useMapTextScale(); // 11-22 지도 글자 배율(1 = 100%)
   // 친구 경과 시간·반짝임·흐림 — 그릴 때마다 지금 시각으로 계산하고, 친구가 있으면 1초마다 다시 그린다
   // (시각을 상태로 들고 있으면 처음 그린 시각에 멈춘 채 시작해 '12초 전'이 '8초 전'으로 나왔다 — 11-05 시험에서 발견)
   const [, setTick] = useState(0);
   const nowMs = Date.now();
   const hasFriends = !!friends?.length;
+  const showPmcThreat = layers.pmcThreat && data.raid_side === "pmc";
   const liveThreatWindow =
-    layers.pmcThreat &&
+    showPmcThreat &&
     data.raid?.state === "raid" &&
     data.raid_started_ts != null &&
     nowMs / 1000 - data.raid_started_ts <= PMC_THREAT_MAX_WINDOW_SEC + 5;
@@ -532,7 +541,6 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
   // 루팅 계획(11-13): 이 PC 에만 저장. planId = 지금 띄운 계획, planDone = 이번 레이드에 지난 지점
   const [plans, setPlans] = useState<LootPlan[]>(loadPlans);
   const [planOpen, setPlanOpen] = useState(false);
-  const [prepOpen, setPrepOpen] = useState(false);
   // 내 라벨(11-13): 🏷 를 켜고 지도를 누르면 그 자리에 이름을 단다. 이 PC 에만 저장
   const [myLabels, setMyLabels] = useState<Record<string, MyLabel[]>>(() => (LABEL_ON ? loadJson<Record<string, MyLabel[]>>(MY_LABELS_KEY, {}) : {}));
   const [labelMode, setLabelMode] = useState(false);
@@ -776,9 +784,9 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
       ? { x: me.x, z: me.z }
       : null;
   const pmcThreats = useMemo(() => {
-    if (!layers.pmcThreat || !me || !pmcSpawns.length) return [];
+    if (!showPmcThreat || !me || !pmcSpawns.length) return [];
     return computePmcThreats({ me, pmcSpawns, ownAnchor: ownSpawnAnchor, elapsedSec: threatElapsed });
-  }, [layers.pmcThreat, me?.x, me?.z, ownSpawnAnchor?.x, ownSpawnAnchor?.z, pmcSpawns, threatElapsed]);
+  }, [showPmcThreat, me?.x, me?.z, ownSpawnAnchor?.x, ownSpawnAnchor?.z, pmcSpawns, threatElapsed]);
   // 남은 레이드 시간(초) 어림: PMC 는 처음부터 들어가므로 '맵 로딩 시각 + 맵 레이드 길이'. 스캐브는 중간 투입이라 알 수 없다(null → 직접 입력)
   const raidLeftSec = data.raid_side === "pmc" && data.raid_ts && doc?.raid_min ? Math.round(doc.raid_min * 60 - (Date.now() / 1000 - data.raid_ts)) : null;
   const raidLeft = raidLeftSec != null && raidLeftSec > 0 && raidLeftSec <= (doc?.raid_min ?? 0) * 60 ? raidLeftSec : null;
@@ -895,7 +903,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     const el = wrapRef.current;
     if (!el) return;
     const onWheel = (event: WheelEvent) => {
-      if ((event.target as Element | null)?.closest?.(".radar-sizeedit, .radar-rh, .radar-party-popup") || !viewportRef.current || !navigation.current) return;
+      if ((event.target as Element | null)?.closest?.(".radar-sizeedit, .radar-rh, .radar-party-popup, .radar-layer-panel") || !viewportRef.current || !navigation.current) return;
       event.preventDefault();
       const bounds = el.getBoundingClientRect();
       const zoom = navigation.current.map_zoom(viewportRef.current, event.clientX - bounds.left, event.clientY - bounds.top, event.deltaY < 0, SPAN_MIN, SPAN_MAX);
@@ -964,6 +972,20 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
   // 다른 층 흐리게: 층 구역 정보가 있는 맵은 내 층과 대상의 층(autoFloor)이 다를 때만. 층 정보가 없는 맵은
   // 높이 차로 판단하면 야외 지형 고저차에도 걸려 멀쩡한 탈출구가 흐려지므로 아예 안 흐린다.
   const floorLayers = doc?.img?.layers ?? [];
+  const point = referencePoint && doc?.slug === referencePoint.map && slug === referencePoint.map ? referencePoint : null;
+  const lastPoint = useRef<ReferenceLocation | null>(null);
+  useEffect(() => {
+    if (!point) {
+      lastPoint.current = null;
+      return;
+    }
+    if (lastPoint.current === point) return;
+    lastPoint.current = point;
+    const [x, y, z] = point.p;
+    setView({ cx: x, cz: z, s: Math.min(box.w, box.h) / 145 });
+    if (floorLayers.length) setFloor(autoFloor(floorLayers, x, y, z) ?? "base");
+    setSel({ name: point.name, p: point.p });
+  }, [point, box.w, box.h, doc?.img]); // Run once per selected reference point.
   const myFloor = me && floorLayers.length ? autoFloor(floorLayers, me.x, me.y, me.z) : null;
   const op = (x: number, y: number, z: number) =>
     floorLayers.length && me && autoFloor(floorLayers, x, y, z) !== myFloor && Math.abs(y - myY) > FLOOR_M ? DIM : 1;
@@ -972,7 +994,9 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
   const viewFloor = floor === "auto" ? myFloor : floor === "base" ? null : floor;
   const qFloorOf = (q: RadarTarget) => (floorLayers.length ? autoFloor(floorLayers, q.x!, q.y ?? myY, q.z!) : null);
   const qOtherFloor = (q: RadarTarget) => floorLayers.length > 0 && qFloorOf(q) !== viewFloor;
-  const questTargets: RadarTarget[] = (data.targets || []).filter((x) => x.kind === "quest" && x.x != null && x.z != null && !hiddenQuests.has(x.task ?? x.name));
+  const questTargets: RadarTarget[] = showQuestContent
+    ? (data.targets || []).filter((x) => x.kind === "quest" && x.x != null && x.z != null && !hiddenQuests.has(x.task ?? x.name))
+    : [];
   const arrowQuestsAll = uniqueArrowQuests(questTargets);
   const arrowFocusSet = activeArrowFocusSet(questTargets, arrowFocusIds ?? []);
   const arrowTargets = filterQuestsForArrows(questTargets, arrowFocusSet);
@@ -987,7 +1011,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     return t.radarQuestOtherMode.replace(/\{mode\}/g, label).replace("{n}", String(o[1]));
   };
   const questNote =
-    !layers.quests || questTargets.length > 0 || data.active_quests == null
+    !showQuestContent || !layers.quests || questTargets.length > 0 || data.active_quests == null
       ? null
       : questAll > 0
         ? t.radarQuestAllHidden
@@ -998,7 +1022,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
   // 11-23 지도 퀘스트가 설정과 다른 모드(게임 로그로 읽은 지금 하는 모드)를 따르면 한 줄로 알린다
   const qmLabel = (m?: string) => (m === "pve" ? t.gameModePve : m === "pvp-season" ? t.gameModeSeason : t.gameModePvp);
   const questModeNote =
-    layers.quests && data.quest_mode_source === "log" && data.quest_mode && data.quest_mode !== data.setting_mode
+    showQuestContent && layers.quests && data.quest_mode_source === "log" && data.quest_mode && data.quest_mode !== data.setting_mode
       ? t.radarQuestModeFromLog.replace("{mode}", qmLabel(data.quest_mode))
       : null;
   // 11-23 하루 요약: 진행 중 0개 안내(qn0 진짜 0개 · qnm 다른 모드 안내) · 지도 퀘스트가 로그 모드를 따름(qml) — 맵·모드가 바뀔 때 한 번
@@ -1040,8 +1064,8 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     if (seq === pickSeq.current) setPickList(list);
   };
   useEffect(() => {
-    if (pickOpen) void loadPick();
-  }, [pickOpen, data.map?.id, qmKey, manualAll]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (showQuestContent && pickOpen) void loadPick();
+  }, [showQuestContent, pickOpen, data.map?.id, qmKey, manualAll]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 탈출구 진영별 표시: scav 는 showScav, 나머지(pmc·shared)는 pmc 레이어
   const showExtract = (faction: string) => isExtractVisible(faction, layers.pmc, showScav);
@@ -1070,11 +1094,19 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     if (!g) return t.radarFloorBase;
     const l = doc?.img?.layers.find((x) => x.g === g);
     const n = l?.name ?? g;
-    return lang === "ko" ? FLOOR_KO[n] ?? n : n;
+    const names = lang === "ru" ? FLOOR_RU : lang === "ko" ? FLOOR_KO : null;
+    return names?.[n] ?? n;
   };
   // 층: 자동이면 내 높이·위치로, 아니면 고른 층. 그림은 사이드카가 그 층만 켠 SVG 변형으로 준다(?layer=). 이름표 자리 판정(왼쪽 위 층 이름 칸)에도 쓰여 여기서 정한다
   const floorAuto = doc?.img && me ? autoFloor(doc.img.layers, me.x, me.y, me.z) : null;
   const floorNow = floor === "auto" ? floorAuto : floor === "base" ? null : floor;
+  const lootFloorAt = (p: Pt) => floorLayers.length ? autoFloor(floorLayers, ...p) ?? "base" : null;
+  const lootFloorTitle = (id: string) => floorName(id === "base" ? null : id);
+  const lootFloorBadge = (id: string) => {
+    if (id === "base") return "1";
+    const name = floorLayers.find((layer) => layer.g === id)?.name ?? id;
+    return name.match(/^\d+/)?.[0] ?? (name === "Second Level" ? "2" : "↓");
+  };
   // 12-05 층이 정해진 보스 구역(리저브 벙커 글루하): 다른 층을 보고 있으면 흐리게, 이름표엔 층 이름을 붙인다
   // 층을 정한 구역이 하나라도 있는 맵에서는, 층을 안 정한 구역을 지상으로 본다(사용자: '벙커일 땐 지상의 글루하들이 흐리게 보여야')
   const anyZoneFloor = [...(doc?.bosses ?? []), ...(doc?.cultists ?? [])].some((z) => !!z.floor);
@@ -1269,37 +1301,76 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
   // 지도 그림 ↔ 게임 좌표: tarkov.dev 사이트와 같은 식 — (x, z)를 coordinateRotation 만큼 돌린 뒤 px = t0·rx + t1, py = −t2·rz + t3.
   // 그림은 bounds 두 모서리의 투영 사각형을 꽉 채우므로 그림 픽셀 (u, v) → 투영 (pxmin+u, pymin+v) → 역변환 → 게임 좌표 → 화면.
   // 전부 아핀이라 그림을 SVG <image transform="matrix(…)"> 하나로 놓을 수 있다.
-  const chip = (on: boolean, id: string, name: string, toggle: () => void, visible = true) => ({ id, name, on, toggle, visible });
-  const mapChips = [
+  const chip = (on: boolean, id: string, name: string, toggle: () => void, visible = true, hint?: string) => ({ id, name, on, toggle, visible, hint });
+  const navigationChips = [
     chip(layers.pmc, "pmc", t.radarLayerPmc, () => onToggleLayer("pmc")),
     chip(showScav, "scav", t.radarLayerScav, () => onToggleScav(!showScav)),
     chip(myExitsOnly, "mine", t.radarMyExits.replace("{n}", String(mine?.size ?? 0)), toggleMyExits, !!mine),
     chip(layers.transits, "transit", t.radarLayerTransits, () => onToggleLayer("transits")),
     chip(layers.btr, "btr", t.radarLayerBtr, () => onToggleLayer("btr"), (doc?.btr?.length ?? 0) > 0),
-    chip(layers.quests, "quest", t.radarLayerQuests, () => onToggleLayer("quests")),
-    chip(layers.qarrows, "qarrow", t.radarLayerQuestArrows, () => onToggleLayer("qarrows")),
-    chip(layers.hazards, "hazard", t.radarLayerHazards, () => onToggleLayer("hazards")),
-    chip(layers.spawns, "spawn", t.radarLayerSpawns, () => onToggleLayer("spawns")),
-    chip(layers.pmcSpawns, "pmcspn", t.radarLayerPmcSpawns, () => onToggleLayer("pmcSpawns"), pmcSpawns.length > 0),
-    chip(layers.pmcThreat, "pmcthreat", t.radarLayerPmcThreat, () => onToggleLayer("pmcThreat"), pmcSpawns.length > 0),
-    chip(layers.cult, "cult", t.radarLayerCult, () => onToggleLayer("cult"), (doc?.cultists?.length ?? 0) > 0),
+    chip(layers.quests, "quest", t.radarLayerQuests, () => onToggleLayer("quests"), showQuestContent),
+    chip(layers.qarrows, "qarrow", t.radarLayerQuestArrows, () => onToggleLayer("qarrows"), showQuestContent),
     chip(layers.locks, "lock", t.radarLayerLocks, () => onToggleLayer("locks")),
     chip(myKeysOnly, "mykeys", t.radarMyKeysOnly.replace("{n}", String(myKeys.length)), () => setMyKeysOnly((on) => !on), layers.locks && myKeys.length > 0),
     chip(layers.trail, "trail", t.radarLayerTrail, () => onToggleLayer("trail"), trailMemo.pts.length > 1),
     chip(layers.names, "names", t.radarLayerNames, () => onToggleLayer("names"), (doc?.zones?.length ?? 0) > 0 || (!!slug && (myLabels[slug]?.length ?? 0) > 0)),
     chip(showImg, "img", t.radarLayerImg, toggleImg, !!doc?.img),
   ].filter((entry) => entry.visible);
+  const spawnChips = [
+    chip(layers.documents, "documents", t.radarDocumentSpawnsBtn, () => {
+      if (layers.documents && sel?.document) setSel(null);
+      onToggleLayer("documents");
+    }, documentSpawns.length > 0 || Boolean(localDocumentSpawns?.length), t.radarDocumentSpawnsHint),
+    chip(layers.pmcSpawns, "pmcspn", t.radarLayerPmcSpawns, () => onToggleLayer("pmcSpawns"), pmcSpawns.length > 0),
+    chip(layers.pmcThreat, "pmcthreat", t.radarLayerPmcThreat, () => onToggleLayer("pmcThreat"), pmcSpawns.length > 0, t.radarLayerPmcThreatHint),
+    chip(layers.spawns, "spawn", t.radarLayerSpawns, () => onToggleLayer("spawns")),
+    chip(layers.cult, "cult", t.radarLayerCult, () => onToggleLayer("cult"), (doc?.cultists?.length ?? 0) > 0),
+    chip(layers.hazards, "hazard", t.radarLayerHazards, () => onToggleLayer("hazards")),
+  ].filter((entry) => entry.visible);
   const toggleChip = (id: string) => {
-    const option = mapChips.find((entry) => entry.id === id);
+    const option = [...navigationChips, ...spawnChips].find((entry) => entry.id === id);
     if (!option) return;
     stat(id === "mine" ? "mxt" : "mly");
     if (!option.on && CHIP_STAT[id]) stat(CHIP_STAT[id]);
     option.toggle();
   };
+  const lootFilters = useMemo(() => {
+    const lootRows = doc?.loot ?? [];
+    const looseRows = doc?.loose ?? [];
+    const tankBatteryRows = doc?.tank_battery ?? [];
+    if (!LOOT_ON || mini || (!lootRows.length && !looseRows.length && !tankBatteryRows.length)) return null;
+    const lootChip = (id: string, label: string, count: number, color: string, icon?: string, title?: string) => ({
+      id, label, count, color, icon: icon ? LOOT_ICON_PATH[icon] : null,
+      title: title ?? null, active: Boolean(lootG[id]),
+    });
+    const stashCounts = countStashKinds(lootRows);
+    const richCount = countRichContainers(lootRows);
+    return {
+      rich: richCount > 0 ? lootChip("rich", t.radarLootRich, richCount, "#ffd43b", "safe", t.radarLootRichHint) : null,
+      loose: looseRows.length > 0 ? {
+        chip: lootChip("loose", t.radarLootLoose, filterRichLoose(looseRows, richLooseMin).length, "#ff922b", undefined, t.radarLootLooseHint),
+        minimum: richLooseMin,
+        options: RICH_LOOSE_PRICE_OPTIONS.map((value) => ({
+          value, label: `≥${formatLoosePriceShort(value, lang)} ₽ (${filterRichLoose(looseRows, value).length})`,
+        })),
+      } : null,
+      regular: [
+        lootChip("tbat", t.radarLootTankBattery, tankBatteryRows.length, "#a3e635", "battery", t.radarLootTankBatteryHint),
+        lootChip("gc", t.radarLootGroundCache, stashCounts.ground, STASH_KIND_COLOR["ground-cache"], "cache"),
+        lootChip("bb", t.radarLootBarrelCache, stashCounts.barrel, STASH_KIND_COLOR["buried-barrel-cache"], "barrel"),
+        ...LOOT_ORDER.map((g) => {
+          const count = g === "c" ? stashCounts.other : lootRows.reduce((n, row) => n + (row[3] === g ? 1 : 0), 0);
+          return lootChip(g, lootName(g, t), count, LOOT_COLOR[g], LOOT_GROUP_ICON[g]);
+        }),
+      ].filter(({ count }) => count > 0),
+    };
+  }, [doc?.loot, doc?.loose, doc?.tank_battery, mini, lootG, richLooseMin, lang, t]);
+  const layerControls = ({ id, name, on, hint }: (typeof navigationChips)[number]) => ({ id, name, on, hint });
 
-  type MapPick = { name: string; p: Pt; en?: string | null; sw?: SwitchStep[] | null; keyId?: string | null; labelIdx?: number | null };
+  type MapPick = { name: string; p: Pt; en?: string | null; sw?: SwitchStep[] | null; keyId?: string | null; labelIdx?: number | null; lootKind?: string | null };
   const selectMapPoint = (target: MapPick) => pick({
     name: target.name, p: target.p, en: target.en ?? undefined, sw: target.sw ?? undefined, keyId: target.keyId ?? undefined, labelIdx: target.labelIdx ?? undefined,
+    lootKind: target.lootKind ?? undefined,
   });
   const pin = (target: MapPick, labelKey?: string) => ({ target, opacity: op(...target.p), label: labelKey ? labels.get(labelKey) : undefined });
   const bossPins = (zones: BossZone[], cult: boolean) => zones.flatMap((zone, index) => {
@@ -1332,15 +1403,27 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     return { ...toScreen(p[0], p[2]), color, other, target: { p, name, partyQuest: key, floor: other ? floor ?? "base" : null } };
   }).sort((a, b) => Number(b.other) - Number(a.other));
   const selectedPartyQuest = sel?.partyQuest ? partyMarkers.find((marker) => marker.target.partyQuest === sel.partyQuest)?.target : null;
-  type SelectionAction = { kind: "remove_label"; index: number } | { kind: "arrow" | "key"; id: string } | { kind: "add_stop"; p: Pt; name: string };
-  const selInfo = sel && !mini && (!sel.document || layers.documents) && (!sel.partyQuest || selectedPartyQuest) ? <WasmPanel name="map-selection" data={{
-    t: panelStrings(t, ["radarArrow", "radarMyKey"], ["radarLabelDel", "radarPlanAdd"]),
+  const selectedLootFloor = sel?.lootKind ? lootFloorAt(sel.p) : null;
+  const lootKey = sel?.lootKind ? RICH_LOOT_KEYS[sel.lootKind] : undefined;
+  const lootDoors = sel?.lootKind && !lootKey ? nearbyLootDoors(sel.p, doc?.locks ?? [], lootFloorAt) : [];
+  const focusedLootDoor = sel?.lootDoorIndex == null ? undefined : lootDoors[sel.lootDoorIndex]?.lock;
+  type SelectionAction = { kind: "remove_label" | "loot_door"; index: number } |
+    { kind: "arrow" | "key" | "reference" | "loot_key"; id: string } | { kind: "add_stop"; p: Pt; name: string } | { kind: "loot_floor" };
+  const selInfo = sel && !mini && (!sel.questId || showQuestContent) && (!sel.document || layers.documents) && (!sel.partyQuest || selectedPartyQuest) ? <WasmPanel name="map-selection" data={{
+    t: panelStrings(t, ["radarArrow", "radarMyKey", "radarLoot"], ["radarLabelDel", "radarPlanAdd", "refTitle"]),
     floating: Boolean(hideBottom), name: selectedPartyQuest?.name ?? sel.name, english: sel.en, position: sel.p, player: me ? [me.x, me.y, me.z] : null,
     switches: sel.sw?.map((step) => swKind(step.kind, t)) ?? [], flat: Boolean(sel.document),
     removeLabel: slug ? sel.labelIdx : null,
     arrow: sel.questId && onToggleArrowFocus ? { id: sel.questId, focused: arrowFocusSet.has(sel.questId) } : null,
     key: sel.keyId ? { id: sel.keyId, owned: myKeys.includes(sel.keyId) } : null,
     addStop: planOpen && !sel.document,
+    referenceQuest: onReference && sel.questId && questTargets.some((q) => !q.story && q.task === sel.questId) ? sel.questId : null,
+    lootAccess: sel.lootKind ? {
+      floor: selectedLootFloor ? lootFloorTitle(selectedLootFloor) : null,
+      other_floor: selectedLootFloor != null && selectedLootFloor !== (floorNow ?? "base"),
+      required_key: lootKey ? { id: lootKey.id, name: t[lootKey.label], link: Boolean(onReference) } : null,
+      doors: lootDoors.map(({ lock, metres }) => ({ name: lock.kn ?? null, distance: Math.round(metres) })),
+    } : null,
   }} onAction={(event: SelectionAction) => {
     switch (event.kind) {
       case "remove_label":
@@ -1357,6 +1440,23 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
         break;
       case "add_stop":
         addStop(event.p, event.name);
+        break;
+      case "reference":
+        onReference?.({ kind: "quest", id: event.id });
+        break;
+      case "loot_floor":
+        if (selectedLootFloor) setFloor(selectedLootFloor);
+        break;
+      case "loot_door": {
+        const door = lootDoors[event.index]?.lock;
+        if (!door) break;
+        setSel({ ...sel, lootDoorIndex: event.index });
+        if (selectedLootFloor) setFloor(selectedLootFloor);
+        fitTo([[sel.p[0], sel.p[2]], [door.p[0], door.p[2]]], false);
+        break;
+      }
+      case "loot_key":
+        onReference?.({ kind: "key", id: event.id });
         break;
     }
   }} /> : null;
@@ -1388,10 +1488,10 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
               transits: layers.transits ? doc.transits.map((transit, index) => ({ pin: pin({ name: transit.name, p: transit.p }, `tr${index}`), outline: transit.outline })) : [],
               btr: layers.btr ? (doc.btr ?? []).map((stop) => ({ pin: pin({ name: `BTR · ${stop.name}`, p: stop.p }), name: stop.name })) : [],
               player: me ? [me.x, me.y, me.z] : null,
-              threats: layers.pmcThreat && me ? pmcThreats.map((threat) => ({
+              threats: pmcThreats.map((threat) => ({
                 p: threat.p, opacity: op(...threat.p), reached: threat.reached, radius: threat.reachM > 15 ? Math.min(threat.reachM, threat.distM + 35) * v.s : 0,
                 caption: data.raid_started_ts == null ? `${Math.round(threat.distM)}m · ~${threat.etaSec}s` : threat.reached ? t.radarThreatNow : `~${threat.remainSec}s`,
-              })) : [],
+              })),
               spawns: layers.pmcSpawns ? pmcSpawns.map((spawn) => pin({ name: t.radarLayerPmcSpawns, p: spawn.p })) : [],
               extracts: doc.extracts.flatMap((exit, index) => {
                 if (!showEx(exit)) return [];
@@ -1411,15 +1511,23 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
               const size = lootBadgeSize(v.s);
               const visible = (center: { x: number; y: number }, pad: number) => center.x >= -pad && center.y >= -pad && center.x <= box.w + pad && center.y <= box.h + pad;
               const container = (row: LootRow, hits: (typeof kindHits)[string] | undefined, center: { x: number; y: number }) => {
+                const p: Pt = [row[0], row[1], row[2]];
                 const kind = row[4] ?? "";
                 const baseName = (kind && doc.loot_names?.[kind]) || (kind === "ground-cache" ? t.radarLootGroundCache : kind === "buried-barrel-cache" ? t.radarLootBarrelCache : lootName(row[3], t));
                 const name = hits?.length ? `${baseName} · ${t.radarLootFindHere}: ${hits.slice(0, 4).map((hit) => `${hit.name} (${formatLootHitPct(hit.pct)})`).join(", ")}` : baseName;
+                const richKind = isRichLootContainer(row) ? kind : null;
+                const richFloor = richKind ? lootFloorAt(p) : null;
+                const otherFloor = richFloor != null && richFloor !== (floorNow ?? "base");
                 return {
-                  center, target: { name, p: [row[0], row[1], row[2]] },
+                  center, target: { name, p, lootKind: richKind },
                   tag: kind || row[3], icon: LOOT_ICON_PATH[lootIconOf(row[4], row[3])], color: lootRowColor(row, LOOT_COLOR),
-                  opacity: op(row[0], row[1], row[2]), rich: !hits?.length && Boolean(lootG.rich) && isRichLootContainer(row),
+                  opacity: richKind ? (otherFloor ? 0.48 : 1) : op(...p),
+                  rich: !hits?.length && Boolean(lootG.rich) && Boolean(richKind),
+                  title: richKind ? `${name} · ${richFloor ? lootFloorTitle(richFloor) : t.radarLootFloorUnknown}${RICH_LOOT_KEYS[richKind] ? ` · ${t.radarLootKeyNeeded}` : ""}` : null,
+                  floor_badge: otherFloor ? lootFloorBadge(richFloor) : null,
                 };
               };
+              const otherFloors: ReturnType<typeof container>[] = [];
               const regular: ReturnType<typeof container>[] = [];
               const highlighted: ReturnType<typeof container>[] = [];
               for (const row of lootInDrawOrder(doc.loot ?? [])) {
@@ -1427,7 +1535,8 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
                 if (!hits?.length && !(LOOT_ON && lootRowVisible(row, lootG))) continue;
                 const center = toScreen(row[0], row[2]);
                 if (!visible(center, size || 6)) continue;
-                (hits?.length ? highlighted : regular).push(container(row, hits, center));
+                const marker = container(row, hits, center);
+                (hits?.length ? highlighted : marker.floor_badge ? otherFloors : regular).push(marker);
               }
               const loose = LOOT_ON && lootG.loose ? filterRichLoose(doc.loose, richLooseMin).flatMap((row) => {
                 const center = toScreen(row[0], row[2]);
@@ -1438,7 +1547,15 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
                   opacity: op(row[0], row[1], row[2]), style: richLooseStyle(row[3]),
                 }];
               }) : [];
-              return <WasmPanel svg name="map-loot" data={{ size, regular, loose, highlighted }} onAction={selectMapPoint} />;
+              const tankBattery = LOOT_ON && lootG.tbat ? (doc.tank_battery ?? []).flatMap((row) => {
+                const center = toScreen(row[0], row[2]);
+                if (!visible(center, size || 7)) return [];
+                return [{
+                  center, target: { name: `${t.radarLootTankBattery} · ${row[3]}`, p: [row[0], row[1], row[2]] },
+                  opacity: op(row[0], row[1], row[2]), style: TANK_BATTERY_STYLE,
+                }];
+              }) : [];
+              return <WasmPanel svg name="map-loot" data={{ size, regular: [...otherFloors, ...regular], loose: [...loose, ...tankBattery], highlighted }} onAction={selectMapPoint} />;
             })()}
             <WasmPanel svg name="map-features" data={{
               viewport, textScale: ts, switchExit: sel?.sw?.length ? sel.p : null,
@@ -1459,9 +1576,11 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
                 const offset = zoneShown.get(index);
                 return offset === undefined ? [] : [{ p: zone.p, name: zone.name, offset }];
               }) : [],
-              matchingLocks: highlightKey ? doc.locks.flatMap((lock, index) => lock.key === highlightKey ? [
+              matchingLocks: [...(highlightKey ? doc.locks.flatMap((lock, index) => lock.key === highlightKey ? [
                 pin({ name: `🔑 ${t.radarKeyDoor}${lock.type === "trunk" ? " · " + t.radarLockTrunk : ""}`, p: lock.p }, `kl${index}`),
-              ] : []) : [],
+              ] : []) : []), ...(focusedLootDoor ? [
+                { ...pin({ name: focusedLootDoor.kn ?? t.radarLootDoorsNear, p: focusedLootDoor.p, keyId: focusedLootDoor.key }), opacity: 1 },
+              ] : [])],
             }} onAction={selectMapPoint} />
             {(() => {
               const documentMarker = (p: Pt, floor: string | null, name: string, index: number) => {
@@ -1486,7 +1605,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
                 return {
                   ...toScreen(quest.x!, quest.z!), story: Boolean(quest.story), alternative: Boolean(quest.alt), stale: Boolean(quest.stale),
                   floor: other ? floorName(floor) : null, label: labels.get(`q${index}`),
-                  target: { name: questPickName(quest, other, floor), p: [quest.x!, quest.y ?? myY, quest.z!], questId: questArrowId(quest), floor: other ? floor ?? "base" : null },
+                  target: { name: questPickName(quest, other, floor), p: [quest.x!, quest.y ?? myY, quest.z!], questId: questArrowId(quest), floor: other ? floor ?? "base" : null, referenceQuest: quest.story ? null : quest.task },
                 };
               }) : [];
               const players = friends?.flatMap((friend) => {
@@ -1514,8 +1633,15 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
               }).map((arrow) => ({ ...arrow, target: { p: arrow.p, name: arrow.pickName, questId: arrow.questId } })) : [];
               return <WasmPanel svg name="map-markers" data={{
                 documents, quests, friends: players, partyQuests: partyMarkers, player: me ? { ...toScreen(me.x, me.z), heading: heading == null ? null : heading - eff, big: Boolean(bigMe), arrowRadius, arrows } : null,
-              }} onAction={(event: { name: string; p: Pt; questId: string | null; floor: string | null; document?: boolean; partyQuest?: string }) => {
+                reference: point ? { ...toScreen(point.p[0], point.p[2]), target: { name: point.name, p: point.p } } : null,
+              }} onAction={(event: { name: string; p: Pt; questId: string | null; floor: string | null; referenceQuest?: string; document?: boolean; partyQuest?: string }) => {
+                if (movedRef.current) return;
                 if (event.floor !== null) setFloor(event.floor);
+                if (event.referenceQuest && onReference) {
+                  pick(null);
+                  onReference({ kind: "quest", id: event.referenceQuest });
+                  return;
+                }
                 pick({ name: event.name, p: event.p, questId: event.questId ?? undefined, document: event.document, partyQuest: event.partyQuest });
               }} />;
             })()}
@@ -1542,23 +1668,27 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
           </>
         )}
         <WasmPanel name="map-toolbar" data={{
-          t: panelStrings(t, ["radarMap", "radarExpand", "radarCollapse", "radarAutoShot"], ["radarClose", "radarMinShort", "radarRaidLeftHint"]),
+          t: panelStrings(t, ["radarMap", "radarExpand", "radarCollapse", "radarAutoShot"], ["radarClose", "radarMinShort", "radarRaidLeftHint", "radarLootRichPriceHint", "refTitle"]),
           hold, center: Boolean(view), rotate: !headingUp, close: Boolean(!mini && onMapClose), scale: v?.s,
           age: mini ? null : mapAge, shot: !mini && hideBottom && autoShot?.enabled && onToggleAutoShot ? autoShot : null,
-          documents: !mini && (documentSpawns.length > 0 || Boolean(localDocumentSpawns?.length)) ? {
-            active: layers.documents,
-            label: t.radarDocumentSpawnsBtn,
-            hint: t.radarDocumentSpawnsHint,
+          reference: !mini && Boolean(onReference),
+          layers: !mini && doc?.slug === slug ? {
+            spawns: spawnChips.map(layerControls), navigation: navigationChips.map(layerControls), loot: lootFilters,
+            side: data.raid_side ? (data.raid_side === "scav" ? t.radarSideScav : t.radarSidePmc) : null,
+            sideHint: t.radarSideHint,
           } : null,
           credit: showImg ? doc?.img?.credit : null, floor: doc?.img && showImg && floorNow ? floorName(floorNow) : null,
           raidLeft: mini ? null : raidLeft, hideBottom: !mini && onToggleBottom ? Boolean(hideBottom) : null,
           hideSide: !mini && onToggleSide ? Boolean(hideSide) : null,
-        }} onAction={(action: "documents" | "shot" | "hold" | "center" | "fit" | "rotate" | "close" | "bottom" | "side") => {
+        }} onAction={(action: "shot" | "hold" | "center" | "fit" | "rotate" | "close" | "bottom" | "side" | "reference" | LootControlAction | { kind: "toggle_map_layer"; id: string }) => {
+          if (typeof action !== "string") {
+            if (action.kind === "toggle_map_layer") toggleChip(action.id);
+            else handleLootControl(action);
+            return;
+          }
           switch (action) {
-            case "documents":
-              stat("mly");
-              if (layers.documents && sel?.document) setSel(null);
-              onToggleLayer("documents");
+            case "reference":
+              onReference?.();
               break;
             case "shot":
               onToggleAutoShot?.();
@@ -1614,7 +1744,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
               ➤ {t.radarArrowPickBtn}: {arrowFocusSet.size > 0 ? arrowFocusSet.size : t.radarArrowPickAll}
             </button>
           )}
-          {PREP_ON && <button type="button" className={prepOpen ? "on" : undefined} aria-pressed={prepOpen} onClick={() => { if (!prepOpen) stat("rpo"); setPrepOpen((o) => !o); }} title={t.radarPrepHint} data-tool="prep">{t.radarPrep}</button>}
+          {onReference && <button type="button" onClick={() => { stat("rpo"); onReference("raid"); }} data-tool="prep">{t.refRaid}</button>}
           {PLAN_ON && <button type="button" className={planOpen ? "on" : undefined} aria-pressed={planOpen} onClick={() => { if (!planOpen) stat("plo"); setPlanOpen((o) => !o); }} title={t.radarPlanHint} data-tool="plan">{t.radarPlan}</button>}
           {LABEL_ON && <button type="button" className={labelMode ? "on" : undefined} aria-pressed={labelMode} onClick={() => { setLabelMode((o) => !o); setLabelDraft(null); }} title={t.radarLabelHint} data-tool="label">{t.radarLabelShort}</button>}
           {onSize && (
@@ -1633,42 +1763,9 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
         <WasmPanel name="arrow-picker" data={{ hint: t.radarArrowPickHint, reset: arrowFocusSet.size > 0 && onClearArrowFocus ? t.radarArrowReset : null, choices: arrowQuestsAll, focused: [...arrowFocusSet] }}
           onAction={(id: string | null) => { if (id === null) onClearArrowFocus?.(); else onToggleArrowFocus(id); }} />
       )}
-      {!mini && !hideBottom && (
-        <WasmPanel name="map-chips" data={{
-          heading: data.raid_side ? (data.raid_side === "scav" ? t.radarSideScav : t.radarSidePmc) : null,
-          hint: t.radarSideHint, floors: false, chips: mapChips.map(({ id, name, on }) => ({ id, name, on })),
-        }} onAction={toggleChip} />
-      )}
-      {!mini && !hideBottom && (() => {
+      {!mini && !hideBottom && (findOpen || findIds.length > 0) && (() => {
         const lootRows = doc?.loot ?? [];
-        const looseRows = doc?.loose ?? [];
-        const filters = LOOT_ON && (lootRows.length > 0 || looseRows.length > 0) ? (() => {
-          const chip = (id: string, label: string, count: number, color: string, icon?: string, title?: string) => ({
-            id, label, count, color, icon: icon ? LOOT_ICON_PATH[icon] : null,
-            title: title ?? null, active: Boolean(lootG[id]),
-          });
-          const stashCounts = countStashKinds(lootRows);
-          const richCount = countRichContainers(lootRows);
-          return {
-            rich: richCount > 0 ? chip("rich", t.radarLootRich, richCount, "#ffd43b", "safe", t.radarLootRichHint) : null,
-            loose: looseRows.length > 0 ? {
-              chip: chip("loose", t.radarLootLoose, filterRichLoose(looseRows, richLooseMin).length, "#ff922b", undefined, t.radarLootLooseHint),
-              minimum: richLooseMin,
-              options: RICH_LOOSE_PRICE_OPTIONS.map((value) => ({
-                value, label: `≥${formatLoosePriceShort(value, lang)} ₽ (${filterRichLoose(looseRows, value).length})`,
-              })),
-            } : null,
-            regular: [
-              chip("gc", t.radarLootGroundCache, stashCounts.ground, STASH_KIND_COLOR["ground-cache"], "cache"),
-              chip("bb", t.radarLootBarrelCache, stashCounts.barrel, STASH_KIND_COLOR["buried-barrel-cache"], "barrel"),
-              ...LOOT_ORDER.map((g) => {
-                const count = g === "c" ? stashCounts.other : lootRows.reduce((n, row) => n + (row[3] === g ? 1 : 0), 0);
-                return chip(g, lootName(g, t), count, LOOT_COLOR[g], LOOT_GROUP_ICON[g]);
-              }),
-            ].filter(({ count }) => count > 0),
-          };
-        })() : null;
-        const search = findOpen || findIds.length > 0 ? (() => {
+        const search = (() => {
           const docKinds = new Set(lootRows.map((row) => row[4]).filter((kind): kind is string => !!kind));
           const unfilteredContainersOf = (item: LootFindItem) => filterVisibleLootContainers(item.containers, docKinds);
           const mapContainersOf = (item: LootFindItem) =>
@@ -1707,18 +1804,18 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
             summary: containerNames.length ? `${t.radarLootFindHere}: ${containerNames.join(" · ")}`
               : hasAnyUnfiltered ? t.radarLootFilteredOut : t.radarLootFindNone,
           };
-        })() : null;
-        return filters || search ? <WasmPanel name="map-loot-controls" data={{
-          filters, search,
+        })();
+        return <WasmPanel name="map-loot-controls" data={{
+          search,
           t: panelStrings(t, [], [
-            "radarLootRichPriceHint", "radarLootMinPctHint", "radarLootNoCachesHint",
+            "radarLootMinPctHint", "radarLootNoCachesHint",
             "radarLootNoCachesBtn", "radarLootFindPlaceholder", "radarLootFindClear",
           ]),
-        }} onAction={handleLootControl} /> : null;
+        }} onAction={handleLootControl} />;
       })()}
       {!mini && !hideBottom && questNote && <div className="radar-note">{questNote}</div>}
       {!mini && !hideBottom && questModeNote && <div className="radar-note">{questModeNote}</div>}
-      {!mini && !hideBottom && layers.quests && data.map?.id && (
+      {!mini && !hideBottom && showQuestContent && layers.quests && data.map?.id && (
         <div className="radar-manual">
           <button type="button" className="radar-mini-btn" onClick={() => setPickOpen((v) => !v)} aria-expanded={pickOpen} title={t.radarManualHint}>
             {t.radarManualBtn}
@@ -1769,23 +1866,6 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
             <span>{t.radarLabelPick}</span>
           )}
         </div>
-      )}
-      {PREP_ON && prepOpen && !mini && !hideBottom && slug && doc && (
-        <RaidPrep
-          t={t}
-          mapName={doc.name}
-          raidMin={doc.raid_min ?? null}
-          side={data.map_source === "log" ? data.raid_side ?? null : null}
-          targets={(data.targets || []).filter((x) => x.kind !== "quest" || !hiddenQuests.has(x.task ?? x.name))} // 11-17 숨긴 퀘스트는 준비 화면·챙길 것에서도 뺀다
-          bosses={doc.bosses ?? []}
-          mines={doc.hazards.filter((h) => h.type === "minefield" && !h.nomark).length}
-          snipers={doc.hazards.filter((h) => h.type === "sniper").length}
-          plans={PLAN_ON ? plans.filter((p) => p.map === slug) : []}
-          planId={plan?.id ?? null}
-          planKeys={planKeys}
-          onPickPlan={(id) => setPlanId(id)}
-          showPlans={PLAN_ON}
-        />
       )}
       {PLAN_ON && planOpen && !mini && !hideBottom && slug && (
         <PlanPanel

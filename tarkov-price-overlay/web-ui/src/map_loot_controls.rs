@@ -9,8 +9,25 @@ use crate::panels::{emit, label, Props, Text};
 #[serde(rename_all = "camelCase")]
 pub struct Controls {
     t: Text,
-    filters: Option<Filters>,
-    search: Option<Search>,
+    search: Search,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Layers {
+    spawns: Vec<MapLayer>,
+    navigation: Vec<MapLayer>,
+    loot: Option<Filters>,
+    side: Option<String>,
+    side_hint: String,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+struct MapLayer {
+    id: String,
+    name: String,
+    on: bool,
+    hint: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -78,6 +95,7 @@ struct SearchResult {
 #[derive(Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Action {
+    ToggleMapLayer { id: String },
     ToggleLayer { id: String },
     MinimumPrice { value: f64 },
     Query { value: String },
@@ -112,16 +130,16 @@ fn options(choices: &[NumberOption], current: f64) -> Html {
     }
 }
 
-fn layer_chip(chip: &Chip, action: &Function) -> Html {
-    let class = match chip.id.as_str() {
-        "rich" => Some("radar-rich-chip"),
-        "loose" => Some("radar-loose-chip"),
-        _ => None,
-    };
-    let onclick = click(action, Action::ToggleLayer { id: chip.id.clone() });
+fn toggle(action: &Function, event: Action) -> Callback<Event> {
+    let action = action.clone();
+    Callback::from(move |_| emit(&action, event.clone()))
+}
+
+fn loot_layer(chip: &Chip, action: &Function) -> Html {
+    let onchange = toggle(action, Action::ToggleLayer { id: chip.id.clone() });
     html! {
-        <button key={chip.id.clone()} type="button" class={classes!("radar-chip", class, chip.active.then_some("on"))}
-            aria-pressed={chip.active.to_string()} title={chip.title.clone()} data-chip={format!("loot-{}", chip.id)} {onclick}>
+        <label key={chip.id.clone()} class="radar-layer-choice" title={chip.title.clone()} data-chip={format!("loot-{}", chip.id)}>
+            <input type="checkbox" checked={chip.active} {onchange} />
             if chip.id == "loose" {
                 <svg class="radar-lootbadge" width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
                     <rect x="3" y="3" width="6" height="6" rx="1.1" transform="rotate(45 6 6)" fill={chip.color.clone()} stroke="#fff3bf" stroke-width="0.9" />
@@ -132,28 +150,69 @@ fn layer_chip(chip: &Chip, action: &Function) -> Html {
                     <path d={chip.icon.clone()} transform="translate(3 3) scale(0.75)" fill="#11151b" fill-rule="evenodd" />
                 </svg>
             }
-            { format!(" {} {}", chip.label, chip.count) }
-        </button>
+            <span>{ &chip.label }</span>
+            <span class="radar-layer-count">{ chip.count }</span>
+        </label>
     }
 }
 
-fn filter_row(filters: &Filters, t: &Text, action: &Function) -> Html {
+fn loot_layers(filters: &Filters, t: &Text, action: &Function) -> Html {
     let price_hint = label(t, "radarLootRichPriceHint");
     html! {
-        <div class="radar-layers radar-lootrow">
-            if let Some(rich) = &filters.rich {
-                { layer_chip(rich, action) }
+        <fieldset class="radar-layer-group">
+            <legend>{ label(t, "radarMapLayerLoot") }</legend>
+            <div class="radar-layer-grid">
+                if let Some(loose) = &filters.loose {
+                    <div class="radar-layer-price">
+                        { loot_layer(&loose.chip, action) }
+                        <select class={classes!("radar-rich-price", loose.chip.active.then_some("on"))}
+                            title={price_hint.clone()} aria-label={price_hint} data-tool="loot-rich-price"
+                            onchange={select_number(action, |value| Action::MinimumPrice { value })}>
+                            { options(&loose.options, loose.minimum) }
+                        </select>
+                    </div>
+                }
+                if let Some(rich) = &filters.rich {
+                    { loot_layer(rich, action) }
+                }
+                {for filters.regular.iter().map(|chip| loot_layer(chip, action))}
+            </div>
+        </fieldset>
+    }
+}
+
+fn map_layers(title: String, layers: &[MapLayer], action: &Function) -> Html {
+    html! {
+        <fieldset class="radar-layer-group">
+            <legend>{ title }</legend>
+            <div class="radar-layer-grid">
+                {for layers.iter().map(|layer| {
+                    let onchange = toggle(action, Action::ToggleMapLayer { id: layer.id.clone() });
+                    html! {
+                        <label key={layer.id.clone()} class="radar-layer-choice" title={layer.hint.clone()} data-chip={layer.id.clone()}>
+                            <input type="checkbox" checked={layer.on} {onchange} />
+                            <span class={classes!("radar-sw", layer.id.clone())} aria-hidden="true" />
+                            <span>{ &layer.name }</span>
+                        </label>
+                    }
+                })}
+            </div>
+        </fieldset>
+    }
+}
+
+pub fn layer_menu(layers: &Layers, t: &Text, action: &Function) -> Html {
+    html! {
+        <>
+            if let Some(side) = &layers.side {
+                <div class="radar-layer-side" title={layers.side_hint.clone()}>{ side }</div>
             }
-            if let Some(loose) = &filters.loose {
-                { layer_chip(&loose.chip, action) }
-                <select class={classes!("radar-rich-price", loose.chip.active.then_some("on"))}
-                    title={price_hint.clone()} aria-label={price_hint} data-tool="loot-rich-price"
-                    onchange={select_number(action, |value| Action::MinimumPrice { value })}>
-                    { options(&loose.options, loose.minimum) }
-                </select>
+            { map_layers(label(t, "radarMapLayerSpawns"), &layers.spawns, action) }
+            if let Some(filters) = &layers.loot {
+                { loot_layers(filters, t, action) }
             }
-            {for filters.regular.iter().map(|chip| layer_chip(chip, action))}
-        </div>
+            { map_layers(label(t, "radarMapLayerNavigation"), &layers.navigation, action) }
+        </>
     }
 }
 
@@ -246,7 +305,7 @@ pub fn MapLootControls(props: &Props<Controls>) -> Html {
     let input = use_node_ref();
     {
         let input = input.clone();
-        use_effect_with(data.search.as_ref().is_some_and(|search| search.open), move |open| {
+        use_effect_with(data.search.open, move |open| {
             if *open {
                 if let Some(input) = input.cast::<HtmlInputElement>() {
                     let _ = input.focus();
@@ -254,14 +313,5 @@ pub fn MapLootControls(props: &Props<Controls>) -> Html {
             }
         });
     }
-    html! {
-        <>
-            if let Some(filters) = &data.filters {
-                { filter_row(filters, &data.t, &props.action) }
-            }
-            if let Some(search) = &data.search {
-                { search_panel(search, &data.t, &props.action, input) }
-            }
-        </>
-    }
+    search_panel(&data.search, &data.t, &props.action, input)
 }

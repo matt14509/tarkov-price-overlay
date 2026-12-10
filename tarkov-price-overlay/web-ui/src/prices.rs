@@ -15,15 +15,6 @@ enum Keep {
 
 #[derive(Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Advice {
-    flea_net: Option<f64>,
-    fee: Option<f64>,
-    discount: f64,
-    keep: Option<Keep>,
-}
-
-#[derive(Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct Card {
     t: crate::panels::Text,
     flea: Option<f64>,
@@ -37,14 +28,10 @@ pub struct Card {
     level_max: u32,
     no_flea: bool,
     pct: Option<f64>,
-    advice: Option<Advice>,
-    show_range: bool,
-    low: Option<f64>,
-    high: Option<f64>,
-    show_last: bool,
-    highlight_last: bool,
-    last: Option<f64>,
-    offers: Option<u32>,
+    keep: Option<Keep>,
+    slot_price: Option<f64>,
+    slot_size: Option<String>,
+    loot_tier: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -139,32 +126,20 @@ pub fn Prices(props: &Props<Card>) -> Html {
                     <button type="button" class="player-level-ok" onclick={click(props, LevelAction::Close)}>{ "✓" }</button>
                 </div>
             }
-            if let Some(advice) = &card.advice {
-                if advice.flea_net.is_some() {
-                    {{
-                        let discount = if advice.discount > 0.0 { format!(" (−{}%)", (advice.discount * 100.0).round()) } else { String::new() };
-                        let hint = format!("{} {}{discount}\n{}", label(t, "fleaFee"), rubles(advice.fee), label(t, "fleaFeeHint"));
-                        html! {
-                            <div class="price sub-price" title={hint}>
-                                <span class="label">{ label(t, "fleaNet") }<span class="vendor-name">{ format!(" (−{})", rubles(advice.fee)) }</span></span>
-                                <span class="value sub-value">{ rubles(advice.flea_net) }</span>
-                            </div>
-                        }
-                    }}
-                }
-            }
-            if card.show_range && (card.low.is_some() || card.high.is_some()) {
-                <div class="price sub-price"><span class="label">{ label(t, "fleaRange24") }</span><span class="value sub-value">{ format!("{} ~ {}", rubles(card.low), rubles(card.high)) }</span></div>
-            }
-            if card.show_last && card.last.is_some() {
-                <div class={classes!("price", (!card.highlight_last).then_some("sub-price"))}>
+            if let Some(price) = card.slot_price {
+                <div class="price sub-price slot-price">
                     <span class="label">
-                        { label(t, "fleaLastLow") }
-                        if let Some(offers) = card.offers {
-                            <span class="vendor-name">{ format!(" ({offers}{})", label(t, "fleaOffersUnit")) }</span>
+                        { label(t, "slotPrice") }
+                        if let Some(size) = &card.slot_size {
+                            <span class="vendor-name">{ format!(" ({size})") }</span>
                         }
                     </span>
-                    <span class={classes!("value", (!card.highlight_last).then_some("sub-value"))}>{ rubles(card.last) }</span>
+                    <span class="value">
+                        { rubles(Some(price.round())) }
+                        if let Some(tier) = &card.loot_tier {
+                            <span class={classes!("loot-tier", format!("loot-tier-{tier}"))} title={label(t, "lootTierHint")}>{ tier }</span>
+                        }
+                    </span>
                 </div>
             }
             <div class="price">
@@ -176,7 +151,7 @@ pub fn Prices(props: &Props<Card>) -> Html {
                 </span>
                 <span class="value">{ rubles(card.trader) }</span>
             </div>
-            if let Some(keep) = card.advice.as_ref().and_then(|advice| advice.keep.as_ref()) {
+            if let Some(keep) = &card.keep {
                 <div class="sell-advice sell-advice-keep">{ keep_text(card, keep) }</div>
             }
         </>

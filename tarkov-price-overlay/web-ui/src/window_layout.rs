@@ -37,14 +37,14 @@ impl Side {
     }
 }
 
-fn fit_rect(window: Rect, monitors: &[Rect]) -> Option<Rect> {
+fn monitor_rect(window: Rect, monitors: &[Rect]) -> Option<Rect> {
     let center_x = window.x + window.w / 2.0;
     let center_y = window.y + window.h / 2.0;
     let centered = monitors.iter().find(|area| {
         center_x >= area.x && center_x < area.x + area.w
             && center_y >= area.y && center_y < area.y + area.h
     });
-    let area = centered.or_else(|| {
+    centered.or_else(|| {
         let mut best = 0.0;
         let mut chosen = None;
         for area in monitors {
@@ -57,15 +57,7 @@ fn fit_rect(window: Rect, monitors: &[Rect]) -> Option<Rect> {
             }
         }
         chosen
-    })?;
-    let w = window.w.min(area.w).max(200.0_f64.min(area.w));
-    let h = window.h.min(area.h).max(150.0_f64.min(area.h));
-    Some(Rect {
-        x: window.x.min(area.x + area.w - w).max(area.x),
-        y: window.y.min(area.y + area.h - h).max(area.y),
-        w,
-        h,
-    })
+    }).copied()
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
@@ -137,10 +129,10 @@ mod browser {
     }
 
     #[wasm_bindgen]
-    pub fn fit_wide_rect(window: JsValue, monitors: JsValue) -> Result<JsValue, JsValue> {
+    pub fn wide_monitor_rect(window: JsValue, monitors: JsValue) -> Result<JsValue, JsValue> {
         let window: Rect = serde_wasm_bindgen::from_value(window)?;
         let monitors: Vec<Rect> = serde_wasm_bindgen::from_value(monitors)?;
-        Ok(fit_rect(window, &monitors).map_or(Ok(JsValue::NULL), |rect| serde_wasm_bindgen::to_value(&rect))?)
+        Ok(monitor_rect(window, &monitors).map_or(Ok(JsValue::NULL), |rect| serde_wasm_bindgen::to_value(&rect))?)
     }
 }
 
@@ -161,23 +153,23 @@ mod tests {
     }
 
     #[test]
-    fn restores_wide_rect_using_center_then_overlap_without_unneeded_shrinking() {
+    fn fills_the_monitor_selected_by_center_then_overlap() {
         let rect = |x, y, w, h| Rect { x, y, w, h };
         let monitors = [
-            rect(0.0, 0.0, 2560.0, 1392.0),
-            rect(2560.0, 358.0, 1920.0, 1032.0),
-            rect(-1920.0, 357.0, 1920.0, 1032.0),
+            rect(0.0, 0.0, 2560.0, 1440.0),
+            rect(2560.0, 358.0, 1920.0, 1080.0),
+            rect(-1920.0, 357.0, 1920.0, 1080.0),
         ];
         for (window, expected) in [
-            (rect(100.0, 50.0, 1600.0, 900.0), Some(rect(100.0, 50.0, 1600.0, 900.0))),
-            (rect(2057.0, 505.0, 2048.0, 1152.0), Some(rect(2560.0, 358.0, 1920.0, 1032.0))),
-            (rect(1200.0, 300.0, 1600.0, 900.0), Some(rect(960.0, 300.0, 1600.0, 900.0))),
-            (rect(-1900.0, 400.0, 2400.0, 1300.0), Some(rect(-1920.0, 357.0, 1920.0, 1032.0))),
-            (rect(2300.0, -200.0, 420.0, 300.0), Some(rect(2140.0, 0.0, 420.0, 300.0))),
+            (rect(100.0, 50.0, 1600.0, 900.0), Some(monitors[0])),
+            (rect(2057.0, 505.0, 2048.0, 1152.0), Some(monitors[1])),
+            (rect(1200.0, 300.0, 1600.0, 900.0), Some(monitors[0])),
+            (rect(-1900.0, 400.0, 2400.0, 1300.0), Some(monitors[2])),
+            (rect(2300.0, -200.0, 420.0, 300.0), Some(monitors[0])),
             (rect(9000.0, 9000.0, 400.0, 300.0), None),
         ] {
-            assert_eq!(fit_rect(window, &monitors), expected);
+            assert_eq!(monitor_rect(window, &monitors), expected);
         }
-        assert_eq!(fit_rect(rect(0.0, 0.0, 400.0, 300.0), &[]), None);
+        assert_eq!(monitor_rect(rect(0.0, 0.0, 400.0, 300.0), &[]), None);
     }
 }

@@ -46,6 +46,13 @@ pub struct Candidate {
     dist: f64,
 }
 
+impl Candidate {
+    pub fn bounds(&self) -> (u32, u32, u32, u32) {
+        let Rect { x, y, w, h } = self.rect;
+        (x as u32, y as u32, w as u32, h as u32)
+    }
+}
+
 pub struct Image {
     width: usize,
     height: usize,

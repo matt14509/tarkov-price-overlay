@@ -124,6 +124,11 @@ export function MiniWindow() {
           }}
           dragRegion
           onMiniClose={() => void emitTo("main", "mini-close")}
+          onReference={(entry) => {
+            if (entry && entry !== "raid" && entry.kind === "quest") {
+              void emitTo("main", "mini-reference-quest", entry.id).catch(() => {});
+            }
+          }}
         />
       </div>
     </div>

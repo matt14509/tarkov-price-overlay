@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
+use wasm_bindgen::{closure::Closure, JsCast};
+use web_sys::{HtmlElement, Node};
 use yew::prelude::*;
 
+use crate::map_loot_controls::{layer_menu, Layers};
 use crate::map_scene::Position;
 use crate::panels::{emit, icon, label, Props, Text};
 use crate::screenshot::shot_button;
@@ -10,13 +13,6 @@ use crate::shot_state::{shot_view, Status};
 struct MapAge {
     text: String,
     stale: bool,
-}
-
-#[derive(Clone, PartialEq, Deserialize)]
-struct DocumentsToggle {
-    active: bool,
-    label: String,
-    hint: String,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -30,7 +26,9 @@ pub struct Toolbar {
     scale: Option<f64>,
     age: Option<MapAge>,
     shot: Option<Status>,
-    documents: Option<DocumentsToggle>,
+    layers: Option<Layers>,
+    #[serde(default)]
+    reference: bool,
     credit: Option<String>,
     floor: Option<String>,
     raid_left: Option<f64>,
@@ -41,6 +39,50 @@ pub struct Toolbar {
 #[function_component]
 pub fn MapToolbar(props: &Props<Toolbar>) -> Html {
     let t = &props.data.t;
+    let open = use_state(|| false);
+    let layer_button = use_node_ref();
+    let layer_panel = use_node_ref();
+    {
+        let open = open.clone();
+        let layer_button = layer_button.clone();
+        let layer_panel = layer_panel.clone();
+        use_effect_with(*open && props.data.layers.is_some(), move |visible| {
+            let listener = visible.then(|| {
+                let document = web_sys::window()?.document()?;
+                if let Some(panel) = layer_panel.cast::<HtmlElement>() {
+                    let _ = panel.focus();
+                }
+                let listener = Closure::<dyn FnMut(PointerEvent)>::new(move |event: PointerEvent| {
+                    let Some(target) = event.target().and_then(|target| target.dyn_into::<Node>().ok()) else { return };
+                    let inside = [&layer_button, &layer_panel].into_iter()
+                        .any(|reference| reference.cast::<Node>().is_some_and(|el| el.contains(Some(&target))));
+                    if !inside { open.set(false); }
+                });
+                document.add_event_listener_with_callback("pointerdown", listener.as_ref().unchecked_ref()).ok()?;
+                Some((document, listener))
+            }).flatten();
+            move || {
+                if let Some((document, listener)) = listener {
+                    let _ = document.remove_event_listener_with_callback("pointerdown", listener.as_ref().unchecked_ref());
+                }
+            }
+        });
+    }
+    let toggle_layers = {
+        let open = open.clone();
+        Callback::from(move |_| open.set(!*open))
+    };
+    let close_layers = {
+        let open = open.clone();
+        let layer_button = layer_button.clone();
+        Callback::from(move |event: KeyboardEvent| {
+            if *open && event.key() == "Escape" {
+                event.stop_propagation();
+                open.set(false);
+                if let Some(button) = layer_button.cast::<HtmlElement>() { let _ = button.focus(); }
+            }
+        })
+    };
     let click = |name: &'static str| {
         let callback = props.action.clone();
         Callback::from(move |_| emit(&callback, name))
@@ -50,13 +92,18 @@ pub fn MapToolbar(props: &Props<Toolbar>) -> Html {
     html! {
         <>
             <div class="radar-maptools">
-                if let Some(documents) = &props.data.documents {
-                    <button type="button" class={classes!("radar-document-toggle", documents.active.then_some("on"))}
-                        aria-pressed={documents.active.to_string()} title={documents.hint.clone()} aria-label={documents.hint.clone()}
-                        onclick={click("documents")} onpointerdown={stop_pointer_down.clone()}
-                        ondblclick={stop_double_click.clone()} data-tool="bp-document-spawns">
-                        { icon("M4 2.5h5.5l3 3V13.5H4zM9.5 2.5v3h3M6 8h4.5M6 10.5h4.5") }
-                        { &documents.label }
+                if props.data.layers.is_some() {
+                    <button type="button" ref={layer_button} class={classes!("radar-layer-button", (*open).then_some("on"))}
+                        aria-expanded={open.to_string()} onclick={toggle_layers} onkeydown={close_layers.clone()}
+                        onpointerdown={stop_pointer_down.clone()} ondblclick={stop_double_click.clone()} data-tool="map-layers">
+                        { icon("M8 2 14 5.5 8 9 2 5.5ZM2 8.5 8 12 14 8.5M2 11.5 8 15 14 11.5") }
+                        { label(t, "radarMapLayers") }
+                    </button>
+                }
+                if props.data.reference {
+                    <button type="button" title={label(t, "refTitle")} aria-label={label(t, "refTitle")} data-tool="map-reference"
+                        onclick={click("reference")} onpointerdown={stop_pointer_down.clone()} ondblclick={stop_double_click.clone()}>
+                        { icon("M2.5 2.5h4A1.5 1.5 0 0 1 8 4v9.5a1.5 1.5 0 0 0-1.5-1.5h-4zM13.5 2.5h-4A1.5 1.5 0 0 0 8 4v9.5a1.5 1.5 0 0 1 1.5-1.5h4z") }
                     </button>
                 }
                 if let Some(shot) = &props.data.shot {
@@ -90,6 +137,12 @@ pub fn MapToolbar(props: &Props<Toolbar>) -> Html {
                         title={label(t, "radarClose")} aria-label={label(t, "radarClose")}>{ icon("M9 3 4 8l5 5M4 8h10") }</button>
                 }
             </div>
+            if let Some(layers) = props.data.layers.as_ref().filter(|_| *open) {
+                <section ref={layer_panel} class="radar-layer-panel" tabindex="-1" aria-label={label(t, "radarMapLayers")}
+                    onkeydown={close_layers} onpointerdown={stop_pointer_down.clone()} ondblclick={stop_double_click.clone()}>
+                    { layer_menu(layers, t, &props.action) }
+                </section>
+            }
             if let Some(scale) = props.data.scale {
                 <div class="radar-mapscale">
                     { format!("━ {}m", [10, 25, 50, 100, 200, 500].into_iter().find(|&m| f64::from(m) * scale >= 40.0).unwrap_or(1000)) }
@@ -137,6 +190,29 @@ pub struct Selection {
     arrow: Option<Arrow>,
     key: Option<Key>,
     add_stop: bool,
+    reference_quest: Option<String>,
+    loot_access: Option<LootAccess>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+struct LootAccess {
+    floor: Option<String>,
+    other_floor: bool,
+    required_key: Option<LootKey>,
+    doors: Vec<LootDoor>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+struct LootKey {
+    id: String,
+    name: String,
+    link: bool,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+struct LootDoor {
+    name: Option<String>,
+    distance: u32,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -158,6 +234,10 @@ enum SelectionAction {
     Arrow { id: String },
     Key { id: String },
     AddStop { p: Position, name: String },
+    Reference { id: String },
+    LootFloor,
+    LootDoor { index: usize },
+    LootKey { id: String },
 }
 
 #[function_component]
@@ -211,6 +291,44 @@ pub fn MapSelection(props: &Props<Selection>) -> Html {
                 <button type="button" class="radar-planadd" onclick={click(SelectionAction::AddStop { p: props.data.position, name: props.data.name.split(" · ").take(2).collect::<Vec<_>>().join(" · ") })}>
                     { "＋ " }{ label(t, "radarPlanAdd") }
                 </button>
+            }
+            if let Some(id) = &props.data.reference_quest {
+                <button type="button" class="radar-link" onclick={click(SelectionAction::Reference { id: id.clone() })}>{ label(t, "refTitle") }</button>
+            }
+            if let Some(access) = &props.data.loot_access {
+                <div class="radar-loot-access">
+                    <div class="radar-loot-floor-row">
+                        <span>{ access.floor.clone().unwrap_or_else(|| label(t, "radarLootFloorUnknown")) }</span>
+                        if access.other_floor {
+                            <button type="button" class="radar-link" onclick={click(SelectionAction::LootFloor)}>{ label(t, "radarLootShowFloor") }</button>
+                        }
+                    </div>
+                    if let Some(key) = &access.required_key {
+                        <div>
+                            { label(t, "radarLootKeyNeeded") }{ " · " }
+                            if key.link {
+                                <button type="button" class="radar-link" onclick={click(SelectionAction::LootKey { id: key.id.clone() })}>{ &key.name }</button>
+                            } else {
+                                { &key.name }
+                            }
+                        </div>
+                    } else if !access.doors.is_empty() {
+                        <div>{ label(t, "radarLootDoorsNear") }</div>
+                        <ul>
+                        {for access.doors.iter().enumerate().map(|(index, door)| html! {
+                            <li>
+                                <button type="button" class="radar-link" onclick={click(SelectionAction::LootDoor { index })} title={label(t, "radarLootShowDoor")}>
+                                    { door.name.clone().unwrap_or_else(|| label(t, "radarLootDoorKeyUnknown")) }
+                                </button>
+                                <span>{ " · " }{ label(t, "radarLootDoorDistance").replace("{n}", &door.distance.to_string()) }</span>
+                            </li>
+                        })}
+                        </ul>
+                        <div class="radar-loot-access-note">{ label(t, "radarLootDoorUnconfirmed") }</div>
+                    } else {
+                        <div class="radar-loot-access-note">{ label(t, "radarLootAccessUnknown") }</div>
+                    }
+                </div>
             }
         </div>
     }

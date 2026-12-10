@@ -22,6 +22,7 @@
 | 탄약표 | json items(구경·관통·피해) | 첫 요청 | GraphQL → 빈 표 | 〃 | `tarkov_api.py` `_ammo` |
 | 아이템 아이콘 | assets.tarkov.dev `gridImageLink` **핫링크** | 카드 그릴 때 | 아이콘 없이 표시 | 게임 이미지(BSG 저작물) | `src/App.tsx` |
 | 위키 링크 버튼 | tarkov.dev `wikiLink` | — | — | 링크만 | `tarkov_api.py` |
+| 앱 사전: 퀘스트·아이템·열쇠 | json `tasks`·`items`·`maps`·`traders` 및 로케일, 앱 별칭표와 로컬 퀘스트 상태 | 사전을 열 때 앱의 데이터 캐시 활용 | 좌표나 설명이 부족한 항목은 위키 링크 제공 | tarkov.dev 데이터, Tarkov Wiki는 외부 링크 | `python-core/reference.py`, `web-ui/src/reference.rs` |
 | 별칭표 | `data/item_alias.json` | 번들 | 빈 표 | 자체 | |
 | 거래 불가 아이템 쓰임새 | `data/item_usage.json` — **공식 위키를 보고 요약** | 번들 | 빈 표 | **NC** | `item_usage.py` |
 | 건스미스 | `tarkov.aquapado.com/guide/gunsmith.json`(가이드 산출물, `ex` = 위키 예시 조립) | 시작, 하루 캐시 | 오래된 캐시 | `ex` 는 **NC** | `gunsmith.py` |

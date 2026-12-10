@@ -13,6 +13,7 @@ import { type useParty, type Friend, type PartyMapQuests, defaultPartyName, part
 import { currentWebUi, panelStrings, WasmPanel } from "./WasmPanel";
 import { stat } from "./statBus";
 import type { AutoShotStatus } from "./autoShot";
+import type { ReferenceLocation, ReferenceView } from "./reference";
 import { activeArrowFocusSet, loadArrowFocusMap, saveArrowFocusMap, toggleArrowFocusList } from "./questArrowFocus";
 
 type PartyApi = ReturnType<typeof useParty>;
@@ -181,6 +182,8 @@ type Props = {
   onWidth?: (px: number) => void;
   fill?: boolean; // 패널이 크기를 정한다 — 크기 슬라이더 숨김
   highlightKey?: string | null; // 시세로 조회한 열쇠 — 지도에서 여는 문 강조
+  referencePoint?: ReferenceLocation | null;
+  onReference?: (entry?: ReferenceView) => void;
   story: string; // 지도에 띄울 스토리 챕터 id("" = 안 띄움)
   onPickStory: (id: string) => void;
   mini?: boolean; // 미니맵 모드(카드 안에서만 — 나란히 패널은 안 씀)
@@ -205,7 +208,7 @@ const FIXED_KEY = "tarkov.radar.fixed"; // "1" = 지도 고정(내 화살표가 
 // 11-07 레이드 진영 자동: 이 레이드(raid_ts)에 칩을 이미 맞췄는가 — 지도를 다시 열면 패널이 새로 만들어지므로 모듈에 둔다
 let sideAppliedFor: string | null = null;
 
-export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onPickMap, onClose, size, onSize, width = 0, onWidth, fill, highlightKey, story, onPickStory, mini, onMini, miniSize = RADAR_MINI_DEFAULT, onMiniSize, mapAlpha = 100, onMapAlpha, textScale = 100, onTextScale, dragRegion, party, companionQuests, onMiniClose, autoShot, onToggleAutoShot }: Props) {
+export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onPickMap, onClose, size, onSize, width = 0, onWidth, fill, highlightKey, referencePoint, onReference, story, onPickStory, mini, onMini, miniSize = RADAR_MINI_DEFAULT, onMiniSize, mapAlpha = 100, onMapAlpha, textScale = 100, onTextScale, dragRegion, party, companionQuests, onMiniClose, autoShot, onToggleAutoShot }: Props) {
   const [showParty, setShowParty] = useState(false);
   const [showHelp, setShowHelp] = useState(false); // 지도 사용법 — 나란히에선 파티 창과 같은 자리에 떠서 하나를 열면 다른 하나를 닫는다(12-04)
   // 나란히(fill): 지도 높이를 '패널 − 고정값'이 아니라 실제로 그려진 나머지(머리글·경고·칩·아래 조작부·세로면 목록 열) 높이를
@@ -328,7 +331,10 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
   const mapId = data?.map?.id ?? null;
   const friendsHere: Friend[] = party && mapId ? party.friends.filter((f) => f.map === mapId && f.x != null) : [];
   const questMode = data?.quest_mode ?? data?.setting_mode ?? "regular";
-  const partyQuests = party?.showQuests ? partyQuestsForMap(party.questShares, mapId, questMode) : companionQuests;
+  const showQuestContent = data?.raid_side !== "scav" || data.raid?.state === "out" || data.raid?.state === "menu";
+  const partyQuests = showQuestContent
+    ? (party?.showQuests ? partyQuestsForMap(party.questShares, mapId, questMode) : companionQuests)
+    : undefined;
   const [fixed, setFixed] = useState<boolean>(() => localStorage.getItem(FIXED_KEY) !== "0");
   const [bigMe, setBigMe] = useState<boolean>(() => localStorage.getItem(BIGME_KEY) === "1");
   // 표시 필터(PMC 탈출구·트랜짓·퀘스트 + 스캐브는 showScav) — 지도 칩과 목록이 한 상태를 쓴다
@@ -445,7 +451,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
     return (
       <div className="radar radar-mini" style={{ width: miniSize }}>
         {ready && (
-          <RadarMap data={data!} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} hiddenQuests={hiddenSet} arrowFocusIds={arrowFocusIds} onToggleArrowFocus={toggleArrowFocus} onClearArrowFocus={clearArrowFocus} size={miniSize} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mini mapAlpha={mapAlpha / 100} friends={friendsHere} partyQuests={partyQuests} />
+          <RadarMap data={data!} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} showQuestContent={showQuestContent} hiddenQuests={hiddenSet} arrowFocusIds={arrowFocusIds} onToggleArrowFocus={toggleArrowFocus} onClearArrowFocus={clearArrowFocus} size={miniSize} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mini mapAlpha={mapAlpha / 100} friends={friendsHere} partyQuests={partyQuests} onReference={onReference} />
         )}
         <WasmPanel name="mini-controls" data={{
           t: panelStrings(t, ["radarMini"]), size: miniSize, min: RADAR_MINI_MIN, max: RADAR_MINI_MAX,
@@ -500,12 +506,12 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
   const activeArrowFocus = activeArrowFocusSet(visible, arrowFocusIds);
   const heading = data.shot?.heading ?? null;
   const stale = (data.shot?.age ?? 0) > STALE_SEC;
-  type QuestAction = { kind: "guide"; slug: string } | { kind: "pin" | "restore"; id: string } | { kind: "hide"; id: string; name: string } | { kind: "restore_all" | "clear_focus" | "toggle_hidden" };
-  const targetList = <WasmPanel name="map-quests" data={{
-    t: panelStrings(t, ["radar"]), fit: Boolean(fill), hidden: hiddenQ, showHidden, focusCount: activeArrowFocus.size, hasHeading: heading !== null,
+  type QuestAction = { kind: "guide"; slug: string } | { kind: "pin" | "restore" | "reference"; id: string } | { kind: "hide"; id: string; name: string } | { kind: "restore_all" | "clear_focus" | "toggle_hidden" };
+  const targetList = showQuestContent && <WasmPanel name="map-quests" data={{
+    t: panelStrings(t, ["radar"], ["refTitle"]), fit: Boolean(fill), hidden: hiddenQ, showHidden, focusCount: activeArrowFocus.size, hasHeading: heading !== null,
     quests: visible.slice(0, fill ? 40 : 8).map((quest) => ({
       id: questKey(quest), name: quest.name, story: quest.story, objective: quest.objective, cand: quest.cand, keys: quest.keys, flags: condLabels(quest, t),
-      slug: quest.slug, pinned: activeArrowFocus.has(questKey(quest)), dist: quest.dist, rel: quest.rel, dy: quest.dy,
+      slug: quest.slug, reference: Boolean(onReference && quest.task && !quest.story), pinned: activeArrowFocus.has(questKey(quest)), dist: quest.dist, rel: quest.rel, dy: quest.dy,
     })),
   }} onAction={(event: QuestAction) => {
     switch (event.kind) {
@@ -513,6 +519,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
         stat("gq");
         void openUrl(guideQuestUrl(lang, event.slug)).catch(() => {});
         break;
+      case "reference": onReference?.({ kind: "quest", id: event.id }); break;
       case "pin": toggleArrowFocus(event.id); break;
       case "hide":
         if (!hiddenSet.has(event.id)) saveHidden([...hiddenQ, { id: event.id, name: event.name }]);
@@ -557,7 +564,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
       <div className="radar-foot">
           {mapPicker}
           {/* 스토리(메인 퀘스트) 챕터 — 게임이 스토리 진행을 로그에 안 남겨 자동 감지가 안 된다 → 진행 중인 챕터를 직접 고른다 */}
-          {(data.story_chapters?.length ?? 0) > 0 && (
+          {showQuestContent && (data.story_chapters?.length ?? 0) > 0 && (
             <WasmPanel name="map-picker" data={{
               label: t.radarStoryPick, title: t.radarStoryHint,
               selected: story === "all" || story === "auto" || data.story_chapters?.some((chapter) => chapter.id === story) ? story : "",
@@ -628,11 +635,12 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
   );
   // 11-27 시즌 2 대비 하루 요약(세션당 1번): 스토리 '자동'인데 로그로 추정한 챕터가 없음 sa0 · 있음 sau — 게임 패치로 스토리 경고 줄이
   // 없어지면(story_progress 가 읽는 신호) sa0 만 늘어 조용한 고장을 다음 날 알 수 있다
-  if (story === "auto" && data.story_auto) statEmpty(data.story_auto.length ? "sau" : "sa0");
+  if (showQuestContent && story === "auto" && data.story_auto) statEmpty(data.story_auto.length ? "sau" : "sa0");
   // 11-06 친구 시험 피드백 '맵을 고르기 전엔 지도 옵션이 안 뜬다' — 스크린샷 폴더·스크린샷·맵이 아직 없어도 안내 문구 아래에
   // 맵 선택·크기·고정·내 위치 크게·불투명도·파티·미니맵을 그대로 보여 준다(레이드 전에 파티 방부터 들어가는 경우 등).
   // 전엔 이 세 경우에 패널이 옵션을 만들기 전에 끝나 머리글과 안내 한 줄만 보였다.
-  const noMapHint = !data.folder ? t.radarNoFolder : !data.shot && !data.pre_raid ? t.radarNoShot : !data.map ? t.radarNoMap : null;
+  const mapPreview = data.map && (data.map_source === "manual" || data.map.id === referencePoint?.map);
+  const noMapHint = mapPreview ? null : !data.folder ? t.radarNoFolder : !data.shot && !data.pre_raid ? t.radarNoShot : !data.map ? t.radarNoMap : null;
   if (noMapHint) {
     statEmpty(emptyKey(data));
     return (
@@ -652,9 +660,9 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
       {/* 11-08 레이드 로딩 화면에서 맵을 미리 띄운 상태 — 위치·방향은 첫 스크린샷부터 */}
       {!data.shot && data.pre_raid && <div className="hint">{t.radarPreRaid}</div>}
       {data.shot && heading == null && <div className="hint">{t.radarDirUnknown}</div>}
-      {story === "auto" && data.story_auto && data.story_auto.length === 0 && <div className="hint">{t.radarStoryAutoNone}</div>}
+      {showQuestContent && story === "auto" && data.story_auto && data.story_auto.length === 0 && <div className="hint">{t.radarStoryAutoNone}</div>}
       {/* 11-10 사이트에서 체크한 스토리 목표는 지도에서 뺀다 — 몇 개 뺐는지 + 다시 보이기(지표 ssh 노출·ssc 다시 보이기) */}
-      {story && (data.story_site_hidden ?? 0) > 0 && (
+      {showQuestContent && story && (data.story_site_hidden ?? 0) > 0 && (
         <div className="hint" ref={(el) => { if (el && !siteSeen.current) { siteSeen.current = true; stat("ssh"); } }}>
           {t.radarStorySite.replace("{n}", String(data.story_site_hidden))}{" "}
           <button type="button" className="radar-link" onClick={() => {
@@ -667,6 +675,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
         <div className={`radar-maprow${leftW != null ? " capw" : ""}`}>
           <div className="radar-leftcol" style={leftW != null ? { flex: "0 0 auto", width: leftW } : undefined}>
             <RadarMap data={data} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} hiddenQuests={hiddenSet} arrowFocusIds={arrowFocusIds} onToggleArrowFocus={toggleArrowFocus} onClearArrowFocus={clearArrowFocus} size={wideSize} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mapAlpha={mapAlpha / 100} friends={friendsHere} partyQuests={partyQuests}
+              referencePoint={referencePoint} onReference={onReference} showQuestContent={showQuestContent}
               onSize={pickWideCap} sizeRange={[WIDE_MAP_CAP_MIN, fitSize ?? wideSize]} onWidth={pickWideCapW} widthRange={[WIDE_MAP_CAPW_MIN, fitW ?? WIDE_MAP_CAPW_MIN]} onSizeReset={resetWideMap} extraTools={sideBtns}
               partyPanel={partyPanel}
               hideBottom={hideBottom} onToggleBottom={() => togglePanel(setHideBottom, true)}
@@ -690,6 +699,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
       ) : (
         <>
           <RadarMap data={data} lang={lang} t={t} showScav={showScav} onToggleScav={onToggleScav} layers={layers} onToggleLayer={toggleLayer} hiddenQuests={hiddenSet} arrowFocusIds={arrowFocusIds} onToggleArrowFocus={toggleArrowFocus} onClearArrowFocus={clearArrowFocus} size={size} fixed={fixed} highlightKey={highlightKey} bigMe={bigMe} mapAlpha={mapAlpha / 100} friends={friendsHere} partyQuests={partyQuests}
+            referencePoint={referencePoint} onReference={onReference} showQuestContent={showQuestContent}
             onSize={(px) => { const v = Math.max(RADAR_SIZE_MIN, Math.min(RADAR_SIZE_MAX, px)); if (v !== size) onSize(v); }} sizeRange={[RADAR_SIZE_MIN, RADAR_SIZE_MAX]}
             width={width || undefined} widthRange={[RADAR_WIDTH_MIN, RADAR_WIDTH_MAX]}
             onWidth={onWidth ? (px) => { const v = Math.max(RADAR_WIDTH_MIN, Math.min(RADAR_WIDTH_MAX, px)); if (v !== width) onWidth(v); } : undefined}

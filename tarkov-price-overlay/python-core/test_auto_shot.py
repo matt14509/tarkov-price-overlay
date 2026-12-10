@@ -1,6 +1,9 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import time
 import unittest
+
+from radar import _LogMaps
 
 try:
     import auto_shot as a
@@ -41,6 +44,7 @@ class TestAutoShot(unittest.TestCase):
                 now_fn=clock,
                 key_state_fn=lambda vk: key_states.get(vk, 0),
                 is_game_fn=lambda: True,
+                is_raid_fn=lambda: True,
                 send_vk_fn=lambda vk: sent.append(vk) or True,
                 shot_vk_fn=lambda: game_vk,
             )
@@ -79,6 +83,7 @@ class TestAutoShot(unittest.TestCase):
             now_fn=clk,
             key_state_fn=lambda vk: key_states.get(vk, 0),
             is_game_fn=lambda: fg[0],
+            is_raid_fn=lambda: True,
             send_vk_fn=lambda vk: sent.append(vk) or True,
             shot_vk_fn=lambda: a.VK_SNAPSHOT,
         )
@@ -136,6 +141,7 @@ class TestAutoShot(unittest.TestCase):
             now_fn=clk,
             key_state_fn=fake_key_state,
             is_game_fn=lambda: fg[0],
+            is_raid_fn=lambda: True,
             send_vk_fn=fake_send,
             shot_vk_fn=lambda: a.VK_SNAPSHOT,
         )
@@ -187,7 +193,7 @@ class TestAutoShot(unittest.TestCase):
     def test_saved_keys_apply_independently_and_do_not_repeat_while_held(self) -> None:
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "screenshot-keys.json"
-            ctl = a.AutoShotController(settings_path=path)
+            ctl = a.AutoShotController(is_raid_fn=lambda: True, settings_path=path)
             self.assertEqual(ctl.set_keys("F9", "F10")["manual_key"], "F10")
             with self.assertRaisesRegex(ValueError, "duplicate_screenshot_key"):
                 ctl.set_keys("F9", "F9")
@@ -202,6 +208,7 @@ class TestAutoShot(unittest.TestCase):
                 settings_path=path,
                 key_state_fn=lambda vk: key_states.get(vk, 0),
                 is_game_fn=lambda: fg[0],
+                is_raid_fn=lambda: True,
                 send_vk_fn=lambda vk: sent.append(vk) or True,
                 shot_vk_fn=lambda: a.VK_SNAPSHOT,
             )
@@ -225,13 +232,14 @@ class TestAutoShot(unittest.TestCase):
             self.assertTrue(ctl.status()["enabled"])
             self.assertEqual(sent, [a.VK_SNAPSHOT] * 2)
             ctl.set_keys("F9", None)
-            self.assertIsNone(a.AutoShotController(settings_path=path).status()["manual_key"])
+            self.assertIsNone(a.AutoShotController(is_raid_fn=lambda: True, settings_path=path).status()["manual_key"])
 
     def test_manual_key_matching_game_binding_passes_through(self) -> None:
         key_states = {}
         ctl = a.AutoShotController(
             key_state_fn=lambda vk: key_states.get(vk, 0),
             is_game_fn=lambda: True,
+            is_raid_fn=lambda: True,
             send_vk_fn=lambda _vk: self.fail("Tarkov already receives this key"),
             shot_vk_fn=lambda: a.VK_SNAPSHOT,
         )
@@ -242,6 +250,85 @@ class TestAutoShot(unittest.TestCase):
         ctl.step()
         self.assertFalse(ctl.status()["enabled"])
 
+    def test_raid_logs_detect_start_loading_and_both_end_signals(self) -> None:
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            application = folder / "application.log"
+            backend = folder / "backend.log"
+            logs = _LogMaps()
+            start = time.time() - 60
+
+            def add_mark(file, seconds, event):
+                stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start + seconds))
+                with file.open("a", encoding="utf-8") as stream:
+                    stream.write(f"{stamp}.000|{event}\n")
+
+            self.assertFalse(logs.in_active_raid([]))
+            add_mark(application, 0, "scene preset path:maps/woods_preset.bundle")
+            self.assertFalse(logs.in_active_raid([folder]))
+            add_mark(application, 5, "GameStarted")
+            self.assertTrue(logs.in_active_raid([folder]))
+            add_mark(backend, 15, "/client/match/local/end")
+            self.assertFalse(logs.in_active_raid([folder]))
+            add_mark(application, 20, "PrepareSelectedProfileLocally")
+            add_mark(application, 22, "scene preset path:maps/customs_preset.bundle")
+            self.assertFalse(logs.in_active_raid([folder]))
+            add_mark(application, 26, "GameStarted")
+            self.assertTrue(logs.in_active_raid([folder]))
+            add_mark(application, 34, "PrepareSelectedProfileLocally")
+            self.assertFalse(logs.in_active_raid([folder]))
+
+    def test_waits_outside_raid_and_resumes_without_toggling(self) -> None:
+        clock = FakeClock()
+        sent = []
+        keys = {}
+        in_raid = False
+        focused = True
+        ctl = a.AutoShotController(
+            now_fn=clock,
+            key_state_fn=lambda vk: keys.get(vk, 0),
+            is_game_fn=lambda: focused,
+            is_raid_fn=lambda: in_raid,
+            send_vk_fn=lambda vk: sent.append(vk) or True,
+            shot_vk_fn=lambda: a.VK_PAUSE,
+        )
+        ctl.set_keys("PrintScreen", "F10")
+        ctl.set_enabled(True)
+        ctl.step()
+        self.assertFalse(ctl.status()["in_raid"])
+        self.assertTrue(ctl.status()["in_game"])
+        self.assertEqual(sent, [])
+
+        keys[a._HOTKEYS["F10"]] = 0x8001
+        ctl.step()
+        keys.clear()
+        self.assertEqual(sent, [a.VK_PAUSE])
+        self.assertEqual(ctl.status()["count"], 0)
+
+        in_raid = True
+        clock.t += a.RAID_REFRESH_SEC
+        ctl.step()
+        self.assertTrue(ctl.status()["in_raid"])
+        self.assertEqual(ctl.status()["count"], 1)
+
+        in_raid = False
+        clock.t += 3
+        ctl.step()
+        self.assertTrue(ctl.status()["enabled"])
+        self.assertFalse(ctl.status()["in_raid"])
+        self.assertEqual(ctl.status()["count"], 1)
+        self.assertEqual(sent, [a.VK_PAUSE] * 2)
+
+        focused = False
+        in_raid = True
+        clock.t += a.RAID_REFRESH_SEC
+        ctl.step()
+        self.assertTrue(ctl.status()["in_raid"])
+        self.assertEqual(ctl.status()["count"], 1)
+        focused = True
+        ctl.step()
+        self.assertEqual(ctl.status()["count"], 2)
+
     def test_uipi_error_reporting_and_api_toggle(self) -> None:
         clk = FakeClock(50.0)
         ok_flag = [False]
@@ -249,6 +336,7 @@ class TestAutoShot(unittest.TestCase):
             now_fn=clk,
             key_state_fn=lambda _vk: 0,
             is_game_fn=lambda: True,
+            is_raid_fn=lambda: True,
             send_vk_fn=lambda _vk: ok_flag[0],
             shot_vk_fn=lambda: a.VK_SNAPSHOT,
         )

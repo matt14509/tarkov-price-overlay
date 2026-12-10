@@ -28,7 +28,7 @@ serde_json = "1"
 device_query = "2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_JobObjects", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_Security", "Win32_System_SystemInformation", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_JobObjects", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_Security", "Win32_System_SystemInformation", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
 
 # 11-22 앱 본체 충돌(0xc000001d·0xc0000374, 피드백 63·64) — tauri#15408: tao 가 윈도우 이벤트 루프 실행기를 원자적이지 않은 Rc 로
 # 들고 있어 여러 스레드가 AppHandle·창을 동시에 복제하면 개수가 깨져 죽는다. upstream 수정이 없어(tao#1290 닫힘) 같은 판(0.35.2)

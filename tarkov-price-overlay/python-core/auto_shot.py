@@ -11,6 +11,7 @@ VK_CONTROL = 0x11
 VK_MENU = 0x12
 VK_PAUSE = 0x13
 VK_SNAPSHOT = 0x2C
+RAID_REFRESH_SEC = 0.5
 _MODIFIER_KEYS = (VK_SHIFT, VK_CONTROL, VK_MENU, 0x5B, 0x5C)
 
 _EXTENDED_VK = {VK_SNAPSHOT, 0x21, 0x22, 0x23, 0x24, 0x2D, 0x2E}
@@ -188,6 +189,7 @@ class AutoShotController:
         now_fn: Callable[[], float] = time.monotonic,
         key_state_fn: Callable[[int], int] = _win_key_state,
         is_game_fn: Callable[[], bool] = _win_is_game_fg,
+        is_raid_fn: Callable[[], bool],
         send_vk_fn: Callable[[int], bool] = _win_send_vk,
         shot_vk_fn: Optional[Callable[[], int]] = None,
         settings_path: Optional[Path] = None,
@@ -200,11 +202,14 @@ class AutoShotController:
         self._now = now_fn
         self._key_state = key_state_fn
         self._is_game = is_game_fn
+        self._is_raid = is_raid_fn
         self._send_vk = send_vk_fn
         self._shot_vk = shot_vk_fn or _EftShotKey()
         self._lock = threading.Lock()
         self._enabled = False
         self._in_game = False
+        self._in_raid = False
+        self._next_raid_check = 0.0
         self._prev_down = False
         self._manual_down = False
         self._next_shot = 0.0
@@ -228,6 +233,7 @@ class AutoShotController:
         return {
             "enabled": self._enabled,
             "in_game": self._in_game,
+            "in_raid": self._in_raid,
             "interval_ms": round(self._interval * 1000),
             "count": self._count,
             "error": self._error,
@@ -270,9 +276,11 @@ class AutoShotController:
                 self._enabled = new_val
                 if new_val:
                     self._next_shot = 0.0
+                    self._next_raid_check = 0.0
                     self._error = None
                 else:
                     self._in_game = False
+                    self._in_raid = False
                     self._error = None
                     self._suppress_until = 0.0
             return self._status()
@@ -298,16 +306,28 @@ class AutoShotController:
                 self._error = None
                 if self._enabled:
                     self._next_shot = 0.0
+                    self._next_raid_check = 0.0
             game_focused = (self._enabled or manual_pressed) and self._is_game()
             self._in_game = self._enabled and game_focused
+            due = self._in_game and now >= self._next_shot
+            if not self._enabled:
+                self._in_raid = False
+            elif now >= self._next_raid_check or (due and self._in_raid):
+                self._next_raid_check = now + RAID_REFRESH_SEC
+                try:
+                    self._in_raid = self._is_raid()
+                except OSError:
+                    self._in_raid = False
+                if not self._in_raid:
+                    self._next_shot = 0.0
             if not game_focused:
                 return
 
-            timed = self._enabled and now >= self._next_shot
+            timed = self._in_raid and now >= self._next_shot
             if not (timed or manual_pressed):
                 return
             shot_vk = self._shot_vk()
-            if self._enabled:
+            if self._in_raid:
                 self._next_shot = now + self._interval
             # A manual press of Tarkov's own key already reaches the game.
             if manual_pressed and self._manual_vk == shot_vk:
@@ -353,7 +373,14 @@ _CTL: Optional[AutoShotController] = None
 def get_controller() -> AutoShotController:
     global _CTL
     if _CTL is None:
-        from quest_tracker import _state_dir
+        from quest_tracker import _list_log_folders, _state_dir, get_tracker
+        from radar import _LogMaps
 
-        _CTL = AutoShotController(settings_path=_state_dir() / "screenshot-keys.json")
+        logs = _LogMaps()
+
+        def in_raid() -> bool:
+            path = get_tracker()._effective_install_path()
+            return bool(path and logs.in_active_raid(_list_log_folders(path)))
+
+        _CTL = AutoShotController(is_raid_fn=in_raid, settings_path=_state_dir() / "screenshot-keys.json")
     return _CTL

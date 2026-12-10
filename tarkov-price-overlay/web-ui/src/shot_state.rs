@@ -9,6 +9,8 @@ pub const DEFAULT_GAME_KEY: &str = "PrintScreen";
 pub struct Status {
     pub enabled: bool,
     pub in_game: bool,
+    #[cfg_attr(target_arch = "wasm32", serde(skip_serializing_if = "Option::is_none"))]
+    pub in_raid: Option<bool>,
     pub interval_ms: Option<u32>,
     pub count: u32,
     pub error: Option<String>,
@@ -40,6 +42,7 @@ pub fn shot_view(status: Option<&Status>, text: &HashMap<String, String>) -> Vie
     let title = localized("radarAutoShotHint", "").replacen("{key}", key, 1);
     let (state, label) = match status.filter(|status| status.enabled) {
         None => ("off", localized("radarAutoShotOff", "{key}").replacen("{key}", key, 1)),
+        Some(status) if status.in_raid == Some(false) => ("wait", localized("radarAutoShotRaidWait", "Paused outside raid [{key}]").replacen("{key}", key, 1)),
         Some(status) if status.error.as_deref() == Some("uipi") => {
             let error = localized("radarAutoShotErr", "Admin required");
             return View { state: "err", title: error.clone(), label: error };
@@ -59,6 +62,7 @@ mod tests {
         let text = [
             ("radarAutoShotOff", "Auto shot [{key}]"),
             ("radarAutoShotWait", "Wait game [{key}]"),
+            ("radarAutoShotRaidWait", "Paused outside raid [{key}]"),
             ("radarAutoShotHint", "Press {key}"),
             ("radarAutoShotOn", "Auto shot 3s"),
             ("radarAutoShotErr", "Run as admin"),
@@ -69,6 +73,10 @@ mod tests {
         let waiting = shot_view(Some(&status), &text);
         assert_eq!((waiting.state, waiting.label.as_str(), waiting.title.as_str()), ("wait", "Wait game [F10]", "Press F10"));
         status.in_game = true;
+        status.in_raid = Some(false);
+        let paused = shot_view(Some(&status), &text);
+        assert_eq!((paused.state, paused.label.as_str()), ("wait", "Paused outside raid [F10]"));
+        status.in_raid = Some(true);
         assert_eq!(shot_view(Some(&status), &text).label, "Auto shot 3s");
         status.error = Some("uipi".to_owned());
         let blocked = shot_view(Some(&status), &text);

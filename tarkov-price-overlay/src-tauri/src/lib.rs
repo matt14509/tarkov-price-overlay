@@ -16,6 +16,10 @@ mod build_proof;
 mod run_marker;
 #[cfg(windows)]
 mod capture_preview;
+#[cfg(windows)]
+mod game_visibility;
+#[cfg(windows)]
+mod flea_hotkey;
 use tauri_plugin_shell::ShellExt;
 
 #[derive(Serialize, Clone)]
@@ -37,6 +41,9 @@ struct CursorPos {
 /// if the HWND can't be obtained.
 #[cfg(windows)]
 fn reveal_overlay_no_activate(window: &tauri::WebviewWindow) {
+    if window.label() == "main" && game_visibility::block_passive_reveal() {
+        return;
+    }
     #[link(name = "user32")]
     extern "system" {
         fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
@@ -168,43 +175,8 @@ fn overlay_foreground() -> bool {
 #[tauri::command]
 fn get_foreground_kind() -> String {
     #[cfg(windows)]
-    unsafe {
-        #[link(name = "user32")]
-        extern "system" {
-            fn GetForegroundWindow() -> isize;
-            fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
-        }
-        #[link(name = "kernel32")]
-        extern "system" {
-            fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
-            fn QueryFullProcessImageNameW(h: isize, flags: u32, buf: *mut u16, size: *mut u32) -> i32;
-            fn CloseHandle(h: isize) -> i32;
-            fn GetCurrentProcessId() -> u32;
-        }
-        let hwnd = GetForegroundWindow();
-        if hwnd == 0 {
-            return "none".into();
-        }
-        let mut pid: u32 = 0;
-        GetWindowThreadProcessId(hwnd, &mut pid);
-        if pid == GetCurrentProcessId() {
-            return "overlay".into();
-        }
-        let h = OpenProcess(0x1000, 0, pid); // PROCESS_QUERY_LIMITED_INFORMATION
-        if h == 0 {
-            return "other".into();
-        }
-        let mut buf = [0u16; 520];
-        let mut n: u32 = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut n);
-        CloseHandle(h);
-        if ok != 0 {
-            let path = String::from_utf16_lossy(&buf[..n as usize]).to_ascii_lowercase();
-            if path.ends_with("escapefromtarkov.exe") {
-                return "game".into();
-            }
-        }
-        "other".into()
+    {
+        game_visibility::foreground_kind().into()
     }
     #[cfg(not(windows))]
     {
@@ -242,18 +214,13 @@ async fn prepare_minimap(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// 11-17 나란히 보기 전환의 최대화 허용 바꾸기 — 바꾸는 동안 창이 숨겨지면 포커스 없이 다시 보이게 한다.
-/// F2(조회 키)는 창을 SW_SHOWNOACTIVATE 로 직접 띄워서(reveal_overlay_no_activate) tao 는 창이 여전히 '숨김'인 줄 안다.
-/// 그 상태에서 tao 의 창 플래그(최대화 허용)를 바꾸면 tao 가 자기 플래그로 스타일을 다시 계산하면서 창을 숨긴다
-/// (실측: F2 로 띄운 뒤 나란히 보기를 켜거나 끄면 IsWindowVisible false — 사용자에겐 '최소화된 것처럼' 사라짐).
 #[tauri::command]
-fn set_maximizable_keep_visible(app: tauri::AppHandle, maximizable: bool) {
+fn set_overlay_wide_mode(app: tauri::AppHandle, wide: bool) {
     let Some(window) = app.get_webview_window("main") else { return };
     let was = os_window_visible(&window);
-    let _ = window.set_maximizable(maximizable);
+    let _ = window.set_resizable(!wide);
     if was && !os_window_visible(&window) {
         reveal_overlay_no_activate(&window);
-        println!("[window] maximizable={} hid the window — shown again (no activate)", maximizable);
     }
 }
 
@@ -431,9 +398,8 @@ fn parse_poll_key(accelerator: &str) -> Option<PollKey> {
             _ => {
                 let b = t.as_bytes();
                 let vk: u16 = if t.len() >= 2 && b[0] == b'f' && t[1..].chars().all(|c| c.is_ascii_digit()) {
-                    // F1~F12 → VK_F1(0x70)~
                     match t[1..].parse::<u16>() {
-                        Ok(n) if (1..=12).contains(&n) => 0x6F + n,
+                        Ok(n) if (1..=24).contains(&n) => 0x6F + n,
                         _ => return None,
                     }
                 } else if t.len() == 1 && b[0].is_ascii_alphanumeric() {
@@ -444,6 +410,8 @@ fn parse_poll_key(accelerator: &str) -> Option<PollKey> {
                     match t.as_str() {
                         "insert" => 0x2D, "home" => 0x24, "end" => 0x23, "pageup" => 0x21, "pagedown" => 0x22,
                         "delete" => 0x2E, "space" => 0x20, "tab" => 0x09, "enter" | "return" => 0x0D,
+                        "backspace" => 0x08, "scrolllock" => 0x91,
+                        "arrowleft" => 0x25, "arrowup" => 0x26, "arrowright" => 0x27, "arrowdown" => 0x28,
                         "`" | "backquote" | "grave" => 0xC0, "-" | "minus" => 0xBD, "=" | "equal" => 0xBB,
                         _ => return None,
                     }
@@ -616,6 +584,22 @@ fn parse_accel(accelerator: &str) -> Result<Shortcut, String> {
     accelerator
         .parse::<Shortcut>()
         .map_err(|e| format!("parse({accelerator}) failed: {e}"))
+}
+
+#[cfg(test)]
+#[test]
+fn special_hotkeys_work_in_both_keyboard_modes() {
+    for (name, vk) in [
+        ("Delete", 0x2E), ("Insert", 0x2D), ("Home", 0x24), ("End", 0x23),
+        ("PageUp", 0x21), ("PageDown", 0x22), ("Backspace", 0x08),
+        ("ArrowLeft", 0x25), ("ArrowUp", 0x26), ("ArrowRight", 0x27), ("ArrowDown", 0x28),
+        ("ScrollLock", 0x91), ("F24", 0x87),
+    ] {
+        assert!(parse_accel(name).is_ok(), "{name}");
+        let poll = parse_poll_key(&format!("Ctrl+Shift+{name}")).unwrap();
+        assert_eq!(poll.vk, vk, "{name}");
+        assert!(poll.ctrl && poll.shift, "{name}");
+    }
 }
 
 /// Register or clear a keyboard hotkey slot. Empty `accelerator` clears the
@@ -807,6 +791,8 @@ fn spawn_mouse_hotkey_thread(
         let mut prev_pressed = [false; 8];
         // 엿듣기 키(passthrough) — 마우스와 같은 edge 트리거
         let mut prev_key = [false; 3];
+        #[cfg(windows)]
+        let mut flea_gesture = flea_hotkey::Gesture::default();
         // Buttons we actually care about. Left/Right are excluded — binding
         // them would steal normal game input and there's no good UX for it.
         const WATCHED: &[MouseHotkeyButton] = &[
@@ -820,6 +806,21 @@ fn spawn_mouse_hotkey_thread(
                 return;
             }
             let mouse = device_state.get_mouse();
+            #[cfg(windows)]
+            {
+                use device_query::Keycode::{LAlt, LShift, RAlt, RShift};
+                let alt = async_key(0x12) & 0x8000 != 0;
+                let shift = async_key(0x10) & 0x8000 != 0;
+                if (alt && shift) || flea_gesture.tracking() {
+                    let other = get_foreground_kind() != "game"
+                        || mouse.button_pressed.iter().any(|&pressed| pressed)
+                        || device_state.get_keys().into_iter()
+                            .any(|key| !matches!(key, LAlt | RAlt | LShift | RShift));
+                    if flea_gesture.sample(alt, shift, other) {
+                        flea_hotkey::start(&app);
+                    }
+                }
+            }
             // device_query returns Vec<bool>; guard against shorter-than-expected.
             let pressed = &mouse.button_pressed;
             for &btn in WATCHED {
@@ -958,6 +959,7 @@ fn recover_window_position(app: tauri::AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "no primary monitor".to_string())?;
     let pos = monitor.position();
+    let _ = window.unminimize();
     // Inset by 40px so the overlay isn't flush against the screen edge —
     // the resize handle on the settings panel needs a little headroom.
     window
@@ -1968,7 +1970,7 @@ pub fn run() {
             exit_app,
             relaunch_as_admin,
             show_overlay_passive,
-            set_maximizable_keep_visible,
+            set_overlay_wide_mode,
             unmaximize_keep_visible
         ])
         .setup(|app| {
@@ -1981,6 +1983,10 @@ pub fn run() {
             let mcfg = app.state::<MouseHotkeys>().0.clone();
             let kcfg = app.state::<KeyPolls>().0.clone();
             let mstop = app.state::<MouseHotkeyStop>().0.clone();
+            #[cfg(windows)]
+            if let Some(hwnd) = app.get_webview_window("main").and_then(|window| window.hwnd().ok()) {
+                game_visibility::watch(hwnd.0 as isize, mstop.clone());
+            }
             spawn_mouse_hotkey_thread(app.handle().clone(), mcfg, kcfg, mstop);
 
             // Self-healing sidecar: respawns on unexpected death (see
@@ -2016,6 +2022,7 @@ pub fn run() {
                     "show" => {
                         if let Some(window) = app.get_webview_window("main") {
                             let _ = window.show();
+                            let _ = window.unminimize();
                             let _ = window.set_focus();
                             reapply_taskbar(&window);
                         }
@@ -2024,6 +2031,7 @@ pub fn run() {
                     "settings" => {
                         if let Some(window) = app.get_webview_window("main") {
                             let _ = window.show();
+                            let _ = window.unminimize();
                             let _ = window.set_focus();
                             reapply_taskbar(&window);
                         }
@@ -2062,6 +2070,7 @@ pub fn run() {
                         let app = tray.app_handle();
                         if let Some(window) = app.get_webview_window("main") {
                             let _ = window.show();
+                            let _ = window.unminimize();
                             let _ = window.set_focus();
                             reapply_taskbar(&window);
                         }

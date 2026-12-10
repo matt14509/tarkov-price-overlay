@@ -1,5 +1,7 @@
 """맵 로딩 화면에서 맵 미리 알기(11-08) 시험. 실행: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe test_preraid_loading.py"""
 import radar
+import quest_tracker as qt
+from unittest.mock import Mock, patch
 
 fails = 0
 
@@ -33,6 +35,22 @@ sides = [(NOW - 3000, "sel", SEL), (NOW - 2900, "raid", OTHER)]  # 지난 레이
 eq("since 없음 → 지난 레이드 줄 그대로(옛 동작)", radar.raid_side_at(sides, NOW, None), "scav")
 eq("이번 로딩 뒤 진영 줄 없음 → None", radar.raid_side_at(sides, NOW, since=NOW - 60), None)
 eq("이번 로딩 뒤 진영 줄(본 프로필) → pmc", radar.raid_side_at(sides + [(NOW - 30, "raid", SEL)], NOW, since=NOW - 60), "pmc")
+
+with patch.object(radar.RadarService, "_load_settings"), patch.object(radar, "screenshots_dir", return_value=None), \
+     patch.object(qt, "get_tracker"), patch.object(qt, "_list_log_folders", return_value=[]), \
+     patch.object(radar._game_alive, "apply", side_effect=lambda state: state), \
+     patch.object(radar, "_doc", return_value={}), patch.object(radar, "_jdoc", return_value={}), \
+     patch.object(radar.time, "time", return_value=NOW):
+    service = radar.RadarService()
+    service._logs = Mock()
+    service._logs.events.return_value = evs
+    service._logs.raid_state.return_value = {"state": "raid", "ts": cus[0]}
+    service._logs.raid_started_at.return_value = None
+    service._logs.sides.return_value = sides + [(NOW - 30, "raid", OTHER)]
+    selected = service.state("en", map_override="woods")
+    eq("Scav side on a manual map before taking a screenshot", (selected["map_source"], selected["raid_side"]), ("manual", "scav"))
+    service._logs.sides.return_value = sides
+    eq("A previous raid cannot determine the side of a manual map", service.state("en", map_override="woods").get("raid_side"), None)
 
 # 실제 로그(이 PC) — 있으면 마지막 로딩이 맵 slug 로 읽히는지만 본다
 try:

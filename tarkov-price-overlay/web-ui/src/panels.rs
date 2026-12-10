@@ -9,6 +9,7 @@ use yew::AppHandle;
 
 use crate::{alarms, capture, display_settings, history, item_panels, loot_plan, map_controls, map_features, map_loot, map_loot_controls, map_markers, map_quests, map_terrain, map_toolbar, party_panel, plan_overlay, prices, raid_prep, settings, tour};
 use crate::{map_settings, overlay_frame, screenshot};
+use crate::reference;
 
 pub type Text = HashMap<String, String>;
 
@@ -137,6 +138,7 @@ pub fn mount_panel(name: &str, host: Element, data: JsValue, action: Function) -
         "prices" => Panel::new::<prices::Prices, _>(host, data, action),
         "loot-plan" => Panel::new::<loot_plan::PlanPanel, _>(host, data, action),
         "raid-prep" => Panel::new::<raid_prep::RaidPrep, _>(host, data, action),
+        "reference" => Panel::new::<reference::ReferencePanel, _>(host, data, action),
         "safety-note" => Panel::new::<settings::SafetyNote, _>(host, data, action),
         "screenshot-settings" => Panel::new::<screenshot::ScreenshotSettings, _>(host, data, action),
         "auto-shot-button" => Panel::new::<screenshot::AutoShotButton, _>(host, data, action),

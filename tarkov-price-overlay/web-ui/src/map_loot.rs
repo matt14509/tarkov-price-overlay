@@ -12,6 +12,8 @@ struct Container {
     icon: String,
     opacity: f64,
     rich: bool,
+    title: Option<String>,
+    floor_badge: Option<String>,
     target: Target,
 }
 
@@ -42,10 +44,11 @@ pub struct Loot {
 fn container_view(props: &Props<Loot>, container: &Container, index: usize, hit: bool) -> Html {
     let key = format!("lt{}{index}", if hit { "h" } else { "r" });
     let click = pick(&props.action, &container.target);
-    let opacity = if hit || container.rich { 1.0 } else { container.opacity }.to_string();
+    let opacity = if hit && container.target.loot_kind.is_none() { 1.0 } else { container.opacity }.to_string();
     if props.data.size == 0.0 {
         return html! {
             <g {key} class="radar-lootmark" data-loot={container.tag.clone()} onclick={click} {opacity}>
+                if let Some(title) = &container.title { <title>{ title }</title> }
                 { container.center.hit_area(6.0) }
                 if hit {
                     <circle cx={container.center.x.to_string()} cy={container.center.y.to_string()} r="5.4" fill="rgba(0,229,255,0.22)"
@@ -74,6 +77,7 @@ fn container_view(props: &Props<Loot>, container: &Container, index: usize, hit:
     html! {
         <g {key} class="radar-lootmark" data-loot={container.tag.clone()} onclick={click} {opacity}
             transform={format!("translate({} {})", container.center.x - props.data.size / 2.0, container.center.y - props.data.size / 2.0)}>
+            if let Some(title) = &container.title { <title>{ title }</title> }
             <rect x="-3" y="-3" width={pad.clone()} height={pad} fill="transparent" />
             if hit {
                 <rect x="-2.5" y="-2.5" width={(props.data.size + 5.0).to_string()} height={(props.data.size + 5.0).to_string()} rx={(props.data.size * 0.34).to_string()}
@@ -83,6 +87,9 @@ fn container_view(props: &Props<Loot>, container: &Container, index: usize, hit:
                 {stroke} stroke-width={if hit || container.rich { "1.3" } else { "0.8" }} />
             <path d={container.icon.clone()} transform={format!("translate({} {}) scale({})", props.data.size * 0.12, props.data.size * 0.12, props.data.size * 0.76 / 24.0)}
                 fill="#11151b" fill-rule="evenodd" />
+            if let Some(floor) = &container.floor_badge {
+                <text class="radar-loot-floor" x={(props.data.size + 2.0).to_string()} y="4" text-anchor="middle">{ floor }</text>
+            }
         </g>
     }
 }
