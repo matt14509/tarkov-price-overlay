@@ -18,6 +18,7 @@ enum Keep {
 pub struct Card {
     t: crate::panels::Text,
     flea: Option<f64>,
+    flea_offer_count: Option<u32>,
     trader: Option<f64>,
     trader_name: Option<String>,
     flea_level: Option<f64>,
@@ -124,6 +125,12 @@ pub fn Prices(props: &Props<Card>) -> Html {
                     <input id="player-level-card" class="player-level-input" type="number" min={card.level_min.to_string()} max={card.level_max.to_string()}
                         placeholder="1–79" autofocus={true} value={card.level_draft.clone()} oninput={enter_level} onblur={commit} onkeydown={finish_key} />
                     <button type="button" class="player-level-ok" onclick={click(props, LevelAction::Close)}>{ "✓" }</button>
+                </div>
+            }
+            if let Some(count) = card.flea_offer_count.filter(|_| !card.no_flea) {
+                <div class="price sub-price">
+                    <span class="label">{ label(t, "fleaOfferCount") }</span>
+                    <span class="value sub-value">{ count.to_string() }</span>
                 </div>
             }
             if let Some(price) = card.slot_price {

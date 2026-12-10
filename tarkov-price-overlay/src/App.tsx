@@ -7772,13 +7772,8 @@ function App() {
                   : null;
               const bestTraderName =
                 result.sell_for[0]?.name ?? null;
-              // Untradeable item (e.g. new quest keycards/items from a patch):
-              // no flea AND no trader price. Show a clear notice instead of
-              // two empty "—" rows that read like a malfunction.
-              const noMarketPrice =
-                result.flea_price == null &&
-                result.trader_price == null &&
-                (result.sell_for?.length ?? 0) === 0;
+              // Show the notice when both prices and the flea offer count are unavailable.
+              const noMarketPrice = result.flea_price == null && result.trader_price == null && (result.sell_for?.length ?? 0) === 0 && (result.no_flea || result.flea_last_offer_count == null);
               return (
                 <div className="prices">
                   {noticeBelow && !noticeBelowClosed && (
@@ -7938,7 +7933,7 @@ function App() {
                     name="prices"
                     data={{
                       t: panelStrings(t, ["flea", "sellKeep"], ["trader", "playerLevelHint", "playerLevelShort", "sellFir", "slotPrice", "lootTierHint"]),
-                      flea: result.flea_price, trader: result.trader_price, traderName: bestTraderName,
+                      flea: result.flea_price, fleaOfferCount: result.flea_last_offer_count, trader: result.trader_price, traderName: bestTraderName,
                       fleaLevel: result.flea_min_level, playerLevel, levelOpen: levelEditOpen, levelDraft: playerLevelDraft,
                       levelMin: PLAYER_LEVEL_MIN, levelMax: PLAYER_LEVEL_MAX, noFlea: !!result.no_flea,
                       pct: result.flea_change_48h_pct, keep: sellAdv?.keep ?? null,
