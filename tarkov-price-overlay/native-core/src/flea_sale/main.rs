@@ -1,6 +1,7 @@
 #[cfg(windows)]
 mod windows;
 mod context;
+mod dialog;
 mod price_field;
 
 use std::path::{Path, PathBuf};
@@ -10,6 +11,7 @@ use image::{imageops, RgbImage};
 
 const BASE_W: u32 = 2560;
 const BASE_H: u32 = 1440;
+const FRAME_SIZE_ERROR: &str = "Откройте Tarkov в формате 16:9 с разрешением от 1280×720.";
 
 #[derive(Clone, Copy)]
 struct Area(u32, u32, u32, u32);
@@ -30,7 +32,7 @@ impl Area {
 
 const TITLE: Area = Area(4, 150, 200, 27);
 const ITEM: Area = Area(919, 547, 590, 39);
-const QUANTITY: Area = Area(1498, 563, 83, 41);
+const QUANTITY: Area = Area(1528, 560, 67, 48);
 const MINIMUM: Area = Area(1418, 288, 159, 27);
 const MINIMUM_PADDED: Area = Area(1395, 288, 182, 27);
 const MINIMUM_WIDE: Area = Area(1340, 288, 237, 27);
@@ -38,7 +40,8 @@ const MINIMUM_LINK: Area = Area(1538, 294, 12, 16);
 const RUB_INPUT: Area = Area(942, 714, 512, 43);
 const PRICE_TEXT: Area = Area(945, 720, 506, 32);
 const RUB_ICON: Area = Area(1456, 716, 39, 37);
-const RUB_ICON_TIGHT: Area = Area(1461, 720, 32, 32);
+const RUB_ICON_TIGHT: Area = Area(1469, 722, 30, 25);
+const RUB_GLYPH: Area = Area(1475, 724, 19, 22);
 const OTHER_INPUTS: [Area; 2] = [Area(942, 780, 512, 43), Area(942, 845, 512, 43)];
 const SUBMIT: Area = Area(1103, 1336, 305, 44);
 
@@ -87,13 +90,13 @@ fn price_for(minimum: u32) -> Result<u32, String> {
         .ok_or_else(|| "Цена лота должна быть больше 0 ₽. Лот не размещён.".into())
 }
 
-fn short_line(ocr: &mut OcrEngine, image: &RgbImage, area: Area) -> Result<String, String> {
-    let (value, confidence) = ocr.read_line(&area.crop(image))?;
+fn short_line(ocr: &mut OcrEngine, image: &RgbImage, layout: dialog::Layout, area: Area) -> Result<String, String> {
+    let (value, confidence) = ocr.read_line(&layout.crop(image, area)?)?;
     Ok(if confidence >= 0.72 { value.trim().to_owned() } else { String::new() })
 }
 
-fn field(ocr: &mut OcrEngine, image: &RgbImage, area: Area) -> Result<String, String> {
-    let mut regions = ocr.read(&area.crop(image), 2.0)?;
+fn field(ocr: &mut OcrEngine, image: &RgbImage, layout: dialog::Layout, area: Area) -> Result<String, String> {
+    let mut regions = ocr.read(&layout.crop(image, area)?, 2.0)?;
     regions.retain(|region| region.confidence >= 0.72);
     regions.sort_by_key(|region| region.bounds[0][0]);
     Ok(regions.into_iter().map(|region| region.text).collect::<Vec<_>>().join(" "))
@@ -105,50 +108,48 @@ struct Offer {
     minimum: u32,
 }
 
-fn read_selected_item(ocr: &mut OcrEngine, image: &RgbImage) -> Result<String, String> {
-    if !supported_dimensions(image.width(), image.height()) {
-        return Err("Откройте Tarkov в формате 16:9 с разрешением от 1280×720.".into());
-    }
-    if normalized(&short_line(ocr, image, TITLE)?) != "выставлениелотов" {
-        return Err("Откройте окно «Выставление лотов» в расположении как на скриншоте.".into());
-    }
-    let name = field(ocr, image, ITEM)?;
+fn read_selected_item(ocr: &mut OcrEngine, image: &RgbImage, layout: dialog::Layout) -> Result<String, String> {
+    let name = field(ocr, image, layout, ITEM)?;
     if name.chars().filter(|c| c.is_alphanumeric()).count() < 4 {
         return Err("Название выбранного предмета должно быть видно.".into());
     }
-    let quantity = normalized(&short_line(ocr, image, QUANTITY)?);
-    if !matches!(quantity.as_str(), "x1" | "х1" | "×1") {
+    let one_item = |text: String| matches!(normalized(&text).as_str(), "x1" | "х1" | "×1");
+    if !one_item(short_line(ocr, image, layout, QUANTITY)?) && !one_item(field(ocr, image, layout, QUANTITY)?) {
         return Err("Выберите ровно один предмет. Отключите «Автовыбор похожих» в игре, если выбрано несколько.".into());
     }
     Ok(name)
 }
 
-fn read_minimum(ocr: &mut OcrEngine, image: &RgbImage) -> Result<Option<u32>, String> {
+fn read_minimum(ocr: &mut OcrEngine, image: &RgbImage, layout: dialog::Layout) -> Result<Option<u32>, String> {
     for area in [MINIMUM, MINIMUM_PADDED, MINIMUM_WIDE] {
-        if let Some(minimum) = minimum_rubles(&short_line(ocr, image, area)?) {
+        if let Some(minimum) = minimum_rubles(&short_line(ocr, image, layout, area)?) {
             return Ok(Some(minimum));
         }
     }
     Ok(None)
 }
 
-fn read_offer(ocr: &mut OcrEngine, image: &RgbImage) -> Result<Offer, String> {
-    let item = read_selected_item(ocr, image)?;
-    let minimum = read_minimum(ocr, image)?.ok_or("Не удалось распознать строку «МИН.» с ценой в рублях.")?;
+fn read_offer(ocr: &mut OcrEngine, image: &RgbImage, layout: dialog::Layout) -> Result<Offer, String> {
+    let item = read_selected_item(ocr, image, layout)?;
+    let minimum = read_minimum(ocr, image, layout)?.ok_or("Не удалось распознать строку «МИН.» с ценой в рублях.")?;
     Ok(Offer { item, minimum })
 }
 
-fn read_requirements(ocr: &mut OcrEngine, image: &RgbImage) -> Result<(), String> {
-    let (symbol, confidence) = ocr.read_line(&RUB_ICON.crop(image))?;
-    let (tight_symbol, tight_confidence) = ocr.read_line(&RUB_ICON_TIGHT.crop(image))?;
-    if !((confidence >= 0.58 && ruble_symbol(symbol.trim()))
-        || (tight_confidence >= 0.58 && ruble_symbol(tight_symbol.trim()))
-        || ruble_symbol(&field(ocr, image, RUB_ICON)?)) {
+fn read_requirements(ocr: &mut OcrEngine, image: &RgbImage, layout: dialog::Layout) -> Result<(), String> {
+    let mut rubles = false;
+    for (area, threshold) in [(RUB_ICON_TIGHT, 0.58), (RUB_GLYPH, 0.62), (RUB_ICON, 0.58)] {
+        let (symbol, confidence) = ocr.read_line(&layout.crop(image, area)?)?;
+        if confidence >= threshold && ruble_symbol(symbol.trim()) {
+            rubles = true;
+            break;
+        }
+    }
+    if !rubles && !ruble_symbol(&field(ocr, image, layout, RUB_ICON)?) {
         return Err("Поле суммы в рублях не распознано.".into());
     }
     for area in OTHER_INPUTS {
-        let amount = normalized(&field(ocr, image, area)?);
-        let empty_placeholder = amount.is_empty() && normalized(&short_line(ocr, image, area)?) == "введитесумму";
+        let amount = normalized(&field(ocr, image, layout, area)?);
+        let empty_placeholder = amount.is_empty() && normalized(&short_line(ocr, image, layout, area)?) == "введитесумму";
         if !matches!(amount.as_str(), "введитесумму" | "0") && !empty_placeholder {
             return Err("Очистите поля долларов и евро перед размещением лота.".into());
         }
@@ -163,11 +164,6 @@ fn assets() -> Result<PathBuf, String> {
         return Ok(packaged);
     }
     Ok(Path::new(env!("CARGO_MANIFEST_DIR")).join("models"))
-}
-
-fn submit_visible(ocr: &mut OcrEngine, image: &RgbImage) -> Result<bool, String> {
-    let (text, confidence) = ocr.read_line(&SUBMIT.crop(image))?;
-    Ok(confidence >= 0.65 && context::menu_text(&text) == "разместитьлот")
 }
 
 fn run() -> Result<(), String> {
@@ -203,9 +199,10 @@ fn run() -> Result<(), String> {
         let file = arguments.next().ok_or("Укажите PNG с открытым окном выставления лота.")?;
         let image = image::open(file).map_err(|error| error.to_string())?.into_rgb8();
         let mut ocr = OcrEngine::open(&assets()?)?;
-        let offer = read_offer(&mut ocr, &image)?;
-        read_requirements(&mut ocr, &image)?;
-        if !submit_visible(&mut ocr, &image)? {
+        let layout = dialog::find(&mut ocr, &image, dialog::Search::Preflight)?.ok_or(dialog::NOT_FOUND)?;
+        let offer = read_offer(&mut ocr, &image, layout)?;
+        read_requirements(&mut ocr, &image, layout)?;
+        if !dialog::submit_visible(&mut ocr, &image, layout)? {
             return Err("Кнопка «Разместить лот» не распознана.".into());
         }
         println!("{} · минимум {} ₽ · цена лота {} ₽", offer.item, offer.minimum, price_for(offer.minimum)?);

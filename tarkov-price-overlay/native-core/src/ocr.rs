@@ -56,12 +56,19 @@ impl OcrEngine {
     }
 
     pub fn read(&mut self, image: &RgbImage, scale: f32) -> Result<Vec<TextRegion>, String> {
+        self.read_filtered(image, scale, |_| true)
+    }
+
+    pub fn read_filtered(&mut self, image: &RgbImage, scale: f32, keep: impl Fn([u32; 4]) -> bool) -> Result<Vec<TextRegion>, String> {
         if image.width() == 0 || image.height() == 0 {
             return Ok(Vec::new());
         }
         let boxes = self.detect(image, scale)?;
         let mut results = Vec::new();
         for bounds in boxes {
+            if !keep([bounds.left, bounds.top, bounds.right, bounds.bottom]) {
+                continue;
+            }
             let crop = imageops::crop_imm(image, bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top).to_image();
             let (text, confidence) = self.read_line(&crop)?;
             if !text.trim().is_empty() && confidence >= 0.35 {

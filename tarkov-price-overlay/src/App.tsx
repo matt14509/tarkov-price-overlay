@@ -1789,12 +1789,14 @@ function App() {
   const [rstList, setRstList] = useState<ResetRow[]>([]); // 설정의 상인 고르기용(고른 것 + 안 고른 것)
   const [rstToast, setRstToast] = useState<string | null>(null);
   const [fleaSaleToast, setFleaSaleToast] = useState<string | null>(null);
+  const [fleaSaleStatus, setFleaSaleStatus] = useState<string | null>(null);
   useEffect(() => {
     let timer = 0;
-    const unlisten = listen<string>("flea-sale-status", ({ payload }) => {
-      setFleaSaleToast(payload);
+    const unlisten = listen<{ message: string; finished: boolean }>("flea-sale-status", ({ payload }) => {
+      setFleaSaleToast(payload.message);
+      setFleaSaleStatus(payload.message);
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => setFleaSaleToast(null), 6500);
+      if (payload.finished) timer = window.setTimeout(() => setFleaSaleToast(null), 6500);
     });
     return () => {
       window.clearTimeout(timer);
@@ -6882,6 +6884,7 @@ function App() {
               </button>
             </div>
             <div className="settings-sub">{fleaHotkeyFailed ? t.fleaHotkeyFailed : t.fleaHotkeyHint}</div>
+            {fleaSaleStatus && <div className="settings-sub">{fleaSaleStatus}</div>}
             <div className="settings-row" title={t.floorHotkeyHint}>
               <label htmlFor="floor-hotkey">{t.floorHotkey}</label>
               <select

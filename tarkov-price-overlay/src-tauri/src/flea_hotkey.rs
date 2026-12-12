@@ -2,10 +2,12 @@ use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tauri::{AppHandle, Emitter};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
 use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_LCONTROL, VK_LWIN, VK_MENU, VK_RMENU, VK_RWIN, VK_SHIFT};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RMENU, VK_RWIN, VK_SHIFT};
 use windows_sys::Win32::UI::WindowsAndMessaging::GetPhysicalCursorPos;
 
 use crate::{async_key, get_foreground_kind, parse_poll_key};
@@ -14,6 +16,10 @@ const CTRL: u8 = 1;
 const SHIFT: u8 = 2;
 const ALT: u8 = 4;
 const META: u8 = 8;
+
+fn is_modifier(vk: u16) -> bool {
+    matches!(vk, VK_CONTROL | VK_SHIFT | VK_MENU | VK_LWIN | VK_RWIN | VK_LSHIFT..=VK_RMENU)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Binding {
@@ -59,7 +65,7 @@ impl Binding {
         if !all_down && !gesture.tracking() {
             return false;
         }
-        let other = mouse_down || held_modifiers & !self.modifiers != 0 || get_foreground_kind() != "game" || (0x08..=0xfe).any(|vk| Some(vk) != self.key && !matches!(vk, VK_CONTROL | VK_SHIFT | VK_MENU | VK_LWIN | VK_RWIN | VK_LCONTROL..=VK_RMENU) && held(vk));
+        let other = mouse_down || held_modifiers & !self.modifiers != 0 || get_foreground_kind() != "game" || (0x08..=0xfe).any(|vk| Some(vk) != self.key && !is_modifier(vk) && held(vk));
         gesture.sample(any_down, all_down, other)
     }
 }
@@ -96,6 +102,21 @@ impl Gesture {
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 
+#[derive(Clone, Serialize)]
+struct SaleStatus {
+    message: String,
+    finished: bool,
+}
+
+fn report(app: &AppHandle, message: String, finished: bool) {
+    println!("[flea] {message}");
+    let hidden = app.get_webview_window("main").is_none_or(|window| !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false));
+    if finished && hidden {
+        let _ = app.notification().builder().title("Tarkov Price Overlay").body(&message).show();
+    }
+    let _ = app.emit("flea-sale-status", SaleStatus { message, finished });
+}
+
 fn run_at(point: POINT) -> Result<String, String> {
     let app = std::env::current_exe().map_err(|error| error.to_string())?;
     let helper = app.with_file_name("tarkov-flea.exe");
@@ -105,30 +126,45 @@ fn run_at(point: POINT) -> Result<String, String> {
         .output()
         .map_err(|error| format!("Не удалось запустить продажу: {error}"))?;
     let (stream, fallback) = if output.status.success() {
-        (&output.stdout, "Команда размещения отправлена.")
+        (&output.stdout, "Команда размещения отправлена.".to_owned())
     } else {
-        (&output.stderr, "Продажа остановлена.")
+        (&output.stderr, format!("Помощник барахолки завершился с ошибкой ({}). Лот мог не разместиться.", output.status))
     };
-    Ok(String::from_utf8_lossy(stream).lines().rev().find(|line| !line.trim().is_empty())
-        .unwrap_or(fallback).to_owned())
+    Ok(String::from_utf8_lossy(stream).lines().rev().find(|line| !line.trim().is_empty()).map(str::to_owned).unwrap_or(fallback))
 }
 
 pub fn start(app: &AppHandle) {
-    let mut point = POINT { x: 0, y: 0 };
-    if unsafe { GetPhysicalCursorPos(&mut point) } == 0 || BUSY.swap(true, Ordering::AcqRel) {
+    if BUSY.swap(true, Ordering::AcqRel) {
         return;
     }
+    let mut point = POINT { x: 0, y: 0 };
+    let have_cursor = unsafe { GetPhysicalCursorPos(&mut point) } != 0;
     let app = app.clone();
     std::thread::spawn(move || {
-        let message = run_at(point).unwrap_or_else(|error| error);
-        let _ = app.emit("flea-sale-status", message);
+        let message = if have_cursor {
+            report(&app, "Готовлю лот для барахолки…".into(), false);
+            run_at(point).unwrap_or_else(|error| error)
+        } else {
+            "Не удалось определить положение курсора. Лот не размещён.".into()
+        };
+        report(&app, message, true);
         BUSY.store(false, Ordering::Release);
     });
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Binding, Gesture};
+    use super::{is_modifier, Binding, Gesture};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LMENU, VK_LSHIFT, VK_RSHIFT, VK_SHIFT, VK_SPACE};
+
+    #[test]
+    fn both_physical_shift_keys_are_excluded_from_extra_input() {
+        assert!(is_modifier(VK_SHIFT));
+        assert!(is_modifier(VK_LSHIFT));
+        assert!(is_modifier(VK_RSHIFT));
+        assert!(is_modifier(VK_LMENU));
+        assert!(!is_modifier(VK_SPACE));
+    }
 
     #[test]
     fn binding_parses_modifier_chords_and_regular_keys() {

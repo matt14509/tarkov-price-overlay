@@ -129,10 +129,6 @@ impl Game {
         Ok(())
     }
 
-    fn frame(&self, area: Area) -> Result<RgbImage, String> {
-        self.capture_crop(area.at(self.bounds.width, self.bounds.height))
-    }
-
     fn capture_crop(&self, (x, y, w, h): context::Crop) -> Result<RgbImage, String> {
         self.check()?;
         let mut pixels = vec![0; w as usize * h as usize * 4];
@@ -142,7 +138,7 @@ impl Game {
     }
 
     fn full_frame(&self) -> Result<RgbImage, String> {
-        self.frame(Area(0, 0, BASE_W, BASE_H))
+        self.capture_crop((0, 0, self.bounds.width, self.bounds.height))
     }
 
     fn screen_point(&self, (x, y): (u32, u32)) -> POINT {
@@ -174,9 +170,9 @@ impl Game {
         send(&[movement, button])
     }
 
-    fn click_at(&self, area: Area) -> Result<(), String> {
-        let (x, y, w, h) = area.at(self.bounds.width, self.bounds.height);
-        self.click(self.screen_point((x + w / 2, y + h / 2)))
+    fn click_at(&self, layout: dialog::Layout, area: Area) -> Result<(), String> {
+        let bounds = layout.area(area, (self.bounds.width, self.bounds.height)).ok_or("Элемент окна выставления лотов вышел за пределы кадра.")?;
+        self.click(self.screen_point(dialog::center(bounds)))
     }
 
     fn enter_price(&self, amount: u32) -> Result<(), String> {
@@ -239,7 +235,7 @@ fn send(events: &[INPUT]) -> Result<(), String> {
     }
 }
 
-fn open_from_cursor(game: &Game, ocr: &mut OcrEngine, before: &RgbImage, origin: (i32, i32)) -> Result<(RgbImage, String), String> {
+fn open_from_cursor(game: &Game, ocr: &mut OcrEngine, before: &RgbImage, origin: (i32, i32)) -> Result<(RgbImage, dialog::Layout, String), String> {
     let point = game.bounds.client_point(origin).ok_or("Наведите курсор на предмет в окне Tarkov.")?;
     let row = context::offer_row(before.dimensions(), point).map(|bounds| (bounds, context::crop(before, bounds)));
     let regions = context::menu_regions(before.dimensions(), point);
@@ -269,14 +265,42 @@ fn open_from_cursor(game: &Game, ocr: &mut OcrEngine, before: &RgbImage, origin:
     }
     game.click(game.screen_point(command.ok_or(context::MENU_MISSING)?))?;
     let started = Instant::now();
-    sleep(Duration::from_millis(200));
-    loop {
+    let mut last_failure: Option<(RgbImage, String)> = None;
+    let (layout, mut frame) = loop {
         let frame = game.full_frame()?;
-        match read_selected_item(ocr, &frame) {
-            Ok(selected) => return Ok((frame, selected)),
-            Err(error) if started.elapsed() >= Duration::from_secs(4) => return Err(error),
-            Err(_) => sleep(Duration::from_millis(150)),
+        if let Some((previous, error)) = &last_failure {
+            if !dialog::changed_outside_menu(previous, &frame, regions[1]) {
+                if started.elapsed() >= Duration::from_secs(8) {
+                    return Err(error.to_owned());
+                }
+                sleep(Duration::from_millis(120));
+                continue;
+            }
+        } else if started.elapsed() < Duration::from_secs(2) && !dialog::changed_outside_menu(before, &frame, regions[1]) {
+            sleep(Duration::from_millis(120));
+            continue;
         }
+        let error = match dialog::find(ocr, &frame, dialog::Search::AfterMenu) {
+            Ok(Some(layout)) => break (layout, frame),
+            Ok(None) => dialog::NOT_FOUND.to_owned(),
+            Err(error) => error,
+        };
+        // A slow OCR pass can finish long after the captured frame was taken.
+        if last_failure.is_some() && started.elapsed() >= Duration::from_secs(8) {
+            return Err(error);
+        }
+        last_failure = Some((frame, error));
+        sleep(Duration::from_millis(120));
+    };
+    let selected_at = Instant::now();
+    loop {
+        match read_selected_item(ocr, &frame, layout) {
+            Ok(selected) => return Ok((frame, layout, selected)),
+            Err(error) if selected_at.elapsed() >= Duration::from_secs(2) => return Err(error),
+            Err(_) => {}
+        }
+        sleep(Duration::from_millis(120));
+        frame = game.full_frame()?;
     }
 }
 
@@ -295,15 +319,15 @@ fn sell(game: &Game, ocr: &mut OcrEngine, quote: bool, origin: (i32, i32)) -> Re
         sleep(Duration::from_millis(20));
     }
     let frame = game.full_frame()?;
-    let (mut frame, item) = if normalized(&short_line(ocr, &frame, TITLE)?) == "выставлениелотов" {
-        let selected = read_selected_item(ocr, &frame)?;
-        (frame, selected)
+    let (mut frame, layout, item) = if let Some(layout) = dialog::find(ocr, &frame, dialog::Search::Preflight)? {
+        let selected = read_selected_item(ocr, &frame, layout)?;
+        (frame, layout, selected)
     } else {
         open_from_cursor(game, ocr, &frame, origin)?
     };
     let started = Instant::now();
     let minimum = loop {
-        if let Some(minimum) = read_minimum(ocr, &frame)? {
+        if let Some(minimum) = read_minimum(ocr, &frame, layout)? {
             break minimum;
         }
         if started.elapsed() >= Duration::from_millis(1600) {
@@ -314,12 +338,13 @@ fn sell(game: &Game, ocr: &mut OcrEngine, quote: bool, origin: (i32, i32)) -> Re
     };
     let offer = Offer { item, minimum };
     let amount = price_for(offer.minimum)?;
-    read_requirements(ocr, &frame)?;
-    game.click_at(MINIMUM_LINK)?;
+    read_requirements(ocr, &frame, layout)?;
+    let price_bounds = layout.area(PRICE_TEXT, frame.dimensions()).ok_or("Не удалось определить поле цены лота.")?;
+    game.click_at(layout, MINIMUM_LINK)?;
     let clicked_at = Instant::now();
     sleep(Duration::from_millis(65));
     loop {
-        let filled = game.frame(PRICE_TEXT)?;
+        let filled = game.capture_crop(price_bounds)?;
         if price_field::read_amount(ocr, &filled)? == Some(offer.minimum) {
             break;
         }
@@ -332,25 +357,25 @@ fn sell(game: &Game, ocr: &mut OcrEngine, quote: bool, origin: (i32, i32)) -> Re
         println!("{} · минимум из игры {} ₽ · цена лота {amount} ₽", offer.item, offer.minimum);
         return Ok(());
     }
-    game.click_at(RUB_INPUT)?;
+    game.click_at(layout, RUB_INPUT)?;
     sleep(Duration::from_millis(45));
     game.enter_price(amount)?;
     sleep(Duration::from_millis(85));
     let started = Instant::now();
     loop {
         let entered = game.full_frame()?;
-        let actual = price_field::read_amount(ocr, &PRICE_TEXT.crop(&entered))?;
-        let ready = actual == Some(amount) && submit_visible(ocr, &entered)?;
+        let actual = price_field::read_amount(ocr, &context::crop(&entered, price_bounds))?;
+        let ready = actual == Some(amount) && dialog::submit_visible(ocr, &entered, layout)?;
         if ready {
-            if let Some(minimum) = read_minimum(ocr, &entered)? {
+            if let Some(minimum) = read_minimum(ocr, &entered, layout)? {
                 if minimum != offer.minimum {
                     return Err("Минимальная цена изменилась. Лот не размещён.".into());
                 }
-                let verified = read_selected_item(ocr, &entered)?;
+                let verified = read_selected_item(ocr, &entered, layout)?;
                 if !context::same_item_name(&offer.item, &verified) {
                     return Err("Выбранный предмет изменился. Лот не размещён.".into());
                 }
-                read_requirements(ocr, &entered)?;
+                read_requirements(ocr, &entered, layout)?;
                 break;
             }
         }
@@ -364,10 +389,9 @@ fn sell(game: &Game, ocr: &mut OcrEngine, quote: bool, origin: (i32, i32)) -> Re
         }
         sleep(Duration::from_millis(100));
     }
-    game.click_at(SUBMIT)?;
+    game.click_at(layout, SUBMIT)?;
     sleep(Duration::from_millis(350));
-    let is_open = game.full_frame().and_then(|frame| short_line(ocr, &frame, TITLE))
-        .is_ok_and(|title| normalized(&title) == "выставлениелотов");
+    let is_open = game.full_frame().and_then(|frame| dialog::submit_visible(ocr, &frame, layout)).unwrap_or(false);
     if game.check().is_ok() {
         unsafe { SetCursorPos(origin.0, origin.1) };
     }
