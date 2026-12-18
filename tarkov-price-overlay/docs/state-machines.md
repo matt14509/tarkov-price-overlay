@@ -32,7 +32,7 @@
 | 루팅 계획 진행 | `planId` `planDone`(정류장 **순번** 집합) | 다른 계획으로 바꾸면 비운다 · 정류장을 지우거나 옮기면 표시가 그 정류장을 따라간다 | `planDone.ts` (`remapDone`) |
 | 지도 자료 보내기 동의 | `mapShareOn` `mapShareAsked` `mapShareClosed` | 답했거나 설정에서 정했으면 묻지 않는다 · 서버가 닫혀 있으면 묻지 않는다 | — |
 
-## 셸·엔진 (src-tauri/src/lib.rs · python-core)
+## 셸·엔진 (src-tauri/src/lib.rs · native-core)
 
 | 머신 | 상태를 만드는 것 | 깨지면 안 되는 조건 |
 |---|---|---|
@@ -48,7 +48,7 @@
 
 ## 시험 도구 (에이전트·개발자용)
 
-- 순수 함수 시험: `npm run test:layout` (tests/*.test.mjs) · 엔진: `python-core/test_*.py`
+- 순수 함수 시험: `npm run test:layout` (tests/*.test.mjs) · 엔진: `cargo test --locked --features server --manifest-path native-core/Cargo.toml`
 - 가짜 Tauri 환경(로컬 전용 `dev/` 도구 — 공개 저장소에는 없다): `DIST=<빌드 폴더> node dev/mock-server.mjs <포트>` + 화면 없는 브라우저(CDP).
   엔진 응답은 페이지에 `window.__sidecar(url, init)` 를 미리 심어 정한다(값을 돌려주면 그 답, `undefined` 면 연결 실패).
   이벤트는 `window.__mock.emit("hotkey-lookup", {x, y})` 처럼 보낸다.

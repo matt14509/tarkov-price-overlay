@@ -1,11 +1,11 @@
 use std::io;
 use std::ptr::{null, null_mut};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use windows_sys::Win32::Graphics::Gdi::{BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplayMonitors, GdiFlush, GetDC, GetMonitorInfoW, MonitorFromPoint, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONULL, SRCCOPY};
 use windows_sys::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows_sys::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
-use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow, GetWindowRect};
 
 struct DpiScope(DPI_AWARENESS_CONTEXT);
 
@@ -67,6 +67,50 @@ pub fn monitor_at(x: i32, y: i32) -> Option<[i32; 4]> {
     }
     let bounds = info.rcMonitor;
     Some([bounds.left, bounds.top, bounds.right, bounds.bottom])
+}
+
+pub fn foreground_mode(cursor_x: i32, cursor_y: i32) -> Option<&'static str> {
+    let _dpi = DpiScope(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) });
+    let [left, top, right, bottom] = monitor_at(cursor_x, cursor_y)?;
+    let hwnd = unsafe { GetForegroundWindow() };
+    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    if hwnd.is_null() || unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+        return None;
+    }
+    Some(if rect.left <= left && rect.top <= top && rect.right >= right && rect.bottom >= bottom { "full" } else { "win" })
+}
+
+#[derive(Clone, Copy, Deserialize)]
+pub struct CaptureRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl CaptureRect {
+    pub fn clamp(mut self, monitor: Option<[i32; 4]>) -> Self {
+        if let Some([left, top, right, bottom]) = monitor {
+            self.width = self.width.clamp(0, right - left);
+            self.height = self.height.clamp(0, bottom - top);
+            self.x = self.x.clamp(left, right - self.width);
+            self.y = self.y.clamp(top, bottom - self.height);
+        }
+        self
+    }
+
+    pub fn pixels(self) -> io::Result<Vec<u8>> {
+        if !(1..=32768).contains(&self.width) || !(1..=32768).contains(&self.height) || i64::from(self.width) * i64::from(self.height) > 64_000_000 {
+            return Err(io::Error::other("invalid screen capture dimensions"));
+        }
+        let mut pixels = vec![0; self.width as usize * self.height as usize * 4];
+        screen(&mut pixels, self.x, self.y, self.width as u32, self.height as u32)?;
+        Ok(pixels)
+    }
+
+    pub fn image(self, red_mask: bool) -> io::Result<crate::tooltip::Image> {
+        Ok(crate::tooltip::Image::from_bgr(&self.pixels()?, self.width as usize, self.height as usize, 4, red_mask))
+    }
 }
 
 #[derive(Serialize)]

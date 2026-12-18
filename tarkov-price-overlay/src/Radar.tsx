@@ -1,7 +1,7 @@
 // 지도 패널(RadarMap + 대상 목록). 데이터는 사이드카 /radar(radar.py)가 계산한다 —
 // 게임 스크린샷 파일명의 좌표·방향 + 게임 로그로 판정한 맵 + tarkov.dev 좌표.
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { PYTHON_API } from "./engine";
+import { ENGINE_API } from "./engine";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Strings as LiteralStrings } from "./i18n";
@@ -56,7 +56,7 @@ export type RadarTarget = {
   faction?: string; // 탈출구: pmc | scav | shared
   switch?: boolean;
   paid?: boolean;
-  cond?: string[]; // 탈출구 조건 태그(python-core/extract_conditions.py, 위키 기준)
+  cond?: string[]; // 탈출구 조건 태그(native-core/data/map_rules.json)
   dest?: string | null; // 트랜짓 목적지
   objective?: string;
   optional?: boolean;
@@ -667,7 +667,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
           {t.radarStorySite.replace("{n}", String(data.story_site_hidden))}{" "}
           <button type="button" className="radar-link" onClick={() => {
             stat("ssc");
-            fetch(`${PYTHON_API}/progress/story`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ v: 1, clear: true }) }).catch(() => {});
+            fetch(`${ENGINE_API}/progress/story`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ v: 1, clear: true }) }).catch(() => {});
           }}>{t.radarStorySiteShow}</button>
         </div>
       )}

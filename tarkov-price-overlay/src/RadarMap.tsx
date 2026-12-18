@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { loadManualStarted, toggleManualStarted, pruneManualStarted, onManualStartedChange, questModeKey } from "./manualStarted";
-import { PYTHON_API } from "./engine";
+import { ENGINE_API } from "./engine";
 import type { RadarState, RadarTarget } from "./Radar";
 import type { Friend, PartyMapQuests } from "./party";
 import type { ReferenceLocation, ReferenceView } from "./reference";
@@ -258,7 +258,7 @@ let exitsAppliedFor: string | null = null;
 export function prefetchMap(slug: string, lang: string, mode = "regular"): void {
   const warm = (d: MapDoc) => {
     if (!d.img) return;
-    const url = `${PYTHON_API}${d.img.url}`;
+    const url = `${ENGINE_API}${d.img.url}`;
     if (warmImg?.src === url) return; // 같은 맵을 이미 데워 둠
     const im = new Image();
     im.src = url;
@@ -271,7 +271,7 @@ export function prefetchMap(slug: string, lang: string, mode = "regular"): void 
     warm(hit);
     return;
   }
-  fetch(`${PYTHON_API}/radar/map?map=${encodeURIComponent(slug)}&lang=${encodeURIComponent(lang === "zh" ? "en" : lang)}&game_mode=${mode === "pve" ? "pve" : "regular"}`)
+  fetch(`${ENGINE_API}/radar/map?map=${encodeURIComponent(slug)}&lang=${encodeURIComponent(lang === "zh" ? "en" : lang)}&game_mode=${mode === "pve" ? "pve" : "regular"}`)
     .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
     .then((d: MapDoc) => {
       cache.set(key, d);
@@ -397,7 +397,7 @@ function useMapDoc(slug: string | null, lang: string, mode = "regular"): { doc: 
     }
     let dead = false;
     setErr(false);
-    fetch(`${PYTHON_API}/radar/map?map=${encodeURIComponent(slug)}&lang=${encodeURIComponent(lang === "zh" ? "en" : lang)}&game_mode=${mk || "regular"}`)
+    fetch(`${ENGINE_API}/radar/map?map=${encodeURIComponent(slug)}&lang=${encodeURIComponent(lang === "zh" ? "en" : lang)}&game_mode=${mk || "regular"}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((d: MapDoc) => {
         cache.set(key, d);
@@ -475,7 +475,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     let stop = false;
     const q = new URLSearchParams({ ids: findIds.join(","), lang });
     if (slug) q.set("map", slug);
-    fetch(`${PYTHON_API}/loot/search?${q.toString()}`)
+    fetch(`${ENGINE_API}/loot/search?${q.toString()}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!stop && d?.items) setFindPicks(d.items);
@@ -495,7 +495,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     const tid = window.setTimeout(() => {
       const q = new URLSearchParams({ q: trimmed, lang });
       if (slug) q.set("map", slug);
-      fetch(`${PYTHON_API}/loot/search?${q.toString()}`)
+      fetch(`${ENGINE_API}/loot/search?${q.toString()}`)
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (!stop && d?.items) setFindResults(d.items);
@@ -1058,7 +1058,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     try {
       // 지도 이름표와 같은 언어로(중국어는 퀘스트 자료가 없어 지도도 영어를 쓴다)
       const q = new URLSearchParams({ game_mode: data.quest_mode ?? data.setting_mode ?? "regular", map: slug, lang: lang === "zh" ? "en" : lang });
-      const j = (await (await fetch(`${PYTHON_API}/quests/candidates?${q}`)).json()) as { quests?: typeof list };
+      const j = (await (await fetch(`${ENGINE_API}/quests/candidates?${q}`)).json()) as { quests?: typeof list };
       list = j.quests ?? [];
     } catch {}
     if (seq === pickSeq.current) setPickList(list);
@@ -1478,7 +1478,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
             <WasmPanel svg name="map-terrain" data={{
               viewport, mini: Boolean(mini), shield: EXTRACT_SHIELD, badgeSize: badge, spawnStyle: { ...PMC_SPAWN_STYLE, radius: pmcSpawnRadius(Boolean(mini)) },
               image: showImg && doc.img ? {
-                href: `${PYTHON_API}${doc.img.url}` + (floorNow ? `&layer=${encodeURIComponent(floorNow)}` : ""),
+                href: `${ENGINE_API}${doc.img.url}` + (floorNow ? `&layer=${encodeURIComponent(floorNow)}` : ""),
                 bounds: doc.img.bounds, transform: doc.img.transform, rotation: doc.img.rot, opacity: mapAlpha,
               } : null,
               hazards: layers.hazards ? doc.hazards.flatMap((hazard, index) => {

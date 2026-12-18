@@ -1,10 +1,13 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use dact_native::ocr::{price_or_status, rgb_from_screen, unwrap_nospace, OcrEngine};
 use dact_native::tooltip::Image;
+use dact_native::autoscan::Calibration;
+#[cfg(windows)]
+use dact_native::capture::CaptureRect as Rect;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -38,102 +41,306 @@ pub struct CaptureRequest {
     client_seq: Option<u64>,
 }
 
+impl CaptureRequest {
+    pub fn quest_mode(&self) -> dact_native::quest_tracker::Mode {
+        dact_native::quest_tracker::Mode::request(&self.game_mode)
+    }
+
+    pub fn language(&self) -> &str { &self.lang }
+}
+
+type ItemMatch<'a> = (&'a Value, &'static str);
+
+#[cfg(windows)]
+struct CaptureLookup<'a> {
+    catalog: &'a Catalog,
+    assets: &'a Path,
+    scale: f32,
+    corrections: &'a HashMap<String, String>,
+}
+
 pub struct Lookup {
     ocr: Mutex<Option<OcrEngine>>,
     sequence: AtomicU64,
+    calibration: Mutex<Calibration>,
+    calibration_path: PathBuf,
 }
 
 impl Lookup {
-    pub fn new() -> Self {
-        Self { ocr: Mutex::new(None), sequence: AtomicU64::new(0) }
+    pub fn new(state_directory: &Path) -> Self {
+        let calibration_path = state_directory.join("tooltip_wait.json");
+        Self { ocr: Mutex::new(None), sequence: AtomicU64::new(0), calibration: Mutex::new(Calibration::load(&calibration_path)), calibration_path }
+    }
+
+    pub fn tooltip_off(&self) -> bool {
+        self.calibration.lock().unwrap_or_else(std::sync::PoisonError::into_inner).off
+    }
+
+    pub fn read_exfil(&self, image: &image::RgbImage, assets: &Path) -> Result<Vec<dact_native::ocr::TextRegion>, String> {
+        let mut ocr = self.ocr.lock().map_err(|error| error.to_string())?;
+        if ocr.is_none() {
+            *ocr = Some(OcrEngine::open(assets)?);
+        }
+        ocr.as_mut().expect("OCR initialized").read_exfil(image)
+    }
+
+    fn superseded(&self, sequence: Option<u64>) -> bool {
+        sequence.is_some_and(|sequence| sequence < self.sequence.load(Ordering::Relaxed))
+    }
+
+    #[cfg(windows)]
+    fn wait_for_tooltip(&self, attempts: &[(&str, Rect)], sequence: Option<u64>) -> &'static str {
+        use std::time::{Duration, Instant};
+        if std::env::var("TPO_TOOLTIP_WAIT").as_deref() == Ok("0") {
+            return "skip";
+        }
+        let tooltip_now = || -> std::io::Result<bool> {
+            for (_, rectangle) in attempts.iter().filter(|(attempt, _)| matches!(*attempt, "primary" | "mirror")) {
+                if rectangle.image(false)?.find_panel(true).is_some() {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        };
+        if self.tooltip_off() {
+            let probe = self.calibration.lock().unwrap_or_else(std::sync::PoisonError::into_inner).should_probe();
+            if probe && tooltip_now().unwrap_or(false) {
+                self.calibration.lock().unwrap_or_else(std::sync::PoisonError::into_inner).record_probe(&self.calibration_path, true);
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            return "off";
+        }
+        let wait = || -> std::io::Result<&'static str> {
+            if tooltip_now()? {
+                return Ok("present");
+            }
+            for (_, rectangle) in attempts.iter().filter(|(attempt, _)| *attempt == "ground") {
+                let mut image = rectangle.image(true)?;
+                if image.find_panel(false).is_some() || image.has_nospace_banner() {
+                    return Ok("label");
+                }
+            }
+            for (_, rectangle) in attempts.iter().filter(|(attempt, _)| *attempt == "center") {
+                if rectangle.image(true)?.has_nospace_banner() {
+                    return Ok("label");
+                }
+            }
+            let deadline = Instant::now() + Duration::from_millis(600);
+            while Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(50));
+                if self.superseded(sequence) {
+                    return Ok("superseded");
+                }
+                if tooltip_now()? {
+                    return Ok("waited_ok");
+                }
+            }
+            Ok("waited_none")
+        };
+        wait().unwrap_or("skip")
     }
 
     pub fn get(&self, req: CaptureRequest, catalogs: &Catalogs, assets: &Path) -> Result<Value, String> {
         if let Some(sequence) = req.client_seq {
             self.sequence.fetch_max(sequence, Ordering::Relaxed);
         }
-        let catalog = catalogs.load(CatalogKey::new(&req.lang, &req.game_mode));
+        let key = CatalogKey::new(&req.lang, &req.game_mode);
+        catalogs.mark_active(key);
+        let catalog = catalogs.load(key).or_else(|| { catalogs.refresh(key); catalogs.load(key) });
         if let Some(text) = req.override_text.as_ref().filter(|text| !text.is_empty()) {
             let matched = catalog.as_ref().and_then(|catalog| req.item_id.as_ref().and_then(|id| catalog.entry_by_id(id)).map(|entry| (entry, "c")).or_else(|| lookup_text(catalog, text, &req.corrections)));
-            return Ok(response(text, matched, catalog.as_deref(), None, None));
+            let mut result = response(text, matched, catalog.as_deref(), None, None);
+            result["catalog_refreshing"] = json!(catalogs.refreshing(key));
+            return Ok(result);
         }
         let Some(catalog) = catalog.as_ref() else {
-            return Ok(response("", None, None, None, None));
+            let mut result = response("", None, None, None, None);
+            result["catalog_refreshing"] = json!(catalogs.refreshing(key));
+            return Ok(result);
         };
         #[cfg(not(windows))]
         return Err("screen capture requires Windows".into());
         #[cfg(windows)]
-        self.capture(&req, catalog, assets)
+        {
+            let mut result = self.capture(&req, catalog, assets)?;
+            result["catalog_refreshing"] = json!(catalogs.refreshing(key));
+            Ok(result)
+        }
+    }
+
+    #[cfg(windows)]
+    fn read_attempt<'a>(&self, bounds: Rect, attempt: &str, context: &CaptureLookup<'a>, detect: bool) -> Result<(String, Option<ItemMatch<'a>>), String> {
+        let pixels = bounds.pixels().map_err(|error| error.to_string())?;
+        if detect || attempt == "center" {
+            let mut image = Image::from_bgr(&pixels, bounds.width as usize, bounds.height as usize, 4, matches!(attempt, "ground" | "center"));
+            let panel = image.find_panel(attempt != "ground").is_some();
+            let banner = image.has_nospace_banner();
+            if attempt == "center" && !banner || detect && !panel && !banner {
+                return Ok((String::new(), None));
+            }
+        }
+        let rgb = rgb_from_screen(&pixels, bounds.width as u32, bounds.height as u32, 4);
+        let regions = {
+            let mut ocr = self.ocr.lock().map_err(|error| error.to_string())?;
+            if ocr.is_none() {
+                *ocr = Some(OcrEngine::open(context.assets)?);
+            }
+            let engine = ocr.as_mut().expect("OCR was initialized");
+            if matches!(attempt, "ground" | "center" | "wide") { engine.read(&rgb, context.scale)? } else { engine.read_tooltip(&rgb, context.scale)? }
+        };
+        let has_item = regions.iter().any(|region| !price_or_status(&region.text));
+        let mut phrases: Vec<_> = regions.iter().filter(|region| !has_item || !price_or_status(&region.text)).map(|region| region.text.as_str()).collect();
+        let raw = phrases.join(" ");
+        phrases.insert(0, &raw);
+        let matched = phrases.into_iter().filter_map(|phrase| {
+            let unwrapped = unwrap_nospace(phrase);
+            if attempt == "center" && unwrapped.is_none() {
+                return None;
+            }
+            lookup_text(context.catalog, unwrapped.unwrap_or(phrase), context.corrections)
+        }).next();
+        Ok((raw, matched))
+    }
+
+    #[cfg(windows)]
+    fn scan<'a>(&self, cursor: (i32, i32), monitor: [i32; 4], context: &CaptureLookup<'a>, req: &CaptureRequest) -> (String, Option<ItemMatch<'a>>, Value) {
+        let screen_height = monitor[3] - monitor[1];
+        let hw = (900.0 * f64::from(screen_height) / 1440.0) as i32;
+        let hh = (300.0 * f64::from(screen_height) / 1440.0) as i32;
+        let wide = Rect { x: cursor.0 - hw, y: cursor.1 - hh, width: hw * 2, height: hh * 2 }.clamp(Some(monitor));
+        let Ok(pixels) = wide.pixels() else {
+            return (String::new(), None, json!({"found": 0}));
+        };
+        let image = Image::from_bgr(&pixels, wide.width as usize, wide.height as usize, 4, false);
+        let panels = image.find_near(screen_height, cursor.0 - wide.x, cursor.1 - wide.y);
+        let mut info = json!({"found": panels.len()});
+        for panel in panels.into_iter().take(2) {
+            if self.superseded(req.client_seq) {
+                break;
+            }
+            let (x, y, w, h) = panel.bounds();
+            let bounds = Rect { x: wide.x + x as i32, y: wide.y + y as i32, width: w as i32, height: h as i32 };
+            if let Ok((text, Some(item))) = self.read_attempt(bounds, "scan", context, false) {
+                info["dx"] = json!(bounds.x - cursor.0);
+                info["dy"] = json!(bounds.y - cursor.1);
+                info["w"] = json!(bounds.width);
+                info["h"] = json!(bounds.height);
+                return (text, Some(item), info);
+            }
+        }
+        info["blk"] = json!(u8::from(pixels.chunks_exact(4).all(|pixel| pixel[..3].iter().all(|value| *value < 8))));
+        info["wm"] = json!(dact_native::capture::foreground_mode(cursor.0, cursor.1));
+        (String::new(), None, info)
     }
 
     #[cfg(windows)]
     fn capture(&self, req: &CaptureRequest, catalog: &Catalog, assets: &Path) -> Result<Value, String> {
         let cursor = dact_native::capture::cursor();
         let frontend_cursor = req.cursor_x.zip(req.cursor_y);
-        let monitor = cursor.or(frontend_cursor).and_then(|(x, y)| dact_native::capture::monitor_at(x, y));
-        let moved = |x: i32, y: i32| {
-            cursor.zip(frontend_cursor).map_or((x, y), |((cx, cy), (fx, fy))| (x.saturating_sub(fx).saturating_add(cx), y.saturating_sub(fy).saturating_add(cy)))
-        };
+        let cursor_at = cursor.or(frontend_cursor);
+        let monitor = cursor_at.and_then(|(x, y)| dact_native::capture::monitor_at(x, y));
+        let moved = |x: i32, y: i32| cursor.zip(frontend_cursor).map_or((x, y), |((cx, cy), (fx, fy))| (x.saturating_sub(fx).saturating_add(cx), y.saturating_sub(fy).saturating_add(cy)));
         let (x, y) = moved(req.x, req.y);
-        let mut attempts = Vec::new();
+        let primary = Rect { x, y, width: req.width, height: req.height };
+        let mut attempts = vec![("primary", primary)];
+        if let Some(mx) = req.mirror_x {
+            let x = cursor.zip(frontend_cursor).map_or(mx, |((cx, _), (fx, _))| cx.saturating_sub(req.x.saturating_sub(fx)).saturating_sub(req.width));
+            attempts.push(("mirror", Rect { x, y, width: req.width, height: req.height }));
+        }
         if !req.auto {
             if let Some(((gx, gy), (width, height))) = req.ground_x.zip(req.ground_y).zip(req.ground_width.zip(req.ground_height)) {
                 let (x, y) = moved(gx, gy);
                 attempts.push(("ground", Rect { x, y, width, height }));
             }
         }
-        attempts.push(("primary", Rect { x, y, width: req.width, height: req.height }));
-        if let Some(mx) = req.mirror_x {
-            let x = cursor.zip(frontend_cursor).map_or(mx, |((cx, _), (fx, _))| cx.saturating_sub(req.x.saturating_sub(fx)).saturating_sub(req.width));
-            attempts.push(("mirror", Rect { x, y, width: req.width, height: req.height }));
+        let center = monitor.map(|[left, top, right, bottom]| Rect { x: left + (right - left) / 2 - 360, y: top + (bottom - top) / 2 - 100, width: 720, height: 200 }.clamp(monitor));
+        if !req.auto {
+            if let Some(center) = center {
+                attempts.push(("center", center));
+            }
         }
-        let mut raw = String::new();
+        let mut attempts: Vec<_> = attempts.into_iter().map(|(attempt, rect)| (attempt, rect.clamp(monitor))).filter(|(_, rect)| rect.width > 0 && rect.height > 0).collect();
+        let before = std::time::Instant::now();
+        let tip_state = self.wait_for_tooltip(&attempts, req.client_seq);
+        let wait_ms = before.elapsed().as_millis();
         let scale = if monitor.is_some_and(|[_, top, _, bottom]| bottom - top >= 2000) { 1.0 } else { 1.5 };
-        let mut last_attempt = None;
-        for (attempt, rectangle) in attempts {
-            if req.client_seq.is_some_and(|sequence| sequence < self.sequence.load(Ordering::Relaxed)) {
-                return Ok(response("", None, Some(catalog), None, Some("superseded")));
+        let context = CaptureLookup { catalog, assets, scale, corrections: &req.corrections };
+        let mut best = String::new();
+        let mut matched = None;
+        let mut used = None;
+        let mut scan = Value::Null;
+        let mut count = 0;
+        let mut elapsed = 0u128;
+        let shared_lite = req.auto || req.shared && matches!(tip_state, "waited_none" | "off");
+        if shared_lite {
+            attempts.retain(|(attempt, _)| *attempt != "center");
+        }
+        for (attempt, bounds) in attempts {
+            if self.superseded(req.client_seq) {
+                return Ok(response(&best, None, Some(catalog), Some("superseded"), Some("superseded")));
             }
-            let bounds = rectangle.clamp(monitor);
-            if bounds.width <= 0 || bounds.height <= 0 || i64::from(bounds.width) * i64::from(bounds.height) > 64_000_000 {
+            if attempt == "center" {
                 continue;
             }
-            let mut pixels = vec![0; bounds.width as usize * bounds.height as usize * 4];
-            dact_native::capture::screen(&mut pixels, bounds.x, bounds.y, bounds.width as u32, bounds.height as u32).map_err(|error| error.to_string())?;
-            if req.shared || req.auto {
-                let mut image = Image::from_bgr(&pixels, bounds.width as usize, bounds.height as usize, 4, attempt == "ground");
-                if image.find_panel(attempt != "ground").is_none() && !image.has_nospace_banner() {
-                    continue;
-                }
-            }
-            last_attempt = Some(attempt);
-            let rgb = rgb_from_screen(&pixels, bounds.width as u32, bounds.height as u32, 4);
-            let regions = {
-                let mut ocr = self.ocr.lock().map_err(|error| error.to_string())?;
-                if ocr.is_none() {
-                    *ocr = Some(OcrEngine::open(assets)?);
-                }
-                let engine = ocr.as_mut().expect("OCR was initialized");
-                if attempt == "ground" { engine.read(&rgb, scale)? } else { engine.read_tooltip(&rgb, scale)? }
+            let start = std::time::Instant::now();
+            let result = self.read_attempt(bounds, attempt, &context, req.auto);
+            elapsed += start.elapsed().as_millis();
+            count += 1;
+            let Ok((raw, item)) = result else {
+                continue;
             };
-            if regions.is_empty() {
-                continue;
+            if item.is_some() || raw.len() > best.len() {
+                best = raw;
+                used = Some(attempt);
             }
-            let has_item = regions.iter().any(|region| !price_or_status(&region.text));
-            let mut phrases: Vec<_> = regions.iter().filter(|region| !has_item || !price_or_status(&region.text)).map(|region| region.text.as_str()).collect();
-            raw = phrases.join(" ");
-            phrases.insert(0, &raw);
-            for phrase in phrases {
-                if let Some(item) = lookup_text(catalog, unwrap_nospace(phrase).unwrap_or(phrase), &req.corrections) {
-                    return Ok(response(&raw, Some(item), Some(catalog), Some(attempt), None));
+            if item.is_some() {
+                matched = item;
+                break;
+            }
+        }
+        if (matched.is_none() || matches!(used, Some("primary" | "mirror")) && matches!(tip_state, "waited_none" | "off")) && !self.superseded(req.client_seq) {
+            if let Some((cursor, monitor)) = cursor_at.zip(monitor) {
+                let (raw, item, info) = self.scan(cursor, monitor, &context, req);
+                scan = info;
+                if item.is_some() {
+                    if matched.is_some() {
+                        scan["over"] = json!(1);
+                    }
+                    best = raw;
+                    matched = item;
+                    used = Some("scan");
                 }
             }
         }
-        Ok(response(&raw, None, Some(catalog), last_attempt, last_attempt.is_none().then_some("skip")))
+        if matched.is_none() && !shared_lite && !self.superseded(req.client_seq) {
+            if let Some(center) = center {
+                if let Ok((raw, Some(item))) = self.read_attempt(center, "center", &context, false) {
+                    best = raw;
+                    matched = Some(item);
+                    used = Some("center");
+                }
+            }
+            if matched.is_none() && best.is_empty() {
+                let wide = Rect { x: x.saturating_sub((f64::from(req.width) * 0.3) as i32), y: y.saturating_sub(req.height / 2), width: (f64::from(req.width) * 1.6) as i32, height: req.height.saturating_mul(2) }.clamp(monitor);
+                if let Ok((raw, item)) = self.read_attempt(wide, "wide", &context, false) {
+                    if !raw.is_empty() || item.is_some() {
+                        best = raw;
+                        matched = item;
+                        used = Some("wide");
+                    }
+                }
+            }
+        }
+        self.calibration.lock().unwrap_or_else(std::sync::PoisonError::into_inner).learn(&self.calibration_path, tip_state, matched.is_some(), used);
+        let mut result = response(&best, matched, Some(catalog), used, Some(tip_state));
+        result["scan"] = scan;
+        result["mon"] = json!(monitor.map(|[left, top, right, bottom]| [right - left, bottom - top]));
+        result["timing"] = json!({"w": wait_ms, "c": 0, "o": elapsed, "m": 0, "a": count});
+        Ok(result)
     }
 }
 
-fn lookup_text<'a>(catalog: &'a Catalog, text: &str, corrections: &HashMap<String, String>) -> Option<(&'a Value, &'static str)> {
+fn lookup_text<'a>(catalog: &'a Catalog, text: &str, corrections: &HashMap<String, String>) -> Option<ItemMatch<'a>> {
     let text_lower = text.trim().to_lowercase();
     catalog.match_item(corrections.get(&text_lower).map_or(text, String::as_str))
 }
@@ -148,32 +355,11 @@ fn response(text: &str, matched: Option<(&Value, &str)>, catalog: Option<&Catalo
         "icon": entry["icon"].as_str().filter(|url| !url.contains("unknown-item")), "is_key": entry["is_key"].as_bool().unwrap_or(false),
         "is_event": false, "usage": [], "gunsmith": [], "faction_by_mode": {}
     });
-    for key in ["base_price", "short_name", "width", "height", "weight", "wiki", "slug", "no_flea", "flea_low_24h", "flea_high_24h", "flea_last_low", "flea_last_offer_count", "flea_min_level", "flea_change_48h_pct", "caliber", "caliber_display", "ammo_pack_round_id", "ammo_pack_round_name"] {
+    for key in ["base_price", "short_name", "width", "height", "weight", "wiki", "slug", "no_flea", "flea_low_24h", "flea_high_24h", "flea_last_low", "flea_last_offer_count", "flea_min_level", "flea_change_48h_pct", "caliber", "caliber_display", "ammo_pack_round_id", "ammo_pack_round_name", "poster"] {
         response[key] = entry[key].clone();
     }
     for key in ["sell_for", "barters_for", "barters_using", "buy_for", "used_in_tasks", "crafts_for", "crafts_using", "needed_for_hideout"] {
         response[key] = entry[key].as_array().map_or_else(|| json!([]), |array| json!(array));
     }
     response
-}
-
-#[cfg(windows)]
-struct Rect {
-    x: i32,
-    y: i32,
-    width: i32,
-    height: i32,
-}
-
-#[cfg(windows)]
-impl Rect {
-    fn clamp(mut self, monitor: Option<[i32; 4]>) -> Self {
-        if let Some([left, top, right, bottom]) = monitor {
-            self.width = self.width.clamp(0, right - left);
-            self.height = self.height.clamp(0, bottom - top);
-            self.x = self.x.clamp(left, right - self.width);
-            self.y = self.y.clamp(top, bottom - self.height);
-        }
-        self
-    }
 }

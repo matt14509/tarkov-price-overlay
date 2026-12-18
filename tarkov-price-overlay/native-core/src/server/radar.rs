@@ -1,0 +1,545 @@
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use axum::extract::{Query, State};
+use axum::http::HeaderMap;
+use axum::Json;
+use dact_native::quest_tracker::Mode;
+use dact_native::screenshots::{self, Screenshot};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::documents::{language, loc, mode, rows};
+use crate::maps::{self, array_point, event_base, map_by_slug, Point, MapData};
+use crate::{blocking, App};
+
+#[derive(Default)]
+pub struct Radar {
+    last_folder: Option<(PathBuf, SystemTime)>,
+    latest: Option<Screenshot>,
+    last_pruned: Option<(PathBuf, String)>,
+    mode: Option<(PathBuf, Instant, Option<Mode>)>,
+    exfil_seen: BTreeSet<PathBuf>,
+    exfil_queue: VecDeque<Exfil>,
+    exfil_busy: bool,
+    exits: Option<(String, Option<i64>, BTreeSet<String>)>,
+    game_alive: GameAlive,
+}
+
+#[derive(Default)]
+struct GameAlive {
+    checked: Option<Instant>,
+    seen: bool,
+    absent: u8,
+    closed_at: Option<i64>,
+}
+
+impl GameAlive {
+    fn apply(&mut self, mut state: crate::raid_logs::RaidState, now: i64) -> crate::raid_logs::RaidState {
+        if state.state != "raid" {
+            return state;
+        }
+        if self.checked.is_none_or(|checked| checked.elapsed() >= Duration::from_secs(10)) {
+            self.checked = Some(Instant::now());
+            match game_running() {
+                Some(true) => {
+                    self.seen = true;
+                    self.absent = 0;
+                    self.closed_at = None;
+                }
+                Some(false) => {
+                    self.absent = self.absent.saturating_add(1);
+                    if self.absent >= 2 {
+                        self.closed_at.get_or_insert(now);
+                    }
+                }
+                None => {},
+            }
+        }
+        if self.seen && self.closed_at.is_some() {
+            state.state = "out";
+            state.ts = self.closed_at;
+        }
+        state
+    }
+}
+
+#[cfg(windows)]
+fn game_running() -> Option<bool> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    let handle = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if handle == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..unsafe { std::mem::zeroed() } };
+    let result = if unsafe { Process32FirstW(handle, &mut entry) } == 0 {
+        None
+    } else {
+        let mut found = false;
+        loop {
+            let end = entry.szExeFile.iter().position(|&ch| ch == 0).unwrap_or(entry.szExeFile.len());
+            if String::from_utf16_lossy(&entry.szExeFile[..end]).eq_ignore_ascii_case("EscapeFromTarkov.exe") {
+                found = true;
+                break;
+            }
+            if unsafe { Process32NextW(handle, &mut entry) } == 0 {
+                break;
+            }
+        }
+        Some(found)
+    };
+    unsafe { CloseHandle(handle) };
+    result
+}
+
+#[cfg(not(windows))]
+fn game_running() -> Option<bool> {
+    None
+}
+
+#[derive(Clone)]
+struct Exfil {
+    path: PathBuf,
+    slug: String,
+    raid: Option<i64>,
+    lang: String,
+    hinted: bool,
+}
+
+impl Radar {
+    fn shot(&mut self, folder: Option<&Path>) -> Option<Screenshot> {
+        let folder = folder?;
+        let Ok(modified) = folder.metadata().and_then(|metadata| metadata.modified()) else {
+            return None;
+        };
+        if self.last_folder.as_ref().is_none_or(|(path, at)| path != folder || *at != modified) {
+            if let Ok(shot) = screenshots::latest(folder) {
+                self.latest = shot;
+                self.last_folder = Some((folder.to_owned(), modified));
+            }
+        }
+        self.latest.clone()
+    }
+
+    pub fn live_mode(&mut self, folder: &Path) -> Option<Mode> {
+        if let Some((path, at, mode)) = &self.mode {
+            if path == folder && at.elapsed() < Duration::from_secs(10) {
+                return *mode;
+            }
+        }
+        let last = folder.read_dir().ok()?.flatten().filter_map(|entry| entry.metadata().ok()?.modified().ok()).max()?;
+        let mode = if last.elapsed().ok().is_some_and(|age| age < Duration::from_secs(1800)) { dact_native::quest_tracker::mode_segments(folder, &mut BTreeSet::new()).and_then(|segments| segments.last().map(|(_, mode)| *mode)).filter(|mode| matches!(mode, Mode::Pvp | Mode::Pve | Mode::Season)) } else { None };
+        self.mode = Some((folder.to_owned(), Instant::now(), mode));
+        mode
+    }
+
+    fn my_exits(&self, slug: &str, raid: Option<i64>) -> Option<BTreeSet<String>> {
+        self.exits.as_ref().filter(|(map, previous, _)| map == slug && (raid.is_none() || raid == *previous)).map(|(_, _, names)| names.clone())
+    }
+}
+
+fn normalized(value: &str) -> String {
+    value.to_lowercase().replace('ё', "е").chars().map(|ch| if ch.is_alphanumeric() { ch } else { ' ' }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn edit_ratio(a: &str, b: &str) -> f64 {
+    let b: Vec<_> = b.chars().collect();
+    let mut previous: Vec<usize> = (0..=b.len()).collect();
+    for (index, ch) in a.chars().enumerate() {
+        let mut current = vec![index + 1];
+        for (column, other) in b.iter().enumerate() {
+            current.push((current[column] + 1).min(previous[column + 1] + 1).min(previous[column] + usize::from(ch != *other)));
+        }
+        previous = current;
+    }
+    1.0 - previous[b.len()] as f64 / a.chars().count().max(b.len()).max(1) as f64
+}
+
+fn match_exits(lines: &[String], candidates: &[(String, String)]) -> BTreeSet<String> {
+    let mut normalized_names = Vec::new();
+    let mut bare: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (name, english) in candidates {
+        let value = normalized(name);
+        if value.len() >= 2 {
+            normalized_names.push((value, english.clone()));
+        }
+        if let Some((base, _)) = name.rsplit_once('(') {
+            bare.entry(normalized(base)).or_default().insert(english.clone());
+        }
+    }
+    normalized_names.extend(bare.into_iter().filter(|(_, names)| names.len() == 1).filter_map(|(base, names)| Some((base, names.into_iter().next()?))));
+    let mut found = BTreeSet::new();
+    for line in lines {
+        let line = normalized(line);
+        if line.starts_with("transit ") || line.starts_with("переход ") {
+            continue;
+        }
+        let matches = normalized_names.iter().filter(|(name, _)| name.len() >= 4 && format!(" {line} ").contains(&format!(" {name} "))).max_by_key(|(name, _)| name.len());
+        if let Some((_, name)) = matches {
+            found.insert(name.clone());
+            continue;
+        }
+        let words: Vec<_> = line.split_whitespace().filter(|word| !word.chars().all(|ch| ch.is_ascii_digit())).collect();
+        let best = normalized_names.iter().filter_map(|(name, english)| {
+            let count = name.split_whitespace().count();
+            let score = words.windows(count.max(1)).map(|part| edit_ratio(&part.join(" "), name)).fold(0.0, f64::max);
+            (score >= 0.8).then_some((score, english))
+        }).max_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, english)) = best {
+            found.insert(english.clone());
+        }
+    }
+    found
+}
+
+fn exfil_read(app: &App, request: &Exfil) -> Result<BTreeSet<String>, String> {
+    let image = image::open(&request.path).map_err(|error| error.to_string())?.into_rgb8();
+    if !request.hinted && !dact_native::ocr::has_exfil_banner(&image) {
+        return Ok(BTreeSet::new());
+    }
+    let regions = app.lookup.read_exfil(&image, &app.assets)?;
+    let mut items: Vec<_> = regions.into_iter().filter(|region| region.confidence > 0.2).map(|region| {
+        let min_y = region.bounds.iter().map(|point| point[1]).min().unwrap_or_default();
+        let max_y = region.bounds.iter().map(|point| point[1]).max().unwrap_or_default();
+        let min_x = region.bounds.iter().map(|point| point[0]).min().unwrap_or_default();
+        ((min_y + max_y) as f64 / 2.0, min_x, max_y - min_y, region.text)
+    }).collect();
+    let mut heights: Vec<_> = items.iter().map(|row| row.2).collect();
+    heights.sort_unstable();
+    let tol = heights.get(heights.len() / 2).copied().unwrap_or(16) as f64 * 0.5;
+    items.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut lines: Vec<(f64, Vec<(u32, String)>)> = Vec::new();
+    for (y, x, _, text) in items {
+        if let Some((_, line)) = lines.last_mut().filter(|(at, _)| (y - *at).abs() <= tol) {
+            line.push((x, text));
+        } else {
+            lines.push((y, vec![(x, text)]));
+        }
+    }
+    let lines: Vec<_> = lines.into_iter().map(|(_, mut line)| { line.sort_by_key(|row| row.0); line.into_iter().map(|(_, text)| text).collect::<Vec<_>>().join(" ") }).collect();
+    let data = MapData::load(&app.documents, &request.lang);
+    let candidates: Vec<_> = map_by_slug(data.maps(), &request.slug).into_iter().flat_map(|(_, map)| rows(&map["extracts"])).flat_map(|row| {
+        let english = loc(&data.english, &Value::Null, &row["name"]).unwrap_or_default();
+        let local = loc(&data.local, &data.english, &row["name"]).unwrap_or(english);
+        [(english.to_owned(), english.to_owned()), (local.to_owned(), english.to_owned())]
+    }).collect();
+    Ok(match_exits(&lines, &candidates))
+}
+
+fn queue_exfil(app: &App, request: Exfil) {
+    let mut radar = app.radar.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if radar.exfil_seen.contains(&request.path) || radar.exfil_queue.len() >= 20 {
+        return;
+    }
+    radar.exfil_seen.insert(request.path.clone());
+    radar.exfil_queue.push_back(request);
+    if radar.exfil_busy {
+        return;
+    }
+    radar.exfil_busy = true;
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        let request = {
+            let mut radar = app.radar.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            match radar.exfil_queue.pop_back() {
+                Some(request) => request,
+                None => {
+                    radar.exfil_busy = false;
+                    return;
+                }
+            }
+        };
+        match exfil_read(&app, &request) {
+            Ok(names) if names.len() >= 2 => {
+                let mut radar = app.radar.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                match &mut radar.exits {
+                    Some((slug, raid, previous)) if slug == &request.slug && *raid == request.raid => previous.extend(names),
+                    _ => radar.exits = Some((request.slug, request.raid, names)),
+                }
+            }
+            Err(error) => {
+                eprintln!("[radar] exfil OCR: {error}");
+                app.radar.lock().unwrap_or_else(std::sync::PoisonError::into_inner).exfil_seen.remove(&request.path);
+            }
+            _ => {},
+        }
+    });
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct RadarQuery {
+    lang: String,
+    game_mode: String,
+    map: Option<String>,
+    full: bool,
+    story: Option<String>,
+    glang: Option<String>,
+    oat: Option<f64>,
+}
+
+fn story_targets(app: &App, chapter: &str, slug: &str, folders: &[PathBuf], local: &Value, lang: &str, player: (Point, Option<f64>)) -> (Vec<Value>, Vec<String>) {
+    let (automatic, stale) = if chapter == "auto" { app.story.lock().unwrap_or_else(std::sync::PoisonError::into_inner).automatic(folders) } else { (BTreeMap::new(), BTreeSet::new()) };
+    let mut output: BTreeMap<(String, i64, i64), Value> = BTreeMap::new();
+    for mark in rows(&crate::story::DOCUMENT["marks"]) {
+        let Some(chapter_id) = mark["chapter"].as_str() else {
+            continue;
+        };
+        if chapter == "auto" && !automatic.get(chapter_id).is_some_and(|quests| quests.iter().any(|id| mark["quest"] == *id)) || chapter != "auto" && chapter != "all" && chapter != chapter_id {
+            continue;
+        }
+        let info = rows(&crate::story::DOCUMENT["chapters"]).find(|row| row["id"] == chapter_id).unwrap_or(&Value::Null);
+        let name_key = format!("{} name", info["questId"].as_str().unwrap_or_default());
+        let name = local[&name_key].as_str().or_else(|| maps::STORY_LOC[lang][&name_key].as_str()).or_else(|| info["name"].as_str()).unwrap_or(chapter_id);
+        let desc = mark["id"].as_str().and_then(|id| local[id].as_str().or_else(|| maps::STORY_LOC[lang][id].as_str())).or_else(|| mark["en"].as_str()).unwrap_or_default();
+        for point in rows(&mark["points"]).filter(|point| point["map"] == maps::base(slug)) {
+            let points: Vec<_> = rows(&point["pts"]).filter_map(|point| Some((point[0].as_f64()?, point[1].as_f64()?))).collect();
+            if points.is_empty() {
+                continue;
+            }
+            let x = points.iter().map(|point| point.0).sum::<f64>() / points.len() as f64;
+            let z = points.iter().map(|point| point.1).sum::<f64>() / points.len() as f64;
+            let key = (chapter_id.to_owned(), x.round() as i64, z.round() as i64);
+            if let Some(row) = output.get_mut(&key) {
+                let previous = row["objective"].as_str().unwrap_or_default();
+                if !desc.is_empty() && !previous.contains(desc) {
+                    row["objective"] = json!(format!("{previous} / {desc}"));
+                }
+            } else {
+                let mut row = maps::target("quest", name, [x, player.0[1], z], player.0, player.1);
+                row["objective"] = json!(desc);
+                row["optional"] = json!(false);
+                row["task"] = mark["id"].clone();
+                row["story"] = json!(chapter_id);
+                row["stale"] = json!(chapter == "auto" && stale.contains(chapter_id));
+                output.insert(key, row);
+            }
+        }
+    }
+    (output.into_values().collect(), automatic.into_keys().collect())
+}
+
+fn state(app: &App, query: RadarQuery) -> Value {
+    let lang = language(if query.lang.is_empty() { "ru" } else { &query.lang });
+    let settings = app.radar_settings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let info = settings.folder_info();
+    let folder = info["folder"].as_str().map(PathBuf::from);
+    let mut shot = {
+        let mut radar = app.radar.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let shot = radar.shot(folder.as_deref());
+        if let Some((folder, shot)) = folder.as_ref().zip(shot.as_ref()) {
+            let key = (folder.clone(), shot.name.clone());
+            if settings.prune_keep.is_some() && radar.last_pruned.as_ref() != Some(&key) {
+                radar.last_pruned = Some(key);
+                settings.prune(folder);
+            }
+        }
+        shot
+    };
+    let now = chrono::Utc::now().timestamp();
+    let shot_value = |shot: &Screenshot| json!({"id": shot.name, "ts": shot.ts, "age": maps::round(now as f64 - shot.ts), "x": shot.pose.x, "y": shot.pose.y, "z": shot.pose.z, "heading": shot.pose.heading()});
+    let mut result = json!({"folder": info["folder"], "folder_source": info["source"], "shot": shot.as_ref().map(shot_value), "map": null, "map_source": null, "preset": null, "targets": [], "maps": [], "auto_shot": app.auto_shot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).status()});
+    let install = app.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).effective_install();
+    let folders = install.as_deref().map(dact_native::game_paths::list_log_folders).unwrap_or_default();
+    let (timeline, latest) = {
+        let mut logs = app.raid_logs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        (logs.timeline(&folders[folders.len().saturating_sub(3)..], true), logs.timeline(&folders[folders.len().saturating_sub(1)..], false))
+    };
+    if !folders.is_empty() {
+        result["raid"] = json!(app.radar.lock().unwrap_or_else(std::sync::PoisonError::into_inner).game_alive.apply(latest.state(), now));
+    }
+    let load = timeline.loading_after(shot.as_ref().map(|shot| shot.ts), now);
+    if let Some(load) = load {
+        result["loading"] = json!({"map": load.map.map(event_base), "ts": load.ts});
+    }
+    let mut slug = query.map.as_deref().filter(|map| !map.is_empty()).map(event_base);
+    let mut source = slug.map(|_| "manual");
+    let mut raid = None;
+    let pre_raid = slug.is_none() && load.is_some();
+    if pre_raid {
+        let load = load.unwrap();
+        slug = load.map.map(event_base);
+        raid = Some(load.ts);
+        source = Some("log");
+        result["pre_raid"] = json!(true);
+        result["preset"] = json!(load.preset);
+        result["shot"] = Value::Null;
+        shot = None;
+    } else if slug.is_none() {
+        if let Some(load) = shot.as_ref().and_then(|shot| timeline.map_at(shot.ts, &BTreeMap::new())) {
+            slug = load.map.map(event_base);
+            raid = Some(load.ts);
+            source = Some("log");
+            result["preset"] = json!(load.preset);
+        }
+    }
+    if let Some(raid) = raid {
+        result["raid_ts"] = json!(raid);
+        if let Some(started) = latest.raid_started_at(Some(raid)) {
+            result["raid_started_ts"] = json!(started);
+        }
+    }
+    if let Some(side) = timeline.side_at(shot.as_ref().map_or(now, |shot| shot.ts as i64), raid) {
+        result["raid_side"] = json!(side);
+    }
+    if let Some((folder, shot, slug)) = folder.as_ref().zip(shot.as_ref()).zip(slug).map(|((folder, shot), slug)| (folder, shot, slug)) {
+        let hinted = query.oat.is_some_and(|oat| (-1.0..=15.0).contains(&(shot.ts - oat)));
+        queue_exfil(app, Exfil { path: folder.join(&shot.name), slug: slug.to_owned(), raid, lang: language(query.glang.as_deref().unwrap_or(lang)).to_owned(), hinted });
+        if let Some(exits) = app.radar.lock().unwrap_or_else(std::sync::PoisonError::into_inner).my_exits(slug, raid) {
+            result["my_exits"] = json!(exits);
+            if result["raid_side"].is_null() {
+                let mut pmc = 0;
+                let mut scav = 0;
+                for name in exits {
+                    match maps::extract_faction(slug, &name).1 {
+                        Some("pmc") => pmc += 1,
+                        Some("scav") => scav += 1,
+                        _ => {},
+                    }
+                }
+                if pmc >= 2 && pmc >= 3 * scav || scav >= 2 && scav >= 3 * pmc {
+                    result["raid_side"] = json!(if pmc > scav { "pmc" } else { "scav" });
+                    result["raid_side_source"] = json!("exits");
+                }
+            }
+        }
+    }
+    let log_mode = folders.last().and_then(|folder| app.radar.lock().unwrap_or_else(std::sync::PoisonError::into_inner).live_mode(folder));
+    let game_mode = log_mode.map(|mode| match mode { Mode::Pve => "pve", Mode::Season => "pvp-season", _ => "regular" }).unwrap_or_else(|| mode(&query.game_mode));
+    result["setting_mode"] = json!(mode(&query.game_mode));
+    result["quest_mode"] = json!(game_mode);
+    result["quest_mode_source"] = json!(if log_mode.is_some() { "log" } else { "setting" });
+    if !(query.full || query.map.is_some() || shot.as_ref().is_some_and(|shot| now as f64 - shot.ts < 900.0)) {
+        result["light"] = json!(true);
+        return result;
+    }
+    let data = MapData::load(&app.documents, lang);
+    result["maps"] = json!(data.list());
+    let task_loc = app.documents.task_locale(game_mode, lang);
+    let mut chapters: Vec<_> = rows(&crate::story::DOCUMENT["chapters"]).collect();
+    chapters.sort_by_key(|chapter| chapter["order"].as_u64().unwrap_or_default());
+    result["story_chapters"] = json!(chapters.into_iter().map(|chapter| { let key = format!("{} name", chapter["questId"].as_str().unwrap_or_default()); json!({"id": chapter["id"], "name": task_loc[&key].as_str().or_else(|| maps::STORY_LOC[lang][&key].as_str()).or_else(|| chapter["name"].as_str())}) }).collect::<Vec<_>>());
+    let Some(slug) = slug else {
+        return result;
+    };
+    let rot = crate::map_image::meta(slug).and_then(|meta| meta["rot"].as_f64()).unwrap_or_default();
+    result["map"] = json!({"id": slug, "name": map_by_slug(data.maps(), slug).map(|(_, map)| data.map_name(map)).unwrap_or(slug), "rot": rot});
+    result["map_source"] = json!(source);
+    let (origin, heading) = shot.as_ref().map(|shot| ([shot.pose.x, shot.pose.y, shot.pose.z], shot.pose.heading())).unwrap_or(([0.0; 3], None));
+    let active_mode = Mode::request(game_mode);
+    let statuses = app.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).all_status(active_mode);
+    let manual = app.progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner).manual(active_mode);
+    let resolved: BTreeSet<_> = manual.iter().filter(|id| statuses.get(*id).is_some_and(|status| matches!(status.as_str(), "completed" | "failed"))).cloned().collect();
+    let live: BTreeSet<_> = manual.difference(&resolved).cloned().collect();
+    let active: BTreeSet<String> = statuses.iter().filter(|(_, status)| *status == "started").map(|(id, _)| id.clone()).chain(live.iter().cloned()).collect();
+    if !resolved.is_empty() {
+        result["manual_resolved"] = json!({active_mode.key(): resolved});
+    }
+    if !live.is_empty() {
+        result["manual_started"] = json!(live);
+    }
+    result["active_quests"] = json!(active.len());
+    let mut targets = maps::exits(&data, slug, origin, heading);
+    if !active.is_empty() {
+        let tasks = maps::tasks(&app.documents.mode(game_mode, "tasks"));
+        let names = maps::key_names(&app.documents, game_mode, lang, &tasks);
+        targets.extend(maps::quest_targets(&data, slug, maps::QuestTargets { tasks: &tasks, locale: (&task_loc, &app.documents.mode(game_mode, "tasks_en")), active: &active, key_names: &names }, (origin, heading)));
+    } else {
+        let tracker = app.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let other: BTreeMap<_, _> = [Mode::Pvp, Mode::Pve, Mode::Season].into_iter().filter(|mode| *mode != active_mode).map(|mode| (mode.key(), tracker.all_status(mode).values().filter(|status| *status == "started").count())).filter(|(_, count)| *count != 0).collect();
+        result["active_quests_other"] = json!(other);
+    }
+    if let Some(chapter) = query.story.as_deref().filter(|chapter| !chapter.is_empty()) {
+        let (story, automatic) = story_targets(app, chapter, slug, &folders, &task_loc, lang, (origin, heading));
+        targets.extend(story);
+        result["story_site_hidden"] = json!(0);
+        if chapter == "auto" {
+            result["story_auto"] = json!(automatic);
+        }
+    }
+    if shot.is_none() {
+        for target in &mut targets {
+            for key in ["dist", "rel", "dy"] {
+                target[key] = Value::Null;
+            }
+        }
+        targets.sort_by(|a, b| (a["kind"] != "quest").cmp(&(b["kind"] != "quest")).then(a["name"].as_str().cmp(&b["name"].as_str())));
+    } else {
+        targets.sort_by(|a, b| a["dist"].as_f64().unwrap_or_default().total_cmp(&b["dist"].as_f64().unwrap_or_default()));
+    }
+    result["targets"] = json!(targets);
+    result
+}
+
+pub async fn get(State(app): State<App>, headers: HeaderMap, Query(query): Query<RadarQuery>) -> Json<Value> {
+    blocking(move || {
+        let mut result = state(&app, query);
+        if let Some(counts) = app.take_site_counts(&headers) {
+            result["site"] = counts;
+        }
+        result
+    }).await
+}
+
+#[derive(Deserialize)]
+pub struct KeysQuery {
+    item_id: String,
+    #[serde(default = "super::default_lang")]
+    lang: String,
+    #[serde(default = "super::default_mode")]
+    game_mode: String,
+}
+
+pub async fn locks(State(app): State<App>, Query(query): Query<KeysQuery>) -> Json<Value> {
+    blocking(move || {
+        let radar = state(&app, RadarQuery { lang: query.lang.clone(), game_mode: query.game_mode.clone(), ..RadarQuery::default() });
+        let mut locks = Vec::new();
+        if let Some(slug) = radar["map"]["id"].as_str() {
+            if let Some(features) = app.map_features.get(&app.documents, slug, language(&query.lang), &query.game_mode) {
+                for lock in rows(&features["locks"]).filter(|lock| lock["key"] == query.item_id) {
+                    let mut row = json!({"p": lock["p"], "type": lock["type"], "dist": null, "rel": null, "dy": null});
+                    if let Some((origin, target)) = maps::point(&radar["shot"]).zip(array_point(&lock["p"])) {
+                        let (dist, rel, dy) = maps::relative(origin, target, radar["shot"]["heading"].as_f64());
+                        row["dist"] = json!(dist);
+                        row["rel"] = json!(rel);
+                        row["dy"] = json!(dy);
+                    }
+                    locks.push(row);
+                }
+            }
+        }
+        locks.sort_by(|a, b| a["dist"].as_f64().unwrap_or(f64::MAX).total_cmp(&b["dist"].as_f64().unwrap_or(f64::MAX)));
+        json!({"map": radar["map"], "locks": locks})
+    }).await
+}
+
+#[derive(Deserialize)]
+pub struct CandidatesQuery {
+    #[serde(default)]
+    map: String,
+    #[serde(default = "super::default_lang")]
+    lang: String,
+    #[serde(default = "super::default_mode")]
+    game_mode: String,
+}
+
+pub async fn candidates(State(app): State<App>, Query(query): Query<CandidatesQuery>) -> Json<Value> {
+    blocking(move || {
+        if query.map.is_empty() {
+            return json!({"quests": []});
+        }
+        let mode = mode(&query.game_mode);
+        let lang = language(&query.lang);
+        let status = app.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).all_status(Mode::request(mode));
+        let manual = app.progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner).manual(Mode::request(mode));
+        let data = MapData::load(&app.documents, lang);
+        let tasks = maps::tasks(&app.documents.mode(mode, "tasks"));
+        let active = tasks.keys().filter(|id| !status.get(*id).is_some_and(|value| matches!(value.as_str(), "completed" | "failed"))).cloned().collect();
+        let targets = maps::quest_targets(&data, event_base(&query.map), maps::QuestTargets { tasks: &tasks, locale: (&app.documents.task_locale(mode, lang), &app.documents.mode(mode, "tasks_en")), active: &active, key_names: &BTreeMap::new() }, ([0.0; 3], None));
+        let mut quests: Vec<_> = targets.into_iter().filter_map(|row| { let id = row["task"].as_str()?; Some((id.to_owned(), json!({"id": id, "name": row["name"], "started": status.get(id).is_some_and(|value| value == "started"), "manual": manual.contains(id)}))) }).collect::<BTreeMap<_, _>>().into_values().collect();
+        quests.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        json!({"quests": quests})
+    }).await
+}

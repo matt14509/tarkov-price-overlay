@@ -1,6 +1,6 @@
 # 데이터 출처 표 (기능별)
 
-2026-11-06 기준. 앱(Tauri 셸 + React + Python 사이드카)과 웹 가이드(생성기·결과물은 11-06부터 별도 저장소)가 **무엇을 어디서 언제 가져오는지**, 실패하면 무엇으로 버티는지, 라이선스 조건이 무엇인지 한 곳에 모은다. 출처를 바꾸거나 기능을 추가하면 이 표부터 고친다.
+2026-11-06 기준. 앱(Tauri 셸 + Web UI + Rust 사이드카)과 웹 가이드(생성기·결과물은 11-06부터 별도 저장소)가 **무엇을 어디서 언제 가져오는지**, 실패하면 무엇으로 버티는지, 라이선스 조건이 무엇인지 한 곳에 모은다. 출처를 바꾸거나 기능을 추가하면 이 표부터 고친다.
 
 라이선스 약칭: **NC** = CC BY-NC-SA(비영리·출처 표시·동일 조건) · **자체** = 이 저장소에서 직접 만든 데이터.
 
@@ -10,24 +10,24 @@
 
 | 기능 | 출처 | 언제 | 실패하면 | 조건 | 근거 |
 |---|---|---|---|---|---|
-| 시세 카드(플리·24h·48h·크기·무게) | json.tarkov.dev `{mode}/items`·`items_{lang}` (mode = regular·pve·pvp-season) | 시작 직후 + 10분마다 ko·en·ru × 3모드, 못 찾으면 즉시 재갱신(5분 간격) | GitHub 미러(`data-mirror` 릴리즈, 매일) → GraphQL → 디스크 스냅샷(`%LOCALAPPDATA%\TarkovPriceOverlay\catalog`, 7일) | tarkov.dev 무료 공개(데이터 약관 없음) | `python-core/tarkov_api.py`, `tarkov_json_fallback.py` |
+| 시세 카드(플리·24h·48h·크기·무게) | json.tarkov.dev `{mode}/items`·`items_{lang}` (mode = regular·pve·pvp-season) | 시작 직후 + 10분마다 ko·en·ru × 3모드, 못 찾으면 즉시 재갱신(5분 간격) | GitHub 미러(`data-mirror` 릴리즈, 매일) → GraphQL → 디스크 스냅샷(`%LOCALAPPDATA%\TarkovPriceOverlay\catalog`, 7일) | tarkov.dev 무료 공개(데이터 약관 없음) | `native-core/src/server/catalog.rs`, `upstream.rs` |
 | 첫 실행 직후 조회(카탈로그 없음) | 위와 같은 json 카탈로그를 그 자리에서 채움 | 조회 때 | GraphQL 단건 조회(마지막 예비) | 〃 | `tarkov_api._cold_warm` (11-06) |
 | 상인 판매·구매가 | json `{mode}/traders`·`traders_{lang}` | 카탈로그와 같이 | 카탈로그와 같음 | 〃 | `tarkov_json_fallback.py` |
 | 플리 수수료·판매 조언 | json items 의 `fleaMarket` 계수 + tarkov-api 공식을 옮김 | 〃 | 값 없으면 표시 안 함 | 공식 = GPL-3.0 코드 참고 | `src/sellAdvice.ts` |
 | 퀘스트 필요 표시 | json `{mode}/tasks`·`tasks_{lang}` + `data/quest_ko.json` | 〃 | 그 패널만 빈 값 | tarkov.dev / 자체 번역 | `tarkov_json_fallback.py`, `quest_ko.py` |
-| 퀘스트 진행(완료·진행 중) | 게임 로그 `Logs/log_*/*push-notifications*`·`application*`·`backend*` | 2.5초마다 로그 파일만 읽음 | — | 이 PC 로그(메모리 안 읽음) | `quest_tracker.py` |
-| 스토리 진행 추정 | 게임 `output_*.log` 경고 줄 | 런타임 | — | 〃 | `story_progress.py` |
+| 퀘스트 진행(완료·진행 중) | 게임 로그 `Logs/log_*/*push-notifications*`·`application*`·`backend*` | 2.5초마다 로그 파일만 읽음 | — | 이 PC 로그(메모리 안 읽음) | `native-core/src/quest_tracker.rs` |
+| 스토리 진행 추정 | 게임 `output_*.log` 경고 줄 | 런타임 | — | 〃 | `native-core/src/server/story.rs` |
 | 바터·제작 | json `{mode}/barters`·`{mode}/crafts` | 카탈로그와 같이 | 그 패널만 빈 값 | tarkov.dev | `tarkov_json_fallback.py` |
 | 은신처(재료 표시·시설 목록) | json `{mode}/hideout`·`hideout_{lang}` | 카탈로그와 같이 · 캐시 빔이면 즉시 | GraphQL(마지막 예비) → 빈 값 | 〃 | `tarkov_json_fallback.fetch_hideout_index` (11-06) |
 | 탄약표 | json items(구경·관통·피해) | 첫 요청 | GraphQL → 빈 표 | 〃 | `tarkov_api.py` `_ammo` |
 | 아이템 아이콘 | assets.tarkov.dev `gridImageLink` **핫링크** | 카드 그릴 때 | 아이콘 없이 표시 | 게임 이미지(BSG 저작물) | `src/App.tsx` |
 | 위키 링크 버튼 | tarkov.dev `wikiLink` | — | — | 링크만 | `tarkov_api.py` |
-| 앱 사전: 퀘스트·아이템·열쇠 | json `tasks`·`items`·`maps`·`traders` 및 로케일, 앱 별칭표와 로컬 퀘스트 상태 | 사전을 열 때 앱의 데이터 캐시 활용 | 좌표나 설명이 부족한 항목은 위키 링크 제공 | tarkov.dev 데이터, Tarkov Wiki는 외부 링크 | `python-core/reference.py`, `web-ui/src/reference.rs` |
+| 앱 사전: 퀘스트·아이템·열쇠 | json `tasks`·`items`·`maps`·`traders` 및 로케일, 앱 별칭표와 로컬 퀘스트 상태 | 사전을 열 때 앱의 데이터 캐시 활용 | 좌표나 설명이 부족한 항목은 위키 링크 제공 | tarkov.dev 데이터, Tarkov Wiki는 외부 링크 | `native-core/src/server/reference.rs`, `web-ui/src/reference.rs` |
 | 별칭표 | `data/item_alias.json` | 번들 | 빈 표 | 자체 | |
-| 거래 불가 아이템 쓰임새 | `data/item_usage.json` — **공식 위키를 보고 요약** | 번들 | 빈 표 | **NC** | `item_usage.py` |
-| 건스미스 | `tarkov.aquapado.com/guide/gunsmith.json`(가이드 산출물, `ex` = 위키 예시 조립) | 시작, 하루 캐시 | 오래된 캐시 | `ex` 는 **NC** | `gunsmith.py` |
-| 가이드에서 보기 | `tarkov.aquapado.com/guide/item-pages.json` | 시작, 하루 캐시 | 캐시 → 위키 링크 | 자체 | `guide_index.py` |
-| 글자 인식(OCR) | 번들 EasyOCR 모델(craft_mlt_25k, korean_g2, english_g2, cyrillic_g2) | 빌드 때 포함 | — | EasyOCR Apache-2.0(모델 라이선스 표기는 저장소에 없음 — 확인 필요) | `ocr.py`, `tarkov-server.spec` |
+| 거래 불가 아이템 쓰임새 | `data/item_usage.json` — **공식 위키를 보고 요약** | 번들 | 빈 표 | **NC** | `native-core/src/server/guide.rs` |
+| 건스미스 | `tarkov.aquapado.com/guide/gunsmith.json`(가이드 산출물, `ex` = 위키 예시 조립) | 시작, 하루 캐시 | 오래된 캐시 | `ex` 는 **NC** | `native-core/src/server/guide.rs` |
+| 가이드에서 보기 | `tarkov.aquapado.com/guide/item-pages.json` | 시작, 하루 캐시 | 캐시 → 위키 링크 | 자체 | `native-core/src/server/guide.rs` |
+| 글자 인식(OCR) | 번들 PP-OCRv5 검출·슬라브어 인식 모델 | 빌드 때 포함 | — | PaddleOCR Apache-2.0 · ONNX Runtime MIT | `native-core/src/ocr.rs`, `scripts/prepare-native.ps1` |
 | 지도: 내 위치·방향 | 게임 스크린샷 파일명의 좌표·쿼터니언 | 스크린샷 때 | — | 이 PC 파일 | `radar.py` |
 | 지도: 현재 맵 | 게임 application 로그 `scene preset path` (표는 eft-where-am-i MIT 참고) | 런타임 | 이름 단어로 추측 | MIT 참고 | `radar.py` |
 | 지도: 탈출구·트랜짓·위험·자물쇠·상자·스폰·보스 좌표 | json `regular/maps`·`maps_{lang}` | 6시간 메모리 캐시 | GitHub 미러 → 문서 없음 | tarkov.dev | `radar.py` |
@@ -65,9 +65,6 @@
 ## 3. 표기·정리 필요 (11-06 조사에서 나온 것)
 
 - ~~앱 화면·`README.md` 에 위키 출처·CC BY-NC-SA 표기가 없다~~ → 1.3.1 에 표기, 11-13 출처 정리(tarkov.dev 데이터 라이선스 없음·타일·MIT 고지 파일·상표 고지)로 마무리. 위키 유래 3종(탈출구 표·조건 문구·보스 근거)을 우리 자료로 바꾸는 일은 1.3.3(사이트와 같이).
-- `radar.py`·`src/RadarMap.tsx` 머리 주석의 "SVG 는 쓰지 않는다"는 옛 내용 — 10-27부터 SVG 를 쓴다.
-- `README.md`·`CLAUDE.md`·`python-core/README.md` 의 "tarkov.dev GraphQL API 호출" 설명은 옛 내용 — 1순위는 json.tarkov.dev.
-- EasyOCR 모델 파일의 라이선스 표기가 저장소에 없다.
-- `data/story_marks.json` 을 만든 스크립트가 저장소에 없다.
+- `src/RadarMap.tsx` 머리 주석의 "SVG 는 쓰지 않는다"는 옛 내용 — 10-27부터 SVG 를 쓴다.
 
 자가 수급(외부 의존 줄이기) 계획은 [data-independence-plan.md](data-independence-plan.md).

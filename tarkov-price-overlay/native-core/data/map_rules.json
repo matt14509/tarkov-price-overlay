@@ -1,0 +1,1927 @@
+{
+  "radar": {
+    "MAP_BASE": {
+      "night-factory": "factory",
+      "infected-factory": "factory",
+      "ground-zero-21": "ground-zero",
+      "the-lab-dark": "the-lab",
+      "infected-lab": "the-lab"
+    },
+    "EVENT_MAPS": {
+      "infected-factory": "factory",
+      "infected-lab": "the-lab"
+    },
+    "MAP_LIST_HIDE": [
+      "ground-zero-21",
+      "night-factory",
+      "the-lab-dark"
+    ],
+    "TASK_KEY_FIX": {
+      "5979eee086f774311955e614": {
+        "old": "5913611c86f77479e0084092",
+        "obj": {
+          "5979ef7986f77431307dc514": {
+            "keys": [
+              [
+                "593aa4be86f77457f56379f8"
+              ]
+            ]
+          }
+        }
+      },
+      "5b478eca86f7744642012254": {
+        "old": "5a0dc95c86f77452440fc675",
+        "obj": {
+          "5b478f6886f774464201225a": {
+            "keys": [],
+            "maps": [
+              "55f2d3fd4bdc2d5f408b4567",
+              "59fc81d786f774390775787e"
+            ]
+          }
+        }
+      },
+      "5979f9ba86f7740f6c3fe9f2": {
+        "old": "5780cfa52459777dfb276eb1",
+        "obj": {
+          "5979fc2686f77426d702a0f2": {
+            "keys": []
+          }
+        }
+      },
+      "66058ccf06ef1d50a60c1f48": {
+        "obj": {
+          "6658eb28849643547f210708": {
+            "keys": [
+              [
+                "664d4b0103ef2c61246afb56"
+              ]
+            ]
+          },
+          "664fd7aba8d870609d099fed": {
+            "keys": [
+              [
+                "664d4b0103ef2c61246afb56"
+              ]
+            ]
+          }
+        }
+      },
+      "639dbaf17c898a131e1cffff": {
+        "obj": {
+          "6a5a9710671cbfe928bbfde2": {
+            "keys": [
+              [
+                "63a39fc0af870e651d58e6ae"
+              ]
+            ]
+          }
+        }
+      },
+      "639670029113f06a7c3b2377": {
+        "obj": {
+          "639ae49a5e3c9b787264d675": {
+            "keys": [
+              [
+                "5c1e2a1e86f77431ea0ea84c"
+              ]
+            ]
+          }
+        }
+      },
+      "669fa3a3ad7f1eac2607ed48": {
+        "obj": {
+          "6a6070549ba7daf0a3ca7ae9": {
+            "keys": [
+              [
+                "5efde6b4f5448336730dbd61"
+              ]
+            ]
+          }
+        }
+      },
+      "67a096577e86e067eb045733": {
+        "obj": {
+          "67dbdd4d6a2e4b8e002b647d": {
+            "keys": [
+              [
+                "679b9716597ba2ed120c3d3f"
+              ]
+            ]
+          }
+        }
+      },
+      "67a0970744893b9f3f0d9b68": {
+        "obj": {
+          "67dbe0f532ff08bfa13237a8": {
+            "keys": [
+              [
+                "679b9716597ba2ed120c3d3f"
+              ],
+              [
+                "679b9819a2f2dd4da9023512"
+              ]
+            ]
+          }
+        }
+      },
+      "657315e4a6af4ab4b50f3459": {
+        "obj": {
+          "6575a64d3fc09bdfb38b713d": {
+            "keys": [
+              [
+                "658199aa38c79576a2569e13"
+              ]
+            ]
+          },
+          "65817fbbb454159976c91917": {
+            "keys": [
+              [
+                "658199aa38c79576a2569e13"
+              ]
+            ]
+          }
+        }
+      }
+    },
+    "ZONE_SPOT_FIX": {
+      "prapor_025_area_2": [
+        {
+          "old": [
+            -144.25,
+            6.19
+          ],
+          "spots": [
+            [
+              -129.4,
+              -9.98,
+              4.0
+            ],
+            [
+              -159.3,
+              -9.98,
+              8.2
+            ]
+          ]
+        }
+      ],
+      "prapor_025_area_3": [
+        {
+          "old": [
+            -149.41,
+            50.0
+          ],
+          "spots": [
+            [
+              -147.0,
+              -8.85,
+              67.3
+            ],
+            [
+              -153.9,
+              -8.9,
+              33.7
+            ]
+          ]
+        }
+      ],
+      "prapor_025_area_4": [
+        {
+          "old": [
+            -107.01,
+            77.49
+          ],
+          "spots": [
+            [
+              -123.4,
+              -9.39,
+              80.9
+            ],
+            [
+              -91.0,
+              -9.39,
+              73.3
+            ]
+          ]
+        }
+      ],
+      "prapor_check_reconnaissance": [
+        {
+          "old": [
+            -63.62,
+            -673.22
+          ],
+          "spots": [
+            [
+              -104.0,
+              15.4,
+              -737.0
+            ],
+            [
+              -181.0,
+              15.4,
+              -658.0
+            ],
+            [
+              38.9,
+              15.2,
+              -648.8
+            ]
+          ]
+        }
+      ],
+      "Final_flare_btr": [
+        {
+          "old": [
+            148.91,
+            -154.7
+          ],
+          "spots": [
+            [
+              130.6,
+              1.7,
+              -147.2
+            ]
+          ]
+        }
+      ],
+      "place_peacemaker_010_2": [
+        {
+          "old": [
+            235.56,
+            442.02
+          ],
+          "spots": [
+            [
+              232.9,
+              -62.8,
+              433.4
+            ]
+          ]
+        }
+      ],
+      "shorl_exit_ne": [
+        {
+          "old": [
+            462.9,
+            -415.8
+          ],
+          "spots": [
+            [
+              462.9,
+              19.7,
+              -415.8
+            ]
+          ]
+        }
+      ],
+      "quest_ak-50_01_mech_place_01": [
+        {
+          "old": [
+            45.47,
+            -117.47
+          ],
+          "spots": [
+            [
+              45.5,
+              -3.6,
+              -117.5
+            ]
+          ]
+        }
+      ],
+      "jaegar_collection_point_rezerve_base_flare": [
+        {
+          "old": [
+            89.29,
+            -124.45
+          ],
+          "spots": [
+            [
+              89.3,
+              -5.2,
+              -124.5
+            ]
+          ]
+        }
+      ],
+      "event_labyrinth_02_mech_place_04": [
+        {
+          "old": [
+            207.54,
+            360.17
+          ],
+          "spots": [
+            [
+              207.5,
+              0.3,
+              360.2
+            ]
+          ]
+        }
+      ],
+      "jaegar_collection_point_rezerve_base": [
+        {
+          "old": [
+            130.39,
+            -139.45
+          ],
+          "spots": [
+            [
+              130.4,
+              -5.3,
+              -139.4
+            ]
+          ]
+        }
+      ],
+      "event_labyrinth_02_mech_place_05": [
+        {
+          "old": [
+            -625.82,
+            482.17
+          ],
+          "spots": [
+            [
+              -625.8,
+              -58.1,
+              482.2
+            ]
+          ]
+        }
+      ],
+      "quest_zone_last_flare": [
+        {
+          "old": [
+            9.69,
+            217.15
+          ],
+          "spots": [
+            [
+              9.7,
+              3.8,
+              217.2
+            ]
+          ]
+        }
+      ],
+      "quest_zone_c16_koll_2": [
+        {
+          "old": [
+            62.18,
+            272.84
+          ],
+          "spots": [
+            [
+              62.2,
+              4.1,
+              272.8
+            ]
+          ]
+        }
+      ],
+      "Killnewoil": [
+        {
+          "old": [
+            417.35,
+            35.85
+          ],
+          "spots": [
+            [
+              417.4,
+              2.5,
+              35.9
+            ]
+          ]
+        }
+      ],
+      "huntsman_020": [
+        {
+          "old": [
+            194.58,
+            116.43
+          ],
+          "spots": [
+            [
+              194.6,
+              0.7,
+              116.4
+            ]
+          ]
+        }
+      ],
+      "prapor_outposts": [
+        {
+          "old": [
+            202.68,
+            -126.77
+          ],
+          "spots": [
+            [
+              202.7,
+              3.3,
+              -126.8
+            ]
+          ]
+        },
+        {
+          "old": [
+            -198.8,
+            222.0
+          ],
+          "spots": [
+            [
+              -198.8,
+              -0.4,
+              222.0
+            ]
+          ]
+        }
+      ],
+      "place_merch_022_1": [
+        {
+          "old": [
+            -19.36,
+            -239.9
+          ],
+          "spots": [
+            [
+              -19.4,
+              28.5,
+              -239.9
+            ]
+          ]
+        }
+      ],
+      "place_merch_022_2": [
+        {
+          "old": [
+            -19.36,
+            129.34
+          ],
+          "spots": [
+            [
+              -19.4,
+              28.5,
+              129.3
+            ]
+          ]
+        }
+      ],
+      "place_merch_022_3": [
+        {
+          "old": [
+            -40.71,
+            -54.56
+          ],
+          "spots": [
+            [
+              -40.7,
+              28.5,
+              -54.6
+            ]
+          ]
+        }
+      ],
+      "q14_10_kill_ice": [
+        {
+          "old": [
+            438.79,
+            145.6
+          ],
+          "spots": [
+            [
+              438.8,
+              28.5,
+              145.6
+            ]
+          ]
+        },
+        {
+          "old": [
+            -591.8,
+            -117.7
+          ],
+          "spots": [
+            [
+              -591.8,
+              -32.5,
+              -117.7
+            ]
+          ]
+        }
+      ],
+      "jaegar_collection_point_lighthouse": [
+        {
+          "old": [
+            -39.47,
+            -863.11
+          ],
+          "spots": [
+            [
+              -39.5,
+              13.4,
+              -863.1
+            ]
+          ]
+        }
+      ],
+      "qlight_pr1_heli2_kill": [
+        {
+          "old": [
+            -51.17,
+            -573.21
+          ],
+          "spots": [
+            [
+              -51.2,
+              3.1,
+              -573.2
+            ]
+          ]
+        }
+      ],
+      "lijnik_storage_area_1": [
+        {
+          "old": [
+            74.39,
+            -107.05
+          ],
+          "spots": [
+            [
+              74.4,
+              -10.7,
+              -107.1
+            ]
+          ]
+        }
+      ],
+      "quest_zone_kill_stilo": [
+        {
+          "old": [
+            -97.2,
+            -10.7
+          ],
+          "spots": [
+            [
+              -97.2,
+              1.5,
+              -10.7
+            ]
+          ]
+        }
+      ],
+      "Sandbox_2_Kord_exploration": [
+        {
+          "old": [
+            56.6,
+            130.6
+          ],
+          "spots": [
+            [
+              56.6,
+              32.5,
+              130.6
+            ]
+          ]
+        }
+      ],
+      "baraholshik_dejurniy_area_2": [
+        {
+          "old": [
+            -164.96,
+            34.53
+          ],
+          "spots": [
+            [
+              -165.0,
+              1.0,
+              34.5
+            ]
+          ]
+        }
+      ]
+    },
+    "ITEM_Y_FIX": {
+      "675c37d2da4b531ba8daaadd": [
+        [
+          50.0,
+          -57.8,
+          5.9
+        ],
+        [
+          46.6,
+          -57.8,
+          5.9
+        ],
+        [
+          46.8,
+          -58.1,
+          5.9
+        ],
+        [
+          44.6,
+          -58.4,
+          5.9
+        ]
+      ],
+      "65817cabba2ba6ef71fc72ca": [
+        [
+          130.3,
+          23.7,
+          24.4
+        ],
+        [
+          119.7,
+          22.9,
+          24.4
+        ],
+        [
+          129.7,
+          25.2,
+          24.4
+        ],
+        [
+          128.2,
+          25.1,
+          24.4
+        ],
+        [
+          126.0,
+          26.2,
+          24.4
+        ]
+      ],
+      "617bf2a6f8e6c97ec70878b7": [
+        [
+          139.2,
+          -129.9,
+          4.7
+        ]
+      ],
+      "6091698a30bb620b3239874c": [
+        [
+          -59.0,
+          -36.2,
+          -2.6
+        ]
+      ],
+      "60ae12ffb809a474875907aa": [
+        [
+          -80.5,
+          -30.8,
+          -2.6
+        ]
+      ],
+      "638fd070202cd55bee01ca11": [
+        [
+          -177.1,
+          227.1,
+          5.5
+        ]
+      ]
+    },
+    "BOSS_SPOTS": {
+      "customs": {
+        "ZoneScavBase": {
+          "r": 170,
+          "at": [
+            [
+              202.7,
+              -126.8
+            ]
+          ],
+          "add": [
+            [
+              202.7,
+              -126.8
+            ]
+          ]
+        }
+      },
+      "woods": {
+        "ZoneWoodCutter": {
+          "r": 120,
+          "at": [
+            [
+              -6.2,
+              -75.5
+            ]
+          ]
+        },
+        "ZoneBrokenVill": {
+          "at": [
+            [
+              -88.7,
+              -717.6
+            ]
+          ]
+        }
+      },
+      "shoreline": {
+        "ZoneGreenHouses": {
+          "r": 120,
+          "at": [
+            [
+              98.1,
+              97.0
+            ]
+          ]
+        },
+        "ZoneMeteoStation": {
+          "r": 120,
+          "at": [
+            [
+              -483.8,
+              248.8
+            ]
+          ]
+        }
+      },
+      "reserve": {
+        "ZoneRailStrorage": {
+          "r": 130,
+          "at": [
+            [
+              130.4,
+              -139.4
+            ]
+          ]
+        },
+        "ZoneBarrack": {
+          "r": 40,
+          "at": [
+            [
+              45.5,
+              -117.5
+            ]
+          ],
+          "add": [
+            [
+              -167.4,
+              31.4
+            ],
+            [
+              -144.2,
+              6.2
+            ]
+          ]
+        }
+      },
+      "interchange": {
+        "ZoneCenterBot": {
+          "r": 80,
+          "at": [
+            [
+              -9.4,
+              -33.7
+            ]
+          ]
+        },
+        "ZoneIDEA": {
+          "r": 100,
+          "at": [
+            [
+              25.3,
+              -242.5
+            ]
+          ]
+        }
+      }
+    },
+    "LOOT_GROUPS": {
+      "weapon-box": "w",
+      "grenade-box": "w",
+      "wooden-ammo-box": "w",
+      "toolbox": "t",
+      "technical-supply-crate": "t",
+      "pc-block": "t",
+      "medbag": "m",
+      "medcase": "m",
+      "medical-supply-crate": "m",
+      "safe": "v",
+      "cash-register": "v",
+      "bank-safe": "v",
+      "bank-cash-register": "v",
+      "jacket": "j",
+      "plastic-suitcase": "s",
+      "drawer": "f",
+      "buried-barrel-cache": "c",
+      "ground-cache": "c",
+      "shturmans-stash": "c",
+      "duffle-bag": "b",
+      "wooden-crate": "b",
+      "ration-supply-crate": "b",
+      "dead-scav": "d",
+      "pmc-body": "d",
+      "civilian-body": "d",
+      "scav-body": "d",
+      "lab-technician-body": "d"
+    },
+    "_BP_DOC_FALLBACK": {
+      "6a317b9692cfdcddcb02a58e": [
+        "PMC personnel files",
+        "Личные данные ЧВК"
+      ],
+      "6a31807f17005505b70d5827": [
+        "Financial documents",
+        "Финансовая документация"
+      ],
+      "6a3181f178450ec91c0ea1aa": [
+        "Project documentation",
+        "Проектная документация"
+      ],
+      "6a31824878450ec91c0ea1ae": [
+        "Blueprints and technical documentation",
+        "Чертежи и тех. документация"
+      ],
+      "6a31828557705071410ca00e": [
+        "Test documentation",
+        "Тестовая документация"
+      ],
+      "6a3182b72fd891345e047eef": [
+        "User documentation",
+        "Пользовательская документация"
+      ],
+      "6a3182dc6cd8de21cf0a3a7d": [
+        "Medical documents",
+        "Медицинская документация"
+      ],
+      "6a31830dde69ceafd805afa0": [
+        "Technical documentation",
+        "Эксплуатационная документация"
+      ],
+      "6a3183258f113efdb7093622": [
+        "Classified documents",
+        "Секретные данные"
+      ]
+    },
+    "_RESERVE_TANK_BATTERY_SPOTS": [
+      [
+        81.9,
+        -5.7,
+        -29.2,
+        "Ремонтный бокс авторемонтного центра (Белый Конь)",
+        "Auto repair bay (White Knight)"
+      ],
+      [
+        -32.9,
+        -5.5,
+        14.0,
+        "Ремонтный бокс (Белый Ферзь, 1 эт.)",
+        "Repair garage bay (White Queen 1F)"
+      ],
+      [
+        67.2,
+        -11.2,
+        -146.6,
+        "Полка рядом с 4 прод. складами (бункер, север)",
+        "Open shelf near 4 food cages (bunker, north)"
+      ],
+      [
+        46.5,
+        -11.2,
+        -103.0,
+        "Полка рядом с 4 прод. складами (бункер, центр)",
+        "Open shelf near 4 food cages (bunker, center)"
+      ],
+      [
+        -266.1,
+        -9.7,
+        -73.6,
+        "Танк в СВ углу (рядом с Транзитом на Таможню)",
+        "NE corner tank bunker (near Transit to Customs)"
+      ],
+      [
+        -244.1,
+        -3.9,
+        -4.2,
+        "За «Тунгуской» (восток, Бункеры Е1)",
+        "Behind Tunguska (East, Bunkers E1)"
+      ],
+      [
+        -216.9,
+        -7.2,
+        38.8,
+        "Бункеры Е1 (восток, у Дыры в заборе у скал)",
+        "Bunkers E1 (East, near Hole in the Wall)"
+      ],
+      [
+        -100.6,
+        -4.3,
+        -154.2,
+        "Танк / БМП-1 (северная дорога)",
+        "Tank / BMP-1 (North road)"
+      ],
+      [
+        108.0,
+        -5.5,
+        64.5,
+        "Танк / БМП-3 (плац у гаража РБ-СТ)",
+        "Tank / BMP-3 (courtyard by RB-ST)"
+      ],
+      [
+        53.8,
+        -4.1,
+        122.0,
+        "Танк / БМП-4 (юг, у Забора у КПП)",
+        "Tank / BMP-4 (South, near Checkpoint Fence)"
+      ],
+      [
+        12.7,
+        -5.5,
+        -28.7,
+        "Техника / танк во дворе Чёрного Коня",
+        "Armored vehicle by Black Knight"
+      ],
+      [
+        143.0,
+        -10.0,
+        39.6,
+        "Танк в бункере (юго-запад, за ангаром)",
+        "SW tank bunker (behind garage)"
+      ],
+      [
+        179.8,
+        -5.1,
+        21.2,
+        "Танк в земляном окопе (юго-запад)",
+        "SW trench tank"
+      ],
+      [
+        237.0,
+        -9.9,
+        -8.0,
+        "Танк в западном бункере",
+        "West tank bunker"
+      ],
+      [
+        206.7,
+        -6.6,
+        -87.3,
+        "Танк у К-зданий (запад / депо)",
+        "Tank by K-buildings (West / Depot)"
+      ]
+    ],
+    "HAZARDS_SAME_AS": {
+      "ground-zero": "ground-zero-21"
+    },
+    "CULTISTS_FROM": {
+      "factory": [
+        "night-factory",
+        "night"
+      ],
+      "ground-zero": [
+        "ground-zero-21",
+        "lv21"
+      ]
+    },
+    "BORDER_NAME": {
+      "ko": "맵 밖 저격 구역",
+      "en": "Out-of-bounds sniper zone",
+      "ru": "Снайпер за границей карты",
+      "zh": "地图边界外狙击区"
+    },
+    "GOONS_ESCORTS": [
+      "followerBigPipe",
+      "followerBirdEye"
+    ],
+    "CULT_MOBS": [
+      "sectantPriest",
+      "sectantWarrior"
+    ],
+    "BOSS_NAME_FALLBACK": {
+      "ko": {
+        "Partisan": "파르티잔",
+        "Goons": "군즈",
+        "Kaban": "카반",
+        "Knight": "나이트",
+        "The Wedge": "웨지",
+        "The Wedge (Labs)": "웨지 (연구소)",
+        "Shadow of Tagilla": "타길라의 그림자",
+        "Infected Tagilla": "감염된 타길라",
+        "Kollontay": "콜론타이"
+      },
+      "ru": {
+        "Partisan": "Партизан",
+        "Kollontay": "Коллонтай"
+      }
+    },
+    "PLACE_NAME_FALLBACK": {
+      "ko": {
+        "Dorms": "기숙사",
+        "New Gas Station": "새 주유소",
+        "Stronghold": "스캐브 요새",
+        "Lumber Mill": "제재소",
+        "West of Lumber Mill": "제재소 서쪽",
+        "Rundown Village": "폐허 마을",
+        "USEC Checkpoint": "USEC 검문소",
+        "Sawmill": "제재소",
+        "Old Sawmill": "옛 제재소",
+        "Scav Bunker": "스캐브 벙커",
+        "Sunken village": "가라앉은 마을",
+        "Train Depot": "기차 차량기지",
+        "Junction": "철도 분기점",
+        "EMERCOM Base": "EMERCOM 기지",
+        "Pier": "부두",
+        "Greenhouses": "온실",
+        "Weather Station": "기상 관측소",
+        "West Wing": "서관",
+        "East Wing": "동관",
+        "Northeast of Sunken Village": "가라앉은 마을 북동쪽",
+        "Island": "섬",
+        "Chalet": "별장",
+        "Rocks": "바위 지대",
+        "Water Treatment Plant": "하수처리장",
+        "K Buildings": "K 건물",
+        "White Knight": "화이트 나이트",
+        "Barracks": "막사",
+        "Storage Bunker": "창고 벙커",
+        "Command Bunker": "지휘 벙커",
+        "Center": "중앙",
+        "Goshan": "고샨",
+        "Tagilla": "타길라",
+        "Car Dealership": "자동차 대리점",
+        "Rodina Cinema": "로디나 영화관",
+        "Tram": "트램",
+        "Pinewood Hotel": "파인우드 호텔",
+        "Old Scav Checkpoint": "옛 스캐브 검문소",
+        "Collapsed Crane": "무너진 크레인",
+        "City Center": "도심",
+        "Any scav spawn": "아무 스캐브 스폰 자리",
+        "First Floor": "1층",
+        "Second Floor": "2층",
+        "Basement": "지하",
+        "Parking Gate": "주차장 출입구",
+        "Hangar Gate": "격납고 출입구",
+        "Armory": "무기고",
+        "GreenOffice": "초록 사무실",
+        "Kitchen": "주방",
+        "Front": "뱃머리",
+        "Front2": "뱃머리",
+        "Stern": "선미",
+        "SternTop": "선미 위층",
+        "EngineHide": "기관실",
+        "RoomsFour": "선실(4층)",
+        "RoomsThird": "선실(3층)",
+        "RoomsThirdKitchen": "3층 주방"
+      }
+    },
+    "ROGUE_MOBS": [
+      "ExUsec",
+      "exUsec",
+      "exUsecFree"
+    ],
+    "NON_BOSS_MOBS": [
+      "ExUsec",
+      "PmcBot",
+      "Sentry",
+      "blackDivision",
+      "exUsec",
+      "exUsecFree",
+      "infectedAssault",
+      "infectedPmc",
+      "infectedScreamer",
+      "vsRF",
+      "vsRFSniper"
+    ],
+    "BOSS_ANCHORS": {
+      "customs": {
+        "ZoneDormitory": [
+          [
+            229.8,
+            145.3
+          ],
+          [
+            180.6,
+            167.1
+          ]
+        ],
+        "ZoneGasStation": [
+          [
+            415.6,
+            37.1
+          ]
+        ]
+      },
+      "shoreline": {
+        "ZonePort": [
+          [
+            -305.4,
+            492.2
+          ]
+        ]
+      }
+    },
+    "BOSS_EXTRA": [
+      [
+        "lighthouse",
+        "bossKnight",
+        "Water Treatment Plant",
+        [
+          "Zone_TreatmentBeach",
+          "Zone_TreatmentContainers",
+          "Zone_TreatmentRocks"
+        ]
+      ]
+    ],
+    "SNIPER_NAME": {
+      "ko": "저격수",
+      "en": "Sniper",
+      "ru": "Снайпер",
+      "zh": "狙击手"
+    },
+    "HZ_RIM_BOXES": {
+      "woods": [
+        [
+          -775.0,
+          15.0,
+          -585.0,
+          235.0
+        ]
+      ]
+    }
+  },
+  "extract_conditions": {
+    "MAP_BASE": {
+      "night-factory": "factory",
+      "ground-zero-21": "ground-zero",
+      "the-lab-dark": "the-lab"
+    },
+    "MONEY_IDS": {
+      "5449016a4bdc2d6f028b456f": "₽",
+      "569668774bdc2da2298b4568": "€",
+      "5696686a4bdc2da3298b456a": "$"
+    },
+    "FACTS": {
+      "customs:ex_customs_pmc_zb1013": {
+        "tags": [
+          "key",
+          "lever"
+        ],
+        "lever": [
+          "크레인 야적장 4번 창고",
+          "레버"
+        ],
+        "key": "ZB-1013"
+      },
+      "customs:ex_customs_pmc_gasstation": {
+        "tags": [
+          "flare"
+        ],
+        "note": "PMC 만 해당"
+      },
+      "customs:ex_customs_pmc_flare": {
+        "tags": [
+          "flare"
+        ]
+      },
+      "customs:ex_customs_coop_boiler": {
+        "tags": [
+          "coop"
+        ]
+      },
+      "customs:ex_customs_pmc_auto": {
+        "tags": [
+          "paid",
+          "vex"
+        ],
+        "vex": 4
+      },
+      "factory:Gate m": {
+        "tags": [
+          "key"
+        ],
+        "key": "공장 비상구"
+      },
+      "factory:Cellars": {
+        "tags": [
+          "key"
+        ],
+        "key": "공장 비상구"
+      },
+      "ground-zero:Sniper_exit": {
+        "tags": [
+          "flare"
+        ]
+      },
+      "ground-zero:Scav_coop_exit": {
+        "tags": [
+          "coop"
+        ]
+      },
+      "ground-zero:Sandbox_VExit": {
+        "tags": [
+          "paid",
+          "vex"
+        ],
+        "vex": 4
+      },
+      "icebreaker:Heli": {
+        "tags": [
+          "flare"
+        ],
+        "note": "헬기 탈출"
+      },
+      "interchange:ex_interchange_pmc_sniper": {
+        "tags": [
+          "flare"
+        ]
+      },
+      "interchange:ex_interchange_pmc_auto": {
+        "tags": [
+          "paid",
+          "vex"
+        ],
+        "vex": 4
+      },
+      "interchange:ex_interchange_coop_basement": {
+        "tags": [
+          "coop"
+        ]
+      },
+      "interchange:ex_interchange_pmc_saferoom": {
+        "tags": [
+          "key",
+          "lever"
+        ],
+        "key": "오브젝트 #11SR 키카드",
+        "steps": [
+          "발전소 전원 켜기",
+          "Burger Spot 화장실 소변기 물 내리기",
+          "드러난 패널에 키카드",
+          "안에서 문 옆 버튼으로 문 닫기"
+        ]
+      },
+      "lighthouse:Alpinist_light": {
+        "tags": [
+          "climb"
+        ]
+      },
+      "lighthouse:tunnel_shared": {
+        "tags": [
+          "coop"
+        ]
+      },
+      "lighthouse:EXFIL_Train": {
+        "tags": [
+          "time"
+        ],
+        "train": [
+          20,
+          15,
+          7
+        ]
+      },
+      "reserve:EXFIL_Train": {
+        "tags": [
+          "time"
+        ],
+        "train": [
+          16,
+          12,
+          7
+        ],
+        "note": "도착 무렵 레이더가 올 수 있음"
+      },
+      "reserve:EXFIL_Bunker": {
+        "tags": [
+          "lever"
+        ],
+        "lever": [
+          "흰 폰(Pawn) 막사 서쪽 오두막",
+          "레버"
+        ],
+        "note": "당기면 사이렌, 4분만 열림"
+      },
+      "reserve:EXFIL_Bunker_D2": {
+        "tags": [
+          "lever"
+        ],
+        "steps": [
+          "지하 벙커 레버로 전원 켜기",
+          "미닫이문 옆 벽 버튼 누르기"
+        ]
+      },
+      "reserve:Alpinist": {
+        "tags": [
+          "climb"
+        ]
+      },
+      "reserve:EXFIL_ScavCooperation": {
+        "tags": [
+          "coop"
+        ]
+      },
+      "reserve:EXFIL_vent": {
+        "tags": [
+          "nobag"
+        ]
+      },
+      "shoreline:RedRebel_alp": {
+        "tags": [
+          "climb"
+        ]
+      },
+      "shoreline:Alpinist": {
+        "tags": [
+          "climb"
+        ]
+      },
+      "shoreline:Pier Boat": {
+        "tags": [
+          "flare"
+        ],
+        "flare_only_sometimes": true
+      },
+      "shoreline:Smugglers_Trail_coop": {
+        "tags": [
+          "coop"
+        ]
+      },
+      "shoreline:Shorl_V-Ex": {
+        "tags": [
+          "paid",
+          "vex"
+        ],
+        "vex": 5
+      },
+      "streets-of-tarkov:E8_yard": {
+        "tags": [
+          "flare"
+        ],
+        "flare_only_sometimes": true
+      },
+      "streets-of-tarkov:E9_sniper": {
+        "tags": [
+          "flare"
+        ]
+      },
+      "streets-of-tarkov:Exit_E10_coop": {
+        "tags": [
+          "coop"
+        ]
+      },
+      "streets-of-tarkov:E7_car": {
+        "tags": [
+          "paid",
+          "vex"
+        ],
+        "vex": 4
+      },
+      "the-lab:lab_Elevator_Cargo": {
+        "tags": [
+          "lever"
+        ],
+        "lever": [
+          "지하 G1 방",
+          "전원 복구"
+        ]
+      },
+      "the-lab:lab_Elevator_Main": {
+        "tags": [
+          "lever"
+        ],
+        "lever": [
+          "지하 R4 맞은편",
+          "전원 복구"
+        ]
+      },
+      "the-lab:lab_Elevator_Med": {
+        "tags": [
+          "lever"
+        ],
+        "lever": [
+          "지하 G6 방",
+          "전원 복구"
+        ]
+      },
+      "the-lab:lab_Hangar_Gate": {
+        "tags": [
+          "lever"
+        ],
+        "lever": [
+          "격납고 2층 B24 조종실",
+          "게이트 열기"
+        ]
+      },
+      "the-lab:lab_Parking_Gate": {
+        "tags": [
+          "lever"
+        ],
+        "lever": [
+          "2층 Y21(R22 옆)",
+          "게이트 열기"
+        ]
+      },
+      "the-lab:lab_Under_Storage_Collector": {
+        "tags": [
+          "lever"
+        ],
+        "note": "물을 빼야 지나갈 수 있음"
+      },
+      "the-lab:lab_Vent": {
+        "tags": [
+          "nobag"
+        ]
+      },
+      "the-labyrinth:labir_exit": {
+        "tags": [
+          "time"
+        ],
+        "after": 15
+      },
+      "woods:wood_sniper_exit": {
+        "tags": [
+          "flare"
+        ]
+      },
+      "woods:RUAF Gate": {
+        "tags": [
+          "flare"
+        ],
+        "flare_only_sometimes": true
+      },
+      "woods:ZB-014": {
+        "tags": [
+          "flare",
+          "key"
+        ],
+        "key": "ZB-014"
+      },
+      "woods:ZB-016": {
+        "tags": [
+          "flare"
+        ],
+        "flare_only_sometimes": true
+      },
+      "woods:Factory Gate": {
+        "tags": [
+          "coop"
+        ]
+      },
+      "woods:South V-Ex": {
+        "tags": [
+          "paid",
+          "vex"
+        ],
+        "vex": 4
+      }
+    },
+    "SWITCHES": {
+      "customs:ex_customs_pmc_zb1013": [
+        [
+          "ae4bdfc1fc5b30100701158b56ae4d20840e0550",
+          "lever"
+        ]
+      ],
+      "reserve:EXFIL_Bunker": [
+        [
+          "2c4a9ff1d031afefbd0965b189f58e3834cdb367",
+          "lever"
+        ]
+      ],
+      "reserve:EXFIL_Bunker_D2": [
+        [
+          "9cad024bc31223f02f7296c3cb1834c5f6fa2fe2",
+          "power"
+        ],
+        [
+          "fa1f22e776e4724582eb1dbb18ae864a9303cc5a",
+          "button"
+        ]
+      ],
+      "interchange:ex_interchange_pmc_saferoom": [
+        [
+          "b6ebc39ee29cb6659334df309194b696bbfef555",
+          "power"
+        ],
+        [
+          "5173fd12df8e7445613e130233e235a94d94b70d",
+          "urinal"
+        ],
+        [
+          "42d13e53ae13417e3ee1dab2606e9b2fa4ff6147",
+          "button"
+        ]
+      ],
+      "the-lab:lab_Elevator_Cargo": [
+        [
+          "c39cf1e7caac3b830c00b539ee12dfddeb061e2b",
+          "power"
+        ],
+        [
+          "8e6aa12e37d1b09a56e1ae19ab203832b0e78df9",
+          "button"
+        ]
+      ],
+      "the-lab:lab_Elevator_Med": [
+        [
+          "014e9122e0fad99bcff6f93161712c3c6e1a2a75",
+          "power"
+        ],
+        [
+          "d1d16f043cea7be35b2729c5e1e1dd648c6dee13",
+          "button"
+        ]
+      ],
+      "the-lab:lab_Elevator_Main": [
+        [
+          "911ef57b76415c1d42fdba3b5c8fdb587dd229a7",
+          "power"
+        ],
+        [
+          "72848c177c54e2913e7d0259f23fba929d14ebf5",
+          "button"
+        ]
+      ],
+      "the-lab:lab_Hangar_Gate": [
+        [
+          "40ec0101fbf68e6d1b762a72080b9b9b9c91f6f1",
+          "console"
+        ]
+      ],
+      "the-lab:lab_Parking_Gate": [
+        [
+          "07fe694c3915c1363b5fa1faa604c68fe5849aba",
+          "console"
+        ]
+      ],
+      "the-lab:lab_Under_Storage_Collector": [
+        [
+          "a948c3ba250ffcaaa508230d0b3392bf09cb6964",
+          "pump"
+        ]
+      ]
+    }
+  },
+  "map_labels": {
+    "ZONE_NAMES": {
+      "ZoneBlockPost": [
+        "검문소",
+        "Checkpoint",
+        "Блокпост"
+      ],
+      "ZoneBrige": [
+        "다리",
+        "Bridge",
+        "Мост"
+      ],
+      "ZoneCrossRoad": [
+        "교차로",
+        "Crossroads",
+        "Перекрёсток"
+      ],
+      "ZoneCustoms": [
+        "세관 터미널",
+        "Customs terminal",
+        "Таможенный терминал"
+      ],
+      "ZoneFactoryCenter": [
+        "공장 가운데",
+        "Factory center",
+        "Центр завода"
+      ],
+      "ZoneFactorySide": [
+        "공장 가장자리",
+        "Factory side",
+        "Край завода"
+      ],
+      "ZoneOldAZS": [
+        "옛 주유소",
+        "Old gas station",
+        "Старая АЗС"
+      ],
+      "ZoneScavBase": [
+        "스캐브 기지",
+        "Scav base",
+        "База диких"
+      ],
+      "ZoneTankSquare": [
+        "탱크 광장",
+        "Tank square",
+        "Площадь с танком"
+      ],
+      "ZoneWade": [
+        "여울",
+        "Ford",
+        "Брод"
+      ],
+      "ZoneDormitory": [
+        "기숙사",
+        "Dorms",
+        "Общежития"
+      ],
+      "ZoneGasStation": [
+        "주유소",
+        "Gas station",
+        "АЗС"
+      ],
+      "ZoneBigRocks": [
+        "큰 바위",
+        "Big rocks",
+        "Большие камни"
+      ],
+      "ZoneBrokenVill": [
+        "부서진 마을",
+        "Broken village",
+        "Разрушенная деревня"
+      ],
+      "ZoneClearVill": [
+        "빈터 마을",
+        "Clearing village",
+        "Деревня на поляне"
+      ],
+      "ZoneRedHouse": [
+        "붉은 집",
+        "Red house",
+        "Красный дом"
+      ],
+      "ZoneScavBase2": [
+        "스캐브 기지",
+        "Scav base",
+        "База диких"
+      ],
+      "ZoneUsecBase": [
+        "USEC 캠프",
+        "USEC camp",
+        "Лагерь USEC"
+      ],
+      "ZoneWoodCutter": [
+        "제재소",
+        "Sawmill",
+        "Лесопилка"
+      ],
+      "Zone_Bridge": [
+        "다리",
+        "Bridge",
+        "Мост"
+      ],
+      "Zone_Chalet": [
+        "별장",
+        "Chalet",
+        "Шале"
+      ],
+      "Zone_Containers": [
+        "컨테이너",
+        "Containers",
+        "Контейнеры"
+      ],
+      "Zone_DestroyedHouse": [
+        "부서진 집",
+        "Destroyed house",
+        "Разрушенный дом"
+      ],
+      "Zone_Hellicopter": [
+        "헬기",
+        "Helicopter",
+        "Вертолёт"
+      ],
+      "Zone_Island": [
+        "섬",
+        "Island",
+        "Остров"
+      ],
+      "Zone_LongRoad": [
+        "긴 도로",
+        "Long road",
+        "Длинная дорога"
+      ],
+      "Zone_OldHouse": [
+        "옛 집",
+        "Old house",
+        "Старый дом"
+      ],
+      "Zone_Rocks": [
+        "바위 지대",
+        "Rocks",
+        "Скалы"
+      ],
+      "Zone_TreatmentBeach": [
+        "정수장 해변",
+        "Treatment plant beach",
+        "Пляж у очистных"
+      ],
+      "Zone_TreatmentContainers": [
+        "정수장 컨테이너",
+        "Treatment plant containers",
+        "Контейнеры у очистных"
+      ],
+      "Zone_TreatmentRocks": [
+        "정수장 바위",
+        "Treatment plant rocks",
+        "Скалы у очистных"
+      ],
+      "Zone_Village": [
+        "마을",
+        "Village",
+        "Деревня"
+      ],
+      "ZoneBusStation": [
+        "버스 정류장",
+        "Bus stop",
+        "Автобусная остановка"
+      ],
+      "ZoneForestTruck": [
+        "숲 트럭",
+        "Forest truck",
+        "Грузовик в лесу"
+      ],
+      "ZoneGateTowerLeft": [
+        "정문 망루",
+        "Gate tower",
+        "Вышка у ворот"
+      ],
+      "ZoneGreenHouses": [
+        "온실",
+        "Greenhouses",
+        "Теплицы"
+      ],
+      "ZoneMeteoStation": [
+        "기상 관측소",
+        "Weather station",
+        "Метеостанция"
+      ],
+      "ZonePassClose": [
+        "고갯길",
+        "Pass",
+        "Перевал"
+      ],
+      "ZonePowerStation": [
+        "발전소",
+        "Power station",
+        "Электростанция"
+      ],
+      "ZoneRailWays": [
+        "철길",
+        "Railway",
+        "Ж/д пути"
+      ],
+      "ZoneSanatorium1": [
+        "요양원",
+        "Health resort",
+        "Санаторий"
+      ],
+      "ZoneSanatorium2": [
+        "요양원",
+        "Health resort",
+        "Санаторий"
+      ],
+      "ZoneStartVillage": [
+        "어귀 마을",
+        "Entry village",
+        "Деревня у въезда"
+      ],
+      "ZoneBarrack": [
+        "막사",
+        "Barracks",
+        "Казармы"
+      ],
+      "ZonePTOR1": [
+        "정비 구역",
+        "Maintenance yard",
+        "ПТОР"
+      ],
+      "ZonePTOR2": [
+        "정비 구역",
+        "Maintenance yard",
+        "ПТОР"
+      ],
+      "ZoneRailStrorage": [
+        "철도 창고",
+        "Rail storage",
+        "Ж/д склад"
+      ],
+      "ZoneSubCommand": [
+        "지하 지휘소",
+        "Underground command",
+        "Подземный КП"
+      ],
+      "ZoneSubStorage": [
+        "지하 창고",
+        "Underground storage",
+        "Подземный склад"
+      ],
+      "ZoneBearCamp": [
+        "BEAR 캠프",
+        "BEAR camp",
+        "Лагерь BEAR"
+      ],
+      "ZoneCenter": [
+        "중앙 홀",
+        "Center",
+        "Центр"
+      ],
+      "ZoneGoshan": [
+        "고샨",
+        "Goshan",
+        "Гошан"
+      ],
+      "ZoneIDEA": [
+        "이데아",
+        "IDEA",
+        "ИДЕЯ"
+      ],
+      "ZoneIDEAPark": [
+        "이데아 주차장",
+        "IDEA parking",
+        "Парковка ИДЕИ"
+      ],
+      "ZoneOLI": [
+        "올리",
+        "OLI",
+        "ОЛИ"
+      ],
+      "ZoneOLIPark": [
+        "올리 주차장",
+        "OLI parking",
+        "Парковка ОЛИ"
+      ],
+      "ZoneCarShowroom": [
+        "자동차 전시장",
+        "Car showroom",
+        "Автосалон"
+      ],
+      "ZoneCinema": [
+        "영화관",
+        "Cinema",
+        "Кинотеатр"
+      ],
+      "ZoneClimova": [
+        "클리모프 거리",
+        "Klimov street",
+        "Улица Климова"
+      ],
+      "ZoneConcordia_1": [
+        "콘코르디아",
+        "Concordia",
+        "Конкордия"
+      ],
+      "ZoneConcordiaParking": [
+        "콘코르디아 주차장",
+        "Concordia parking",
+        "Парковка Конкордии"
+      ],
+      "ZoneConstruction": [
+        "공사장",
+        "Construction site",
+        "Стройка"
+      ],
+      "ZoneFactory": [
+        "공장",
+        "Factory",
+        "Завод"
+      ],
+      "ZoneHotel_1": [
+        "호텔",
+        "Hotel",
+        "Отель"
+      ],
+      "ZoneHotel_2": [
+        "호텔",
+        "Hotel",
+        "Отель"
+      ],
+      "ZoneMvd": [
+        "경찰서",
+        "Police station",
+        "МВД"
+      ],
+      "BotZoneArmory": [
+        "무기고",
+        "Armory",
+        "Оружейная"
+      ],
+      "BotZoneBasement": [
+        "지하",
+        "Basement",
+        "Подвал"
+      ],
+      "BotZoneGate1": [
+        "1번 출입구",
+        "Gate 1",
+        "Ворота 1"
+      ],
+      "BotZoneEngineCenter": [
+        "기관실",
+        "Engine room",
+        "Машинное отделение"
+      ],
+      "BotZoneFront2": [
+        "뱃머리",
+        "Bow",
+        "Нос"
+      ],
+      "BotZoneRoomsFour": [
+        "선실",
+        "Cabins",
+        "Каюты"
+      ],
+      "BotZoneStern": [
+        "고물",
+        "Stern",
+        "Корма"
+      ]
+    }
+  }
+}

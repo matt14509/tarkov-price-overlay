@@ -4,7 +4,7 @@ Tarkov Price Overlay (Portable v{VERSION})
 [실행]
 - "Tarkov Price Overlay.exe" 더블클릭하면 끝.
 - 설치 필요 없음. 폴더 통째로 옮겨도 동작합니다.
-- "_internal" 폴더와 "tarkov-server.exe" 는 같은 위치에 두세요.
+- "native" 폴더와 "tarkov-server.exe" 는 같은 위치에 두세요.
 
 [제거]
 - 폴더 통째로 삭제하면 끝. 레지스트리/시작메뉴 흔적 없음.
@@ -48,7 +48,7 @@ Tarkov Price Overlay (Portable v{VERSION})
 [Run]
 - Double-click "Tarkov Price Overlay.exe" — that's it.
 - No install needed. Move the folder anywhere; it still works.
-- Keep "_internal" and "tarkov-server.exe" next to the main exe.
+- Keep "native" and "tarkov-server.exe" next to the main exe.
 
 [Uninstall]
 - Delete the folder. No registry / Start menu leftovers.

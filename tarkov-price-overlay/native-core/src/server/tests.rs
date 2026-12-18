@@ -10,6 +10,111 @@ use tower::ServiceExt;
 
 use super::routes;
 
+async fn request(app: &axum::Router, method: &str, path: &str, origin: Option<&str>, body: Value) -> (StatusCode, Value) {
+    let mut request = Request::builder().method(method).uri(path).header("host", "127.0.0.1:18766").header("content-type", "application/json");
+    if let Some(origin) = origin {
+        request = request.header("origin", origin);
+    }
+    let response = app.clone().oneshot(request.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 32 * 1024 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
+}
+
+fn write_doc(directory: &Path, path: &str, value: Value) {
+    let directory = directory.join("mapdata");
+    std::fs::create_dir_all(&directory).unwrap();
+    let file = std::fs::File::create(directory.join(format!("{}.json.gz", path.replace('/', "__")))).unwrap();
+    let mut encoder = GzEncoder::new(file, Compression::fast());
+    serde_json::to_writer(&mut encoder, &value).unwrap();
+    encoder.finish().unwrap();
+}
+
+fn fixture_app(directory: &Path) -> axum::Router {
+    let tracker = std::sync::Arc::new(std::sync::Mutex::new(dact_native::quest_tracker::Tracker::new(directory)));
+    tracker.lock().unwrap().set_enabled(false).unwrap();
+    tracker.lock().unwrap().set_path(directory.to_str().unwrap()).unwrap();
+    routes(directory.to_owned(), directory.to_owned(), directory.to_owned(), tracker)
+}
+
+#[tokio::test]
+async fn backup_requires_the_correct_origin_and_preserves_pending_data() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = fixture_app(directory.path());
+    let website = Some("https://tarkov.aquapado.com");
+    let desktop = Some("http://tauri.localhost");
+    let snapshot = json!({"app_version": "1.3.8", "install_id": "aabbccdd-1111-2222-3333-aabbccddeeff", "data": {"setting": "value"}});
+    assert_eq!(request(&app, "POST", "/backup/snapshot", website, snapshot.clone()).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(request(&app, "GET", "/backup/export", None, Value::Null).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(request(&app, "GET", "/backup/export", desktop, Value::Null).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(request(&app, "POST", "/backup/snapshot", desktop, snapshot.clone()).await.0, StatusCode::OK);
+    let export = request(&app, "GET", "/backup/export", website, Value::Null).await;
+    assert_eq!(export.1["data"], snapshot["data"]);
+    assert_eq!(request(&app, "POST", "/backup/import", desktop, json!({"v": 1, "data": {"x": "y"}})).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(request(&app, "POST", "/backup/import", website, json!({"v": 1, "data": {"x": 1}})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(request(&app, "POST", "/backup/import", website, json!({"v": 1, "data": {"x": "y"}})).await.0, StatusCode::OK);
+    assert_eq!(request(&app, "GET", "/backup/pending", desktop, Value::Null).await.1["pending"]["data"], json!({"x": "y"}));
+    assert_eq!(request(&app, "POST", "/backup/pending/resolve", desktop, json!({"accept": true})).await.1["state"], "applied");
+    assert_eq!(request(&app, "GET", "/backup/import/status", website, Value::Null).await.1["state"], "applied");
+    assert_eq!(request(&app, "GET", "/site/id", website, Value::Null).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(request(&app, "POST", "/progress/story", website, json!({"done": ["id"]})).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn progress_and_identity_preserve_existing_state() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = fixture_app(directory.path());
+    let website = Some("https://tarkov.aquapado.com");
+    let desktop = Some("http://tauri.localhost");
+    assert_eq!(request(&app, "POST", "/app/ident", desktop, json!({"iid": "test", "ver": "1.3.8", "bp": "proof"})).await.0, StatusCode::OK);
+    assert_eq!(request(&app, "GET", "/health", website, Value::Null).await.1["bp"], "proof");
+    assert!(request(&app, "GET", "/health", desktop, Value::Null).await.1["bp"].is_null());
+    assert_eq!(request(&app, "POST", "/sync/hideout", desktop, json!({"levels": {"station": 2, "zero": 0}, "mode": "pve", "faction": "BEAR"})).await.0, StatusCode::OK);
+    assert_eq!(request(&app, "POST", "/quests/manual-started", desktop, json!({"by_mode": {"pve": ["quest", "invalid!"]}})).await.0, StatusCode::OK);
+    assert_eq!(request(&app, "POST", "/progress/promo", website, json!({"used": [" abc ", "x", "abc", "CODE_"]})).await.1["promo_used"], json!(["ABC", "CODE_"]));
+    let value = request(&app, "GET", "/progress?game_mode=auto", website, Value::Null).await.1;
+    assert_eq!(value["mode"], "pve");
+    assert_eq!(value["hideout"], json!({"station": 2}));
+    assert_eq!(value["started_manual"], json!(["quest"]));
+    assert_eq!(value["faction"], "BEAR");
+    assert_eq!(value["faction_source"], "manual");
+    let app = fixture_app(directory.path());
+    let value = request(&app, "GET", "/progress", website, Value::Null).await.1;
+    assert_eq!(value["mode"], "pve");
+    assert_eq!(value["hideout"], json!({"station": 2}));
+    assert_eq!(value["promo_used"], json!(["ABC", "CODE_"]));
+}
+
+#[tokio::test]
+async fn radar_reference_and_map_routes_use_the_same_saved_documents() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = fixture_app(directory.path());
+    let map = json!({"maps": {"map-id": {"normalizedName": "test-map", "name": "map_name", "raidDuration": 30, "extracts": [{"name": "exit", "faction": "pmc", "position": {"x": 10, "y": 1, "z": 20}}], "locks": [{"key": "key", "position": {"x": 11, "y": 1, "z": 21}}], "spawns": [{"categories": ["player"], "sides": ["pmc"], "position": {"x": 0, "y": 1, "z": 3}}]}}, "lootContainers": {}});
+    let tasks = json!({"tasks": {"task": {"id": "task", "name": "task_name", "map": "map-id", "objectives": [{"id": "object", "description": "obj_desc", "maps": ["map-id"], "zones": [{"map": "map-id", "position": {"x": 5, "y": 0, "z": 8}}], "requiredKeys": [["key"]]}]}}});
+    let items = json!({"items": {"key": {"id": "key", "name": "key_name", "shortName": "key_short", "types": ["keys"], "properties": {"uses": 40}}}});
+    for (path, value) in [("regular/maps", map), ("regular/tasks", tasks), ("regular/items", items), ("regular/maps_en", json!({"map_name": "Test Map", "exit": "Exit A"})), ("regular/maps_ru", json!({"map_name": "Карта"})), ("regular/tasks_en", json!({"task_name": "Quest A", "obj_desc": "Visit the room"})), ("regular/tasks_ru", json!({"task_name": "Задание", "obj_desc": "Посетите комнату"})), ("regular/items_en", json!({"key_name": "Room key", "key_short": "Key"})), ("regular/items_ru", json!({"key_name": "Ключ от комнаты", "key_short": "Ключ"}))] {
+        write_doc(directory.path(), path, value);
+    }
+    let desktop = Some("http://tauri.localhost");
+    request(&app, "POST", "/quests/manual-started", desktop, json!({"by_mode": {"pvp": ["task"]}})).await;
+    let radar = request(&app, "GET", "/radar?map=test-map&full=true&lang=ru", desktop, Value::Null).await.1;
+    assert_eq!(radar["map"]["name"], "Карта");
+    assert_eq!(radar["active_quests"], 1);
+    assert!(radar["targets"].as_array().unwrap().iter().any(|row| row["task"] == "task" && row["name"] == "Задание"));
+    let map = request(&app, "GET", "/radar/map?map=test-map&lang=ru", desktop, Value::Null).await;
+    assert_eq!(map.0, StatusCode::OK);
+    assert_eq!(map.1["locks"][0]["kn"], "Ключ от комнаты");
+    assert_eq!(map.1["extracts"][0]["en"], "Exit A");
+    let index = request(&app, "GET", "/reference/index?lang=ru", desktop, Value::Null).await.1;
+    assert_eq!(index["entries"].as_array().unwrap().len(), 2);
+    let entry = request(&app, "GET", "/reference/entry?kind=key&id=key&lang=ru", desktop, Value::Null).await.1;
+    assert_eq!(entry["key_uses"], 40);
+    assert_eq!(entry["locations"][0]["map"], "test-map");
+    let plan = request(&app, "GET", "/reference/raid?map=test-map&lang=ru", desktop, Value::Null).await.1;
+    assert_eq!(plan["plan"]["quests"].as_array().unwrap().len(), 1);
+    assert_eq!(plan["plan"]["exits"].as_array().unwrap().len(), 1);
+}
+
 fn write_catalog(directory: &Path) {
     let file = std::fs::File::create(directory.join("ru_regular.json.gz")).expect("create snapshot");
     let mut snapshot = GzEncoder::new(file, Compression::fast());
@@ -26,7 +131,7 @@ fn write_catalog(directory: &Path) {
 async fn loads_existing_catalog_and_answers_lookup_and_price_routes() {
     let directory = tempfile::tempdir().expect("create temporary catalog directory");
     write_catalog(directory.path());
-    let app = routes(directory.path().to_owned(), directory.path().to_owned());
+    let app = routes(directory.path().to_owned(), directory.path().to_owned(), directory.path().to_owned(), std::sync::Arc::new(std::sync::Mutex::new(dact_native::quest_tracker::Tracker::new(directory.path()))));
     let lookup = Request::post("/lookup").header("host", "127.0.0.1:18766").header("origin", "http://tauri.localhost").header("content-type", "application/json").body(Body::from(json!({"x": 1, "y": 1, "width": 1, "height": 1, "override_text": "9х19мм Пст гж", "lang": "ru"}).to_string())).unwrap();
     let response = app.clone().oneshot(lookup).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
@@ -45,9 +150,43 @@ async fn loads_existing_catalog_and_answers_lookup_and_price_routes() {
 #[tokio::test]
 async fn rejects_foreign_hosts_and_origins_before_running_a_lookup() {
     let directory = tempfile::tempdir().expect("create empty catalog directory");
-    let app = routes(directory.path().to_owned(), directory.path().to_owned());
+    let app = routes(directory.path().to_owned(), directory.path().to_owned(), directory.path().to_owned(), std::sync::Arc::new(std::sync::Mutex::new(dact_native::quest_tracker::Tracker::new(directory.path()))));
     for (host, origin, status) in [("example.test", "http://tauri.localhost", StatusCode::BAD_REQUEST), ("127.0.0.1", "https://example.test", StatusCode::FORBIDDEN), ("localhost", "https://tarkov.aquapado.com", StatusCode::FORBIDDEN), ("localhost", "null", StatusCode::FORBIDDEN)] {
         let request = Request::post("/lookup").header("host", host).header("origin", origin).body(Body::empty()).unwrap();
         assert_eq!(app.clone().oneshot(request).await.unwrap().status(), status);
     }
+}
+
+#[tokio::test]
+async fn persists_quest_and_radar_settings_through_http() {
+    let directory = tempfile::tempdir().expect("create state directory");
+    let shots = directory.path().join("screenshots");
+    std::fs::create_dir(&shots).unwrap();
+    let app = routes(directory.path().to_owned(), directory.path().to_owned(), directory.path().to_owned(), std::sync::Arc::new(std::sync::Mutex::new(dact_native::quest_tracker::Tracker::new(directory.path()))));
+    let cases = [
+        ("POST", "/quests/enabled", json!({"enabled": false}), StatusCode::OK, "enabled", json!(false)),
+        ("POST", "/quests/path", json!({"path": directory.path()}), StatusCode::OK, "install_path", json!(directory.path())),
+        ("POST", "/quests/reset", json!({"game_mode": "pve", "from_now": false}), StatusCode::OK, "quest_count", json!(0)),
+        ("GET", "/quests/status", Value::Null, StatusCode::OK, "enabled", json!(false)),
+        ("GET", "/autoscan/status", Value::Null, StatusCode::OK, "tooltip_off", json!(false)),
+        ("POST", "/autoscan/peek", json!({"x": 0, "y": 0, "width": 0, "height": 0}), StatusCode::OK, "tooltip", json!(false)),
+        ("POST", "/radar/folder", json!({"path": shots}), StatusCode::OK, "folder", json!(shots)),
+        ("POST", "/radar/folder", json!({"path": shots.join("nonexistent")}), StatusCode::BAD_REQUEST, "", Value::Null),
+        ("POST", "/radar/prune", json!({"keep": 25}), StatusCode::OK, "prune_keep", json!(25)),
+        ("GET", "/radar/folder", Value::Null, StatusCode::OK, "folder", json!(shots)),
+    ];
+    for (method, path, body, expected_status, key, expected_value) in cases {
+        let request = Request::builder().method(method).uri(path).header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), expected_status, "{method} {path}");
+        if !key.is_empty() {
+            let value: Value = serde_json::from_slice(&to_bytes(response.into_body(), 262144).await.unwrap()).unwrap();
+            assert_eq!(value[key], expected_value, "{method} {path}");
+        }
+    }
+    let tracker = dact_native::quest_tracker::Tracker::new(directory.path());
+    assert!(!tracker.enabled());
+    let settings = dact_native::radar_settings::Settings::load(directory.path());
+    assert_eq!(settings.folder.as_deref(), Some(shots.as_path()));
+    assert_eq!(settings.prune_keep, Some(25));
 }

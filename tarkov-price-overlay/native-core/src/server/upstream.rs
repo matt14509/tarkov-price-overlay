@@ -63,6 +63,15 @@ pub fn ammo(lang: &str) -> Result<Value, String> {
     Ok(ammo_from_items(&items["items"], &names))
 }
 
+pub fn quest_factions() -> Result<BTreeMap<String, String>, String> {
+    let document = load(client()?, "regular/tasks")?;
+    Ok(objects(&document["tasks"]).filter_map(|(id, task)| task["factionName"].as_str().filter(|name| matches!(*name, "BEAR" | "USEC")).map(|name| (id.to_owned(), name.to_owned()))).collect())
+}
+
+pub fn document(path: &str) -> Result<Value, String> {
+    load(client()?, path)
+}
+
 fn ammo_from_items(items: &Value, names: &Names) -> Value {
     let mut groups: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
     for (id, item) in objects(items) {
@@ -108,7 +117,10 @@ fn client() -> Result<&'static Client, String> {
 }
 
 fn translations(client: &Client, mode: &str, kind: &str, lang: &str) -> Names {
-    let local = load(client, &format!("{mode}/{kind}_{lang}")).unwrap_or_default();
+    let mut local = load(client, &format!("{mode}/{kind}_{lang}")).unwrap_or_default();
+    if kind == "tasks" && lang == "ko" {
+        local = crate::documents::korean_quests(&local);
+    }
     let english = if lang == "en" { Value::Null } else { load(client, &format!("{mode}/{kind}_en")).unwrap_or_default() };
     Names { local, english }
 }
@@ -142,6 +154,7 @@ fn project(source: &Source, key: CatalogKey) -> Result<Snapshot, String> {
     let mut entries = Vec::with_capacity(items.len());
     let mut names = BTreeMap::new();
     let mut short_names = Vec::new();
+    let aliases: Value = serde_json::from_str(include_str!("../../data/item_alias.json")).unwrap_or_default();
     for (id, item) in items {
         let Some(name) = source.names.get(&item["name"]) else {
             continue;
@@ -150,6 +163,16 @@ fn project(source: &Source, key: CatalogKey) -> Result<Snapshot, String> {
         names.entry(name.clone()).or_insert(entries.len());
         if let Some(short) = short.as_ref().filter(|short| !short.is_empty()) {
             short_names.push((short.clone(), entries.len()));
+        }
+        for field in ["name", "shortName"] {
+            if let Some(value) = item[field].as_str().and_then(|key| source.names.english[key].as_str()).filter(|name| !name.is_empty()) {
+                short_names.push((value.to_owned(), entries.len()));
+            }
+        }
+        for lang in ["en", key.lang] {
+            for (name, _) in aliases[lang].as_object().into_iter().flatten().filter(|(_, alias_id)| *alias_id == id) {
+                short_names.push((name.clone(), entries.len()));
+            }
         }
         let entries_for = details.by_item.remove(id.as_str()).unwrap_or_default();
         entries.push(item_entry(id, item, name, short, source, &traders, entries_for));

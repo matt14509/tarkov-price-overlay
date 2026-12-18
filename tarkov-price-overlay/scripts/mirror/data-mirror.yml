@@ -26,7 +26,7 @@ jobs:
           fetch() {
             local path="$1"; local file="out/${path//\//__}.json"
             if curl -fsSL --retry 3 --retry-delay 5 -m 180 -A "tarkov-price-overlay-mirror" "https://json.tarkov.dev/$path" -o "$file" \
-               && python3 -c "import json,sys; json.load(open(sys.argv[1], encoding='utf-8'))" "$file"; then
+               && jq -e --slurp 'length == 1' "$file" >/dev/null; then
               ok=$((ok+1)); echo "ok   $path ($(stat -c %s "$file") B)"
             else
               fail=$((fail+1)); rm -f "$file"; echo "skip $path"

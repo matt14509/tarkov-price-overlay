@@ -1,7 +1,7 @@
 # Build a portable ZIP of tarkov-price-overlay.
 #
 # What it does:
-#   Copies just the runtime files (main exe + sidecar exe + _internal/)
+#   Copies the application, Rust sidecars and native OCR assets
 #   from target\release\ into a staging folder and zips it. The result
 #   can be unzipped anywhere and run directly — no install needed.
 #
@@ -13,7 +13,8 @@
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$releaseDir = Join-Path $root "src-tauri\target\release"
+$targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'src-tauri\target' }
+$releaseDir = Join-Path $targetDir 'release'
 $binDir = Join-Path $root "src-tauri\binaries"
 # Main app exe only exists in target\release (it's the Tauri Rust binary).
 $mainExe = Join-Path $releaseDir "tarkov-price-overlay.exe"
@@ -21,23 +22,15 @@ $mainExe = Join-Path $releaseDir "tarkov-price-overlay.exe"
 # because Tauri copies files in place between builds.
 $serverExe = Join-Path $binDir "tarkov-server-x86_64-pc-windows-msvc.exe"
 $fleaExe = Join-Path $binDir "tarkov-flea-x86_64-pc-windows-msvc.exe"
-$internalDir = Join-Path $binDir "_internal"
-# 11-15: python code archive beside the sidecar exe (spec append_pkg=False) - the exe alone cannot start without it
-$serverPkg = Join-Path $binDir "tarkov-server.pkg"
+$nativeDir = Join-Path $binDir "native"
 
 # Read version from package.json
 $version = (Get-Content (Join-Path $root "package.json") -Raw | ConvertFrom-Json).version
 Write-Host "[portable] version=$version"
 
-foreach ($p in @($mainExe, $serverExe, $fleaExe, $serverPkg, "$internalDir\native\dact_native.dll", "$internalDir\native\onnxruntime.dll")) {
+foreach ($p in @($mainExe, $serverExe, $fleaExe, "$nativeDir\onnxruntime.dll", "$nativeDir\onnxruntime_providers_shared.dll", "$nativeDir\ch_PP-OCRv5_det_mobile.onnx", "$nativeDir\eslav_PP-OCRv5_rec_mobile.onnx")) {
     if (-not (Test-Path $p)) {
         throw "Missing build artifact: $p. Run scripts\build.ps1 -SkipBundle first."
-    }
-}
-
-foreach ($obsolete in @('torch', 'torchvision', 'easyocr', 'models\easyocr', 'numpy', 'numpy.libs', 'cv2', 'PIL', 'mss')) {
-    if (Test-Path -LiteralPath (Join-Path $internalDir $obsolete)) {
-        throw "Old OCR files are still staged in $obsolete. Run scripts\build.ps1 -ForcePython."
     }
 }
 
@@ -53,8 +46,7 @@ try {
     # Rename the triple-suffixed externalBin to the runtime name the app spawns.
     Copy-Item $serverExe (Join-Path $stageDir "tarkov-server.exe")
     Copy-Item $fleaExe (Join-Path $stageDir "tarkov-flea.exe")
-    Copy-Item $serverPkg (Join-Path $stageDir "tarkov-server.pkg")
-    Copy-Item -Recurse $internalDir $stageDir
+    Copy-Item -Recurse $nativeDir $stageDir
     # Third-party notices travel with the extracted app.
     Copy-Item (Join-Path $root "THIRD_PARTY_NOTICES.txt") (Join-Path $stageDir "THIRD_PARTY_NOTICES.txt")
 

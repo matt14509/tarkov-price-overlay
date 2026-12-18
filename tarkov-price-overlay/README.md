@@ -97,7 +97,7 @@
 - ⚙️ opt-out — 기본 ON, 첫 실행 1회 안내, 설정에서 끄기 가능. 피드백(설정 → ✉)도 같은 백엔드에 저장됨
 - 🔓 수집 코드는 `src/App.tsx`의 `reportEvent` 참고
 - 🗺️ 지도: 게임이 스크린샷을 저장할 때 **파일명에 적어 두는 좌표·방향**, 게임 `application` 로그의 맵 로딩 줄, 그리고 `output` 로그의 퀘스트 조건 경고 줄(스토리 챕터 진행 추정용)만 **이 PC 안에서** 읽습니다. 게임 메모리는 읽지 않습니다. 통계로는 **지도를 연 횟수**(직접 열기/스크린샷 자동)만 보내고, 스크린샷 내용(사진)은 어디에도 보내지 않습니다. 좌표·맵 이름도 보내지 않습니다 — 아래 '지도 자료 보내기'를 직접 켠 경우만 예외. 설정에서 끌 수 있고, "스크린샷 자동 정리"를 켜면 좌표가 적힌 스크린샷만 오래된 것부터 **휴지통**으로 보냅니다(영구 삭제 아님, 기본 꺼짐)
-- 🗺️ 지도 자료 보내기(선택·기본 꺼짐 — 앱을 켜면 한 번 묻고, 설정 체크로 언제든 끔): 켜면 스크린샷 파일 이름에 적힌 **맵·위치·방향 숫자만** 하루 한 번쯤 보냅니다(지도 기능 개발·개선용). 사진·날짜·시각·설치 ID 는 보내지 않고 무작위 익명 ID 로만 구분하며, 끄면 그 뒤로는 보내지 않습니다. 보내는 코드는 `python-core/map_share.py`
+- 🗺️ 지도 자료 보내기(선택·기본 꺼짐 — 앱을 켜면 한 번 묻고, 설정 체크로 언제든 끔): 켜면 스크린샷 파일 이름에 적힌 **맵·위치·방향 숫자만** 하루 한 번쯤 보냅니다(지도 기능 개발·개선용). 사진·날짜·시각·설치 ID 는 보내지 않고 무작위 익명 ID 로만 구분하며, 끄면 그 뒤로는 보내지 않습니다. 보내는 코드는 `native-core/src/server/map_share.rs`
 
 ---
 
@@ -362,40 +362,28 @@ A. [GitHub Issues](https://github.com/pado8/tarkov-price-overlay-releases/issues
 - 투명 보더리스 윈도우, 항상 위, 시스템 트레이 처리까지 다 됨
 - Electron 대비 빌드 사이즈 훨씬 작고 메모리 적게 먹음
 
-**핵심 로직 (Python 사이드카)**
-- [FastAPI](https://fastapi.tiangolo.com) (`127.0.0.1:8765`) — 로컬 HTTP 서버
-- [mss](https://python-mss.readthedocs.io) — 화면 캡처 (BitBlt 기반, 빠르고 가벼움)
-- [EasyOCR](https://github.com/JaidedAI/EasyOCR) (ko + en 동시) — 영문/한글 혼합 아이템명 잘 잡힘
-- `requests` — [tarkov.dev](https://tarkov.dev) GraphQL API 호출
-- Tauri sidecar 패턴으로 spawn, 앱 종료 시 자동 kill
-
-**가격 데이터**
-- [tarkov.dev](https://tarkov.dev) GraphQL API (무료, 무인증, 커뮤니티 운영)
-- 백그라운드 캐시 + fuzzy 매칭 (`difflib`)으로 OCR 오인식 자동 보정
+**핵심 로직 (Rust 사이드카)**
+- Axum — 루프백 HTTP 서버와 시세·퀘스트·지도 로직
+- Win32 화면 캡처 + ONNX Runtime OCR
+- `json.tarkov.dev`의 가격 데이터와 로컬 캐시, OCR 문자열 검색
+- 앱에서 사이드카를 실행하고 종료할 때 함께 닫음
 
 **빌드 / 배포**
-- PyInstaller `--onedir`로 Python 사이드카 패키징
-- Tauri EXE 빌드 후 실행 파일과 사이드카를 ZIP으로 묶음
-- 산출물: 포터블 ZIP
+- Tauri EXE와 Rust 사이드카, OCR 모델·DLL을 포터블 ZIP으로 배포
+- 로컬 빌드는 [BUILD.md](BUILD.md) 참고
 
 ### 비슷한 도구 만들 때 미리 알면 좋은 함정들
 
 1. **듀얼 모니터 + DPI 배율 좌표계**
-   WinAPI `GetCursorPos` + Per-monitor DPI awareness 안 맞춰주면 4K/125% 환경에서 좌표 어긋남. `mss.monitors` 좌표계와 클램프 필요.
+   Win32 화면 좌표와 DPI 배율이 서로 맞아야 고해상도 환경에서 OCR 영역이 어긋나지 않는다.
 
-2. **PyInstaller + torch 호환성**
-   torch 2.11+cpu는 frozen 환경에서 `c10.dll` 초기화 실패 (`WinError 1114`). **2.7.1+cpu**로 핀하면 정상.
-
-3. **EasyOCR 모델 첫 로드 비용**
-   모델 다운로드 + 워밍업 1~5분 걸려서 FastAPI lifespan에 미리 로드 권장.
-
-4. **한글 OCR 정확도**
+2. **한글 OCR 정확도**
    짧은 영숫자(`FP-100` 같은 거)는 한글 OCR이 자주 헷갈림. fuzzy 매칭(cutoff 0.6)으로 보정 + 사용자 직접 교정 매핑 저장 기능 같이 두면 좋음.
 
-5. **게임 위 click-through**
+3. **게임 위 click-through**
    단순 `alwaysOnTop`만으론 클릭이 카드에 막힘. 카드 영역 위에 있을 때만 클릭 캡처, 그 외엔 `setIgnoreCursorEvents(true)`로 통과시키는 region-based pass-through 처리 필요.
 
-6. **BattlEye 안전 가이드**
+4. **BattlEye 안전 가이드**
    메모리 read/write, DLL 인젝션, 윈도우 후킹은 100% 탐지 → 밴. **화면 캡처 + OCR + 표준 글로벌 단축키**까지가 안전 영역.
 
 ---
@@ -468,7 +456,7 @@ This program uses **screen capture + OCR (text recognition) only**.
 - ❌ Does **NOT** hook the game window or use low-level keyboard hooks
 - ❌ Does **NOT** modify any game files
 - ✅ Uses standard Win32 desktop capture (BitBlt) + a transparent topmost window + `RegisterHotKey` (OS-level hotkey)
-- 🗺️ Map: reads only the coordinates the game writes into screenshot file names, the map-loading lines of the game's `application` log and the quest-condition warning lines of the `output` log (to infer story chapter progress) — all on this PC. Screenshots (images) are never sent; only a count of map opens goes to the anonymous stats. Coordinates and map names are not sent either — unless you turn on the optional **Send map data** (asked once when you launch the app, off by default, untick it anytime in Settings): then only the map/position/facing numbers from screenshot file names are sent about once a day under a random anonymous ID (no images, dates, times or install ID), and nothing more is sent once you turn it off. Code: `python-core/map_share.py`.
+- 🗺️ Map: reads only the coordinates the game writes into screenshot file names, the map-loading lines of the game's `application` log and the quest-condition warning lines of the `output` log (to infer story chapter progress) — all on this PC. Screenshots (images) are never sent; only a count of map opens goes to the anonymous stats. Coordinates and map names are not sent either — unless you turn on the optional **Send map data** (asked once when you launch the app, off by default, untick it anytime in Settings): then only the map/position/facing numbers from screenshot file names are sent about once a day under a random anonymous ID (no images, dates, times or install ID), and nothing more is sent once you turn it off. Code: `native-core/src/server/map_share.rs`.
 
 Technically this is **the same category as YouTube screen recorders or Discord screen sharing**. It is fundamentally different from memory hacks, ESP, or aimbots.
 

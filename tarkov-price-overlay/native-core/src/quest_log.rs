@@ -9,15 +9,15 @@ const MAX_OBJECT_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Scan {
-    offset: u64,
-    events: Vec<QuestEvent>,
+    pub(crate) offset: u64,
+    pub(crate) events: Vec<QuestEvent>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
-struct QuestEvent {
-    quest_id: String,
-    status: &'static str,
-    ts: i64,
+pub(crate) struct QuestEvent {
+    pub(crate) quest_id: String,
+    pub(crate) status: &'static str,
+    pub(crate) ts: i64,
 }
 
 pub(crate) fn read(path: &Path, offset: u64) -> io::Result<Scan> {

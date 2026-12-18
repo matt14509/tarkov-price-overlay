@@ -255,7 +255,7 @@ fn os_window_visible(window: &tauri::WebviewWindow) -> bool {
     window.is_visible().unwrap_or(false)
 }
 
-/// Holds the spawned Python sidecar so we can kill it on app exit.
+/// Holds the spawned Rust sidecar so we can kill it on app exit.
 struct SidecarChild(Mutex<Option<CommandChild>>);
 
 /// Set to true when the user actually wants to quit (tray "Exit" or
@@ -1200,7 +1200,7 @@ fn relaunch_as_admin(app: tauri::AppHandle) -> Result<(), String> {
         .spawn()
         .map_err(|e| format!("elevated relaunch failed: {e}"))?;
     // Quit this (non-elevated) instance so the elevated copy can grab the
-    // single-instance lock and re-bind the Python sidecar port. Same teardown
+    // single-instance lock and re-bind the Rust sidecar port. Same teardown
     // as tray Exit. If the user cancels the UAC prompt nothing relaunches —
     // they can reopen from the Start Menu (acceptable for a rare cancel).
     if let Some(state) = app.try_state::<IsQuitting>() {
@@ -1220,7 +1220,7 @@ fn relaunch_as_admin(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 /// Consecutive quick-death restart cap. A sidecar that keeps dying within a
-/// minute is genuinely broken (missing _internal, port conflict, AV kill) —
+/// minute is genuinely broken (missing native runtime, port conflict, AV kill) —
 /// looping forever would just burn CPU re-loading OCR models.
 const SIDECAR_MAX_RESTARTS: u32 = 5;
 
@@ -1381,10 +1381,9 @@ fn sidecar_missing(err: &str) -> bool {
     if err.contains("os error 2") || err.contains("os error 3") {
         return true;
     }
-    // 11-15: 파이썬 코드 묶음이 exe 옆 tarkov-server.pkg 로 나뉘었다(spec append_pkg=False) — 백신이 둘 중 하나만 치워도 못 뜬다
     std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|d| !d.join("tarkov-server.exe").exists() || !d.join("tarkov-server.pkg").exists()))
+        .and_then(|p| p.parent().map(|d| !d.join("tarkov-server.exe").exists()))
         .unwrap_or(false)
 }
 
@@ -1645,7 +1644,7 @@ fn schedule_sidecar_restart(app: tauri::AppHandle, next: u32, why: &str) {
     let _ = app.emit("sidecar-restart", next);
     // Exponential backoff (2,4,8,16,32s ≈ 62s window): a fixed 2s delay
     // burned the whole budget in ~10s, which is SHORTER than a typical
-    // on-access AV scan of a fresh unsigned PyInstaller exe — the exact
+    // on-access AV scan of a fresh unsigned sidecar executable — the exact
     // failure this retry exists for. Crash-loop protection is preserved
     // (still a hard 5-attempt cap between healthy runs).
     let delay = Duration::from_secs(2u64 << (next.saturating_sub(1)).min(4));
@@ -1689,7 +1688,7 @@ fn wait_port_then_spawn(app: tauri::AppHandle, attempt: u32) {
     });
 }
 
-/// Spawn the Python sidecar and babysit it. If it dies while the app is NOT
+/// Spawn the Rust sidecar and babysit it. If it dies while the app is NOT
 /// quitting (crash/OOM/AV kill), respawn after 2s so lookups self-heal instead
 /// of failing with "Failed to fetch" until an app restart — the most common
 /// user-reported connection error. A sidecar that survived 60s+ resets the
@@ -1718,7 +1717,7 @@ fn spawn_and_watch_sidecar(app: tauri::AppHandle, attempt: u32) {
         Ok(v) => v,
         Err(e) => {
             // Transient spawn failures are REAL: AV scanners briefly lock
-            // fresh PyInstaller exes. Retry within the same budget instead
+            // freshly built executables. Retry within the same budget instead
             // of giving up on the very failure mode we built this for.
             let why = format!("spawn failed: {e}");
             if sidecar_blocked(&why) && !SIDECAR_BLOCKED_SENT.swap(true, Ordering::SeqCst) {
@@ -1848,7 +1847,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         // MUST be the first plugin: on a second launch this fires in the
         // ALREADY-RUNNING instance (the new process then exits itself), so we
-        // never spawn a duplicate window / Python sidecar / tray icon. Reveal
+        // never spawn a duplicate window / Rust sidecar / tray icon. Reveal
         // the existing window and tell the user it's already running — that's
         // the reported bug: tray icons stacking up because users couldn't tell
         // the app was already open.

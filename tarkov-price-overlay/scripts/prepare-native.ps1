@@ -1,4 +1,4 @@
-# Prepare the Rust OCR/capture library and the pinned offline OCR assets.
+# Prepare the pinned offline OCR assets for the Rust server.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $native = Join-Path $root 'native-core'
@@ -46,9 +46,3 @@ try {
 } finally {
     $package.Dispose()
 }
-
-& cargo build --locked --release --target x86_64-pc-windows-msvc --target-dir "$native\target" --manifest-path "$native\Cargo.toml"
-if ($LASTEXITCODE -ne 0) {
-    throw 'Rust OCR/capture build failed'
-}
-Copy-Item -LiteralPath "$native\target\x86_64-pc-windows-msvc\release\dact_native.dll" -Destination $assets -Force

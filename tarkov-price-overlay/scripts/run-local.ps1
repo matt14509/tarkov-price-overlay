@@ -9,13 +9,13 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root "src-tauri\target\release\tarkov-price-overlay.exe"
-$internalDir = Join-Path $root "src-tauri\target\release\_internal"
+$nativeDir = Join-Path $root "src-tauri\target\release\native"
 
 if (-not (Test-Path $exe)) {
     throw "Build not found at $exe. Run scripts\build.ps1 -SkipBundle."
 }
-if (-not (Test-Path $internalDir)) {
-    Write-Host "[warn] _internal\ not found at $internalDir — sidecar may fail to start." -ForegroundColor Yellow
+if (-not (Test-Path $nativeDir)) {
+    Write-Host "[warn] native\ not found at $nativeDir — sidecar may fail to start." -ForegroundColor Yellow
 }
 
 # Kill any leftover tarkov-server / tarkov-price-overlay from a previous run.

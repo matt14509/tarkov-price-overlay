@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { PYTHON_API } from "./engine";
+import { ENGINE_API } from "./engine";
 import { stat } from "./statBus";
 import { loadWebUi, panelStrings, WasmPanel } from "./WasmPanel";
 
@@ -21,7 +21,7 @@ export function SetupCheck({ t }: { t: Strings }) {
     let cancelled = false;
     void loadWebUi().then((module) => {
       if (!cancelled) {
-        view.current = module.mount_setup_check(element, panelStrings(strings.current, ["setup"]), () => `${PYTHON_API}/diag/setup`, stat);
+        view.current = module.mount_setup_check(element, panelStrings(strings.current, ["setup"]), () => `${ENGINE_API}/diag/setup`, stat);
       }
     }).catch(() => {
       if (!cancelled) setUnavailable(true);

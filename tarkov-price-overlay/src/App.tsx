@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { syncManualStarted, onManualStartedChange, clearManualStarted } from "./manualStarted";
-import { PYTHON_API, enginePort, DEFAULT_ENGINE_PORT } from "./engine";
+import { ENGINE_API, enginePort, DEFAULT_ENGINE_PORT } from "./engine";
 import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow, PhysicalPosition, PhysicalSize, LogicalSize, primaryMonitor, currentMonitor, availableMonitors, Window as TauriWindow } from "@tauri-apps/api/window";
@@ -111,7 +111,7 @@ function computeLootTier(
 let lastDiagErr = "";
 async function fetchDiagnostics(): Promise<Diagnostics | null> {
   try {
-    const res = await fetch(`${PYTHON_API}/diagnostics`);
+    const res = await fetch(`${ENGINE_API}/diagnostics`);
     if (!res.ok) {
       lastDiagErr = `http_${res.status}`;
       return null;
@@ -806,7 +806,7 @@ const submitFeedback = async (
 
 
 // 11-23 공식 빌드 확인 표식(bp)을 서버 기능에 붙인다(통계 세션 넘김 — 지금은 서버가 기록만, 막기는 나중 판).
-// 파티 = 입장 주소 · 엔진 = 사이트 연동(/health)·백업 내보내기·지도 자료 보내기. 키는 Rust 에만 있어 엔진(Python)은 직접 못 만든다 →
+// 파티 = 입장 주소 · 엔진 = 사이트 연동(/health)·백업 내보내기·지도 자료 보내기. 키는 Tauri 쪽에서 관리한다.
 // 시작 때와 30분마다 앱이 계산해 넘긴다(같은 PC 안 요청). 지도 자료는 설치 번호를 보내지 않으므로 익명 ID 로 계산한 값을 따로 준다.
 async function refreshBuildIdent(): Promise<void> {
   const iid = ensureInstallId();
@@ -814,9 +814,9 @@ async function refreshBuildIdent(): Promise<void> {
   setPartyIdent(iid, APP_VERSION, bp);
   if (!IS_MAIN_WINDOW) return;
   try {
-    const anon = ((await (await fetch(`${PYTHON_API}/mapshare/anon`)).json()) as { anon_id?: string }).anon_id ?? "";
+    const anon = ((await (await fetch(`${ENGINE_API}/mapshare/anon`)).json()) as { anon_id?: string }).anon_id ?? "";
     const bpAnon = anon ? await buildProofFor(anon) : "";
-    await fetch(`${PYTHON_API}/app/ident`, {
+    await fetch(`${ENGINE_API}/app/ident`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ iid, ver: APP_VERSION, bp, anon, bp_anon: bpAnon }),
@@ -871,7 +871,7 @@ const log = (msg: string) => {
 };
 
 /** fetch with ONE retry on a pure network failure ("Failed to fetch" =
- *  connection refused). That's the window where the Python sidecar is
+ *  connection refused). That's the window where the sidecar is
  *  restarting (crash recovery) or still cold-starting — a second attempt
  *  1.5s later usually lands. Abort (user timeout) is NOT retried. */
 async function fetchWithRetryOnce(
@@ -885,7 +885,7 @@ async function fetchWithRetryOnce(
     log(`fetch failed, retrying once in 1.5s: ${String(e)}`);
     await new Promise((r) => setTimeout(r, 1500));
     // 11-23 점검: 엔진이 그 사이 다른 포트로 다시 떴을 수 있다 — 엔진 주소면 지금 포트로 바꿔 다시
-    return fetch(url.replace(/^http:\/\/127\.0\.0\.1:\d+/, PYTHON_API), init);
+    return fetch(url.replace(/^http:\/\/127\.0\.0\.1:\d+/, ENGINE_API), init);
   }
 }
 
@@ -1123,7 +1123,7 @@ type AmmoData = { calibers: Record<string, AmmoCaliberData> };
 
 async function fetchAmmo(lang: GameLang): Promise<AmmoData | null> {
   try {
-    const res = await fetch(`${PYTHON_API}/ammo?lang=${lang}`);
+    const res = await fetch(`${ENGINE_API}/ammo?lang=${lang}`);
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -1733,7 +1733,7 @@ function App() {
       try {
         const ids = alarmsRef.current.filter((a) => a.mode === mode).map((a) => a.id);
         if (!ids.length) return;
-        const res = await fetch(`${PYTHON_API}/prices`, {
+        const res = await fetch(`${ENGINE_API}/prices`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ids, lang: getGameLang(region), game_mode: mode }),
@@ -1837,7 +1837,7 @@ function App() {
       let stale = false;
       try {
         const q = new URLSearchParams({ game_mode: region.gameMode, lang: dataLang(lang), keys: rstKeys || "none" });
-        const res = await fetch(`${PYTHON_API}/traders/resets?${q.toString()}`);
+        const res = await fetch(`${ENGINE_API}/traders/resets?${q.toString()}`);
         if (res.ok) {
           const j = (await res.json()) as { traders?: ResetRow[]; others?: ResetRow[]; stale?: boolean };
           rows = j.traders ?? [];
@@ -2277,7 +2277,7 @@ function App() {
       return;
     }
     let dead = false;
-    fetch(`${PYTHON_API}/radar/keylocks?item_id=${encodeURIComponent(id)}&lang=${encodeURIComponent(dataLang(region.lang))}&game_mode=${encodeURIComponent(region.gameMode)}`)
+    fetch(`${ENGINE_API}/radar/keylocks?item_id=${encodeURIComponent(id)}&lang=${encodeURIComponent(dataLang(region.lang))}&game_mode=${encodeURIComponent(region.gameMode)}`)
       .then((r) => (r.ok ? (r.json() as Promise<KeyLocks>) : null))
       .then((d) => {
         if (!dead) setKeyLocks(d && d.map && d.locks.length ? d : null);
@@ -2494,7 +2494,7 @@ function App() {
       // 11-09 검토: 첫 실행은 OCR 모델 로딩+백신 검사로 시세 엔진이 1분 넘게 걸릴 수 있어 60초 상한이면 알림이 유실됐다 → 5분
       for (let i = 0; i < 150 && !dead; i++) {
         try {
-          const r = await fetch(`${PYTHON_API}/catalog/active`, {
+          const r = await fetch(`${ENGINE_API}/catalog/active`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ lang: activeLang, game_mode: region.gameMode }),
@@ -2602,7 +2602,7 @@ function App() {
   }, [autoLookup]);
   useEffect(() => {
     if (!showSettings || !autoLookup) return;
-    fetch(`${PYTHON_API}/autoscan/status`)
+    fetch(`${ENGINE_API}/autoscan/status`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => setAutoTipOff(!!d?.tooltip_off))
       .catch(() => {});
@@ -2669,7 +2669,7 @@ function App() {
         if (!armed) return;
         if (misses > 8 && misses++ % 4 !== 0) return;
         const r = loadRegion();
-        const res = await fetch(`${PYTHON_API}/autoscan/peek`, {
+        const res = await fetch(`${ENGINE_API}/autoscan/peek`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ x: c.x + r.offsetX, y: c.y + r.offsetY, width: r.width, height: r.height, mirror_x: c.x - r.offsetX - r.width, cursor_x: c.x, cursor_y: c.y }),
@@ -2723,7 +2723,7 @@ function App() {
     try {
       const ctl = new AbortController();
       const tm = window.setTimeout(() => ctl.abort(), 2000);
-      const env = await (await fetch(`${PYTHON_API}/diag/env`, { signal: ctl.signal })).json();
+      const env = await (await fetch(`${ENGINE_API}/diag/env`, { signal: ctl.signal })).json();
       window.clearTimeout(tm);
       const d = env.eft_display;
       head.push(`OS ${env.os ?? "?"} · 게임 화면 ` + (d ? `mode=${d.fullscreen_mode}(0전체·1테두리없음·2최대화·3창) ${d.resolution?.Width}x${d.resolution?.Height} 모니터#${d.display}` : env.eft_display_error ?? "?"));
@@ -3105,12 +3105,12 @@ function App() {
         const data = readBackupData(localStorage);
         const body = JSON.stringify({ app_version: APP_VERSION, install_id: ensureInstallId(), data });
         if (body !== last && body.length < BACKUP_MAX_BYTES) {
-          const r = await fetch(`${PYTHON_API}/backup/snapshot`, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+          const r = await fetch(`${ENGINE_API}/backup/snapshot`, { method: "POST", headers: { "Content-Type": "application/json" }, body });
           if (!r.ok) return;
           last = body;
           pending = ((await r.json()) as { pending?: PendingRestore | null }).pending ?? null;
         } else {
-          const r = await fetch(`${PYTHON_API}/backup/pending`);
+          const r = await fetch(`${ENGINE_API}/backup/pending`);
           if (!r.ok) return;
           pending = ((await r.json()) as { pending?: PendingRestore | null }).pending ?? null;
         }
@@ -3120,7 +3120,7 @@ function App() {
         // 진행도 백업이면 이 PC 의 같은 모드 진행도(게임 기록·프로모)와 비교해 더할 것만 고른다
         let own: ProgressBackup | null = null;
         if (pending.progress?.mode) {
-          own = await fetch(`${PYTHON_API}/progress?game_mode=${encodeURIComponent(pending.progress.mode)}`)
+          own = await fetch(`${ENGINE_API}/progress?game_mode=${encodeURIComponent(pending.progress.mode)}`)
             .then((r) => (r.ok ? r.json() : null))
             .catch(() => null);
         }
@@ -3146,7 +3146,7 @@ function App() {
           L.backupAskBody.replace("{when}", when).replace("{ver}", pending.app_version || "?").replace("{items}", parts.join(" · ") || "—"),
           { title: L.backupAskTitle, kind: "warning", okLabel: L.backupAskOk, cancelLabel: L.backupAskCancel }
         ).catch(() => false);
-        await fetch(`${PYTHON_API}/backup/pending/resolve`, {
+        await fetch(`${ENGINE_API}/backup/pending/resolve`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ accept: !!yes }),
@@ -3180,7 +3180,7 @@ function App() {
         }
         if (plan.promoAdd.length) {
           const used = [...new Set([...((own?.promo_used as string[] | undefined) ?? []), ...plan.promoAdd])];
-          await fetch(`${PYTHON_API}/progress/promo`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ used }) }).catch(() => {});
+          await fetch(`${ENGINE_API}/progress/promo`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ used }) }).catch(() => {});
         }
         dailyAdd("bka"); // 하루 요약: 복원 수락
         // 11-22 설치 번호 이어받기(사용자 결정): 파일(%PROGRAMDATA%)과 localStorage 를 백업의 번호로 바꾸고, 복원 이벤트는
@@ -3602,20 +3602,20 @@ function App() {
     if (full) q.set("full", "true");
     if (radarMapRef.current) q.set("map", radarMapRef.current);
     if (radarStoryRef.current) q.set("story", radarStoryRef.current);
-    return `${PYTHON_API}/radar?${q.toString()}`;
+    return `${ENGINE_API}/radar?${q.toString()}`;
   };
   // 스크린샷 폴더 설정(사이드카에 저장) — 설정 패널을 열 때 읽고, 선택/초기화 때 보낸다
   const loadRadarFolder = async () => {
     try {
       const wasm = await loadWebUi();
-      setRadarFolder(await wasm.request_map_folder(PYTHON_API, { kind: "load" }));
+      setRadarFolder(await wasm.request_map_folder(ENGINE_API, { kind: "load" }));
     } catch {}
   };
   const setRadarFolderPath = async (path: string) => {
     setRadarFolderMsg("");
     try {
       const wasm = await loadWebUi();
-      setRadarFolder(await wasm.request_map_folder(PYTHON_API, { kind: "set_path", path }));
+      setRadarFolder(await wasm.request_map_folder(ENGINE_API, { kind: "set_path", path }));
       radarLastShotRef.current = undefined; // 새 폴더의 옛 스크린샷으로 지도가 튀지 않게 기준 다시 잡기
       log(`radar: folder set to "${path || "(auto)"}"`);
     } catch (e) {
@@ -3627,7 +3627,7 @@ function App() {
   const setRadarPrune = async (keep: number) => {
     try {
       const wasm = await loadWebUi();
-      const { prune_keep } = await wasm.request_map_folder(PYTHON_API, { kind: "set_prune", keep });
+      const { prune_keep } = await wasm.request_map_folder(ENGINE_API, { kind: "set_prune", keep });
       setRadarFolder((folder) => folder ? { ...folder, prune_keep } : folder);
       log(`radar: prune keep = ${prune_keep ?? "off"}`);
     } catch (e) {
@@ -3637,7 +3637,7 @@ function App() {
   const toggleAutoShot = async () => {
     try {
       const wasm = await loadWebUi();
-      setAutoShot(await wasm.request_auto_shot(PYTHON_API, { kind: "toggle" }));
+      setAutoShot(await wasm.request_auto_shot(ENGINE_API, { kind: "toggle" }));
     } catch {}
   };
   const saveScreenshotKeys = async (key: string, manualKey: string | null) => {
@@ -3645,7 +3645,7 @@ function App() {
     setScreenshotKeysFailed(false);
     try {
       const wasm = await loadWebUi();
-      setAutoShot(await wasm.request_auto_shot(PYTHON_API, { kind: "set_keys", key, manual_key: manualKey }));
+      setAutoShot(await wasm.request_auto_shot(ENGINE_API, { kind: "set_keys", key, manual_key: manualKey }));
     } catch (e) {
       setScreenshotKeysFailed(true);
       log(`radar: failed to save screenshot keys: ${String(e)}`);
@@ -3670,7 +3670,7 @@ function App() {
       case "pick_folder": return pickRadarFolder();
       case "auto_folder": return setRadarFolderPath("");
       case "open_folder":
-        return loadWebUi().then((wasm) => wasm.request_map_folder(PYTHON_API, { kind: "open" }))
+        return loadWebUi().then((wasm) => wasm.request_map_folder(ENGINE_API, { kind: "open" }))
           .catch((e) => log(`radar: open folder failed ${String(e)}`));
       case "prune": return setRadarPrune(action.keep);
       case "check": {
@@ -3708,7 +3708,7 @@ function App() {
       try {
         const wasm = await loadWebUi();
         if (!controller.signal.aborted) {
-          const status = await wasm.request_auto_shot(PYTHON_API, { kind: "load" }, controller.signal);
+          const status = await wasm.request_auto_shot(ENGINE_API, { kind: "load" }, controller.signal);
           if (!controller.signal.aborted) setAutoShot(status);
         }
       } catch {
@@ -4728,7 +4728,7 @@ function App() {
     // 11-04: 진행도를 못 읽으면 #sync-fail=<이유> 로 열어 사이트가 GA4(sync_fail_hash)로 센다 — 전엔 그냥 열려 실패가 안 보였다
     let hash = "#sync-fail=sidecar";
     try {
-      const r = await fetch(`${PYTHON_API}/progress?game_mode=${encodeURIComponent(questDisplayMode)}`);
+      const r = await fetch(`${ENGINE_API}/progress?game_mode=${encodeURIComponent(questDisplayMode)}`);
       if (r.ok) {
         const p = await r.json();
         // 11-06: 진영(faction·faction_source)도 넘긴다 — 사이트 필요 아이템·'받을 수 있는 것만'이 반대 진영 판을 뺀다
@@ -4757,7 +4757,7 @@ function App() {
     let tries = 0;
     let timer: number | null = null;
     const push = () => {
-      fetch(`${PYTHON_API}/sync/hideout`, {
+      fetch(`${ENGINE_API}/sync/hideout`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // mode = 앱이 지금 쓰는 퀘스트 서버 → 가이드 사이트 첫 연동이 사이트 기본값(PVP) 대신 이걸 따른다
@@ -4821,7 +4821,7 @@ function App() {
   };
   const fetchHideoutStations = async (lang: Lang) => {
     try {
-      const res = await fetch(`${PYTHON_API}/hideout/stations?lang=${dataLang(lang)}`);
+      const res = await fetch(`${ENGINE_API}/hideout/stations?lang=${dataLang(lang)}`);
       if (res.ok) setHideoutStations(await res.json());
     } catch {
       // non-fatal; stations list shows as empty
@@ -4907,7 +4907,7 @@ function App() {
   // Quest tracker helpers — talk to the localhost FastAPI server.
   const fetchQuestStatus = async (): Promise<boolean> => {
     try {
-      const res = await fetch(`${PYTHON_API}/quests/status`);
+      const res = await fetch(`${ENGINE_API}/quests/status`);
       if (!res.ok) return false;
       const data: QuestStatus = await res.json();
       setQuestStatus(data);
@@ -4944,7 +4944,7 @@ function App() {
   };
   const setQuestEnabled = async (enabled: boolean) => {
     try {
-      const res = await fetch(`${PYTHON_API}/quests/enabled`, {
+      const res = await fetch(`${ENGINE_API}/quests/enabled`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled }),
@@ -4956,7 +4956,7 @@ function App() {
   };
   const submitQuestPath = async (path: string) => {
     try {
-      const res = await fetch(`${PYTHON_API}/quests/path`, {
+      const res = await fetch(`${ENGINE_API}/quests/path`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ path }),
@@ -4974,7 +4974,7 @@ function App() {
     // events are ignored — for EFT wipes/season resets where old logs would
     // otherwise resurrect last season's progress. A plain reset undoes it.
     try {
-      const res = await fetch(`${PYTHON_API}/quests/reset`, {
+      const res = await fetch(`${ENGINE_API}/quests/reset`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -5005,9 +5005,7 @@ function App() {
     }
   };
 
-  // Pull the quest tracker status on mount. The Python sidecar warms up
-  // EasyOCR models for several seconds before it answers HTTP, so the first
-  // fetch usually fails — back off and retry until we get a response.
+  // Pull the quest tracker status on mount and retry while the sidecar is starting.
   // Settings open also re-fetches so counts stay current after gameplay.
   useEffect(() => {
     let cancelled = false;
@@ -5559,7 +5557,7 @@ function App() {
         const timeoutId = setTimeout(() => controller.abort(), 120000);
         const t0 = performance.now(); // 응답 시간(하루 요약의 lat 중앙값)
         try {
-          const res = await fetchWithRetryOnce(`${PYTHON_API}/lookup`, {
+          const res = await fetchWithRetryOnce(`${ENGINE_API}/lookup`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             signal: controller.signal,
@@ -5852,7 +5850,7 @@ function App() {
     });
     dailyAdd("man"); // 직접 입력·기록 재조회 횟수(하루 요약)
     try {
-      const res = await fetchWithRetryOnce(`${PYTHON_API}/lookup`, {
+      const res = await fetchWithRetryOnce(`${ENGINE_API}/lookup`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
@@ -6319,7 +6317,7 @@ function App() {
         }} onAction={handleOverlayHeader} />
         {reference && <WasmPanel name="reference" key={typeof reference === "string" ? reference : `${reference.kind}:${reference.id}:${reference.mode ?? ""}`} data={{
           t: panelStrings(t, ["ref", "radarPrep", "radarSide"], ["radarSwitch", "radarKey", "radarFlare", "radarItem", "radarPaid", "radarCoop", "radarNoBag", "radarClimb", "radarTime"]),
-          engine: PYTHON_API, lang: dataLang(region.lang),
+          engine: ENGINE_API, lang: dataLang(region.lang),
           mode: (typeof reference === "object" ? reference.mode : undefined) ?? (radarData?.raid?.state === "raid" ? mapMode : region.gameMode),
           initial: typeof reference === "string" ? null : reference,
           initial_raid: reference === "raid",

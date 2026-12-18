@@ -159,7 +159,7 @@ fn read_requirements(ocr: &mut OcrEngine, image: &RgbImage, layout: dialog::Layo
 
 fn assets() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-    let packaged = exe.parent().ok_or("Нет папки программы.")?.join("_internal/native");
+    let packaged = exe.parent().ok_or("Нет папки программы.")?.join("native");
     if packaged.is_dir() {
         return Ok(packaged);
     }

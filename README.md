@@ -63,22 +63,22 @@ Escape from Tarkov(타르코프)에서 인벤토리 아이템에 마우스를 �
 
 ## 소스에서 빌드 (개발자용)
 
-하이브리드 아키텍처 — **Rust** 화면 캡처 + PP-OCRv5, **Python** HTTP 사이드카, **Tauri 2** 윈도우 + **React/TypeScript** UI. 시세 데이터는 [tarkov.dev](https://tarkov.dev) 공개 GraphQL API.
+**Rust** 화면 캡처, PP-OCRv5, Axum HTTP 사이드카. **Tauri 2** 윈도우에 Yew와 React/TypeScript 웹 UI를 표시합니다. 시세 데이터는 [tarkov.dev](https://tarkov.dev)에서 가져옵니다.
 
 ```
 tarkov-price-overlay/
-├─ python-core/   # 화면 캡처 + OCR + tarkov.dev 조회 (FastAPI 로컬 사이드카)
+├─ native-core/   # Rust 서버, 화면 캡처 및 OCR
+├─ web-ui/        # Yew 및 WebAssembly UI
 ├─ src/           # React 프론트엔드 (투명 오버레이 UI)
 └─ src-tauri/     # Tauri (Rust) 윈도우·시스템 통합
 ```
 
-요구: Node 18+, Rust(stable), Python 3.11+.
+요구: Node 22, Rust stable, Visual Studio C++ Build Tools.
 
 ```bash
 cd tarkov-price-overlay
 npm install
-npm run tauri dev            # 개발 실행
-# 릴리즈 빌드(PyInstaller 사이드카 + NSIS 인스톨러): scripts/build.ps1
+pwsh -File scripts/build.ps1 -SkipBundle
 ```
 
 ## 링크
@@ -107,7 +107,7 @@ MIT. 본 도구는 **비공식 도구**이며 Battlestate Games와 무관합니�
 
 **Features** — flea price / 24h range / price-per-slot · best trader · barters (both directions) · hideout crafts & upgrades (FiR flags) · quest auto-sync · ammo comparison matrix · loot tier · PVP/PVE split · Korean / English / Russian (beta) UI.
 
-**Build from source** — Rust screen capture and PP-OCRv5, Python HTTP sidecar, Tauri 2, and React/TS. Prices from the [tarkov.dev](https://tarkov.dev) API.
+**Build from source** — Rust screen capture, PP-OCRv5, an Axum sidecar, and a Tauri 2 web interface. Prices from the [tarkov.dev](https://tarkov.dev) API.
 
 ```bash
 cd tarkov-price-overlay

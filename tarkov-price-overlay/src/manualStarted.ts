@@ -2,7 +2,7 @@
 // 직접 표시한다(사용자 결정). 손 달성 표시(tarkov.manualQuestDone)처럼 모드별(pvp·pve·season — 게임 로그 추적기와 같은 이름)로
 // localStorage 에 두고, App 이 엔진에 넘긴다(POST /quests/manual-started — 지도·카드·사이트 연동이 진행 중에 더한다).
 // 로그에 그 퀘스트의 완료·실패가 오면 지도 응답(manual_resolved)으로 알려 와 여기서 지운다.
-import { PYTHON_API } from "./engine";
+import { ENGINE_API } from "./engine";
 import { stat } from "./statBus";
 
 export const MANUAL_STARTED_KEY = "tarkov.manualQuestStarted";
@@ -81,7 +81,7 @@ export function syncManualStarted(): Promise<void> {
     do {
       syncAgain = false;
       try {
-        await fetch(`${PYTHON_API}/quests/manual-started`, {
+        await fetch(`${ENGINE_API}/quests/manual-started`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ by_mode: loadManualStarted() }),

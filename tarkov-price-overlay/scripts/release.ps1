@@ -59,10 +59,10 @@ if ($dirty) {
 
 # 3. Full build
 # Kill any running app/sidecar first — they hold file locks on
-# target\release + binaries\_internal and the build dies with os error 5/32
+# target\release + binaries\native and the build dies with os error 5/32
 # (this bit us on v1.1.0 and v1.1.1).
 # -like: the staged sidecar runs as "tarkov-server-x86_64-pc-windows-msvc",
-# which an exact-name match misses (and it then locks _internal during build).
+# which an exact-name match misses (and it then locks the runtime files during build).
 $leftover = Get-Process | Where-Object { $_.ProcessName -like "tarkov-server*" -or $_.ProcessName -eq "tarkov-price-overlay" }
 if ($leftover) {
     $leftover | ForEach-Object {

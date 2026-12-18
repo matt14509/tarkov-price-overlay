@@ -6,9 +6,8 @@ import ts from "typescript";
 const source = await readFile(new URL("../src/lootIcons.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } });
 const icons = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
-const radar = await readFile(new URL("../python-core/radar.py", import.meta.url), "utf8");
-const table = radar.match(/LOOT_GROUPS: dict = \{([\s\S]*?)\n\}/)[1];
-const kinds = [...table.matchAll(/"([a-z-]+)": "[a-z]"/g)].map((m) => m[1]);
+const { radar: { LOOT_GROUPS: groupsByKind } } = JSON.parse(await readFile(new URL("../native-core/data/map_rules.json", import.meta.url), "utf8"));
+const kinds = Object.keys(groupsByKind);
 
 test("엔진의 상자 종류 전부에 전용 아이콘이 있다", () => {
   assert.ok(kinds.length >= 27);
@@ -16,7 +15,7 @@ test("엔진의 상자 종류 전부에 전용 아이콘이 있다", () => {
 });
 
 test("묶음 대표 아이콘과 모르는 종류", () => {
-  const groups = new Set([...table.matchAll(/"[a-z-]+": "([a-z])"/g)].map((m) => m[1]));
+  const groups = new Set(Object.values(groupsByKind));
   assert.equal(groups.size, 10);
   for (const g of groups) assert.ok(icons.LOOT_ICON_PATH[icons.LOOT_GROUP_ICON[g]], g);
   assert.equal(icons.lootIconOf("safe", "b"), "safe");

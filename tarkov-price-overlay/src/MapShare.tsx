@@ -1,8 +1,8 @@
 // 지도 자료 보내기(선택·기본 꺼짐). 사용자가 켠 경우에만 사이드카 /mapshare/send 를 부른다.
-// 11-19 앱 실행 때 묻던 창(MapShareAsk)은 없앴다(사용자: 이미 켠 사람만 계속, 새로 켜는 건 설정 체크로만). 설정엔 체크 한 줄(MapShareSettings) — 내용·형식은 python-core/map_share.py.
+// 11-19 앱 실행 때 묻던 창(MapShareAsk)은 없앴다(사용자: 이미 켠 사람만 계속, 새로 켜는 건 설정 체크로만). 설정엔 체크 한 줄(MapShareSettings) — 내용·형식은 native-core/src/server/map_share.rs.
 // 11-11 닫힘: 서버가 받기를 멈추면(Worker vars.CLOSED) 묻는 창을 띄우지 않고 설정에 '지금은 받지 않아요' — 켬 값은 사용자 것이라 그대로.
 import { useEffect, useRef } from "react";
-import { PYTHON_API } from "./engine";
+import { ENGINE_API } from "./engine";
 import { stat } from "./statBus";
 import { panelStrings, WasmPanel } from "./WasmPanel";
 
@@ -54,7 +54,7 @@ export function useMapShareAuto(on: boolean, onClosed?: (closed: boolean, first:
     if (!on) return;
     stat("msh"); // 11-10 통계: 켜 둔 채 실행한 횟수(하루 요약) → 켠 사람 수
     const go = () => {
-      fetch(`${PYTHON_API}/mapshare/send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ force: false }) })
+      fetch(`${ENGINE_API}/mapshare/send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ force: false }) })
         .then((r) => r.json())
         .then((j: { ok?: boolean; sent?: number; skipped?: string; closed?: boolean; closed_new?: boolean; reopened?: boolean }) => {
           if (j.closed) {

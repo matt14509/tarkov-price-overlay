@@ -13,7 +13,7 @@ Other sources (no notice text required, credited in the app's Settings):
 
 ================================================================================
 karpitony/eft-where-am-i — https://github.com/karpitony/eft-where-am-i
-Used for: map preset name table (python-core/radar.py)
+Used for: map preset name table (native-core/src/server/raid_logs.rs)
 --------------------------------------------------------------------------------
 MIT License
 
@@ -42,7 +42,7 @@ SOFTWARE.
 
 the-hideout/tarkov-dev — https://github.com/the-hideout/tarkov-dev
 
-Used for: map coordinate transforms taken from maps.json (python-core/data/td_maps.json)
+Used for: map coordinate transforms taken from maps.json (native-core/data/td_maps.json)
 
 --------------------------------------------------------------------------------
 MIT License

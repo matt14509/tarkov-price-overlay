@@ -1,0 +1,313 @@
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::Json;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use dact_native::game_paths::{read_json, save_json};
+use crate::{error, App, HttpResult};
+
+const PAUSE: u16 = 0x13;
+const PRINT: u16 = 0x2c;
+const MODIFIERS: [u16; 5] = [0x10, 0x11, 0x12, 0x5b, 0x5c];
+
+fn key(name: &str) -> Option<u16> {
+    match name {
+        "Pause" => Some(PAUSE), "PrintScreen" => Some(PRINT), "Insert" => Some(0x2d), "Delete" => Some(0x2e), "Home" => Some(0x24), "End" => Some(0x23), "PageUp" => Some(0x21), "PageDown" => Some(0x22), "Space" => Some(0x20), "ScrollLock" => Some(0x91),
+        value if value.len() == 1 && (value.as_bytes()[0].is_ascii_uppercase() || value.as_bytes()[0].is_ascii_digit()) => Some(u16::from(value.as_bytes()[0])),
+        value if value.starts_with('F') => value[1..].parse::<u16>().ok().filter(|value| (1..=12).contains(value)).map(|value| 0x6f + value),
+        _ => None,
+    }
+}
+
+fn name(vk: u16) -> String {
+    match vk {
+        PAUSE => "Pause".into(), PRINT => "PrintScreen".into(), 0x2d => "Insert".into(), 0x2e => "Delete".into(), 0x24 => "Home".into(), 0x23 => "End".into(), 0x21 => "PageUp".into(), 0x22 => "PageDown".into(), 0x20 => "Space".into(), 0x91 => "ScrollLock".into(),
+        0x70..=0x7b => format!("F{}", vk - 0x6f),
+        value => char::from_u32(u32::from(value)).unwrap_or('?').to_string(),
+    }
+}
+
+fn game_key(document: &Value) -> u16 {
+    let rows = document["keyBindings"].as_array().or_else(|| document["allKeyBindings"].as_array());
+    for row in rows.into_iter().flatten().filter(|row| row["keyName"] == "MakeScreenshot") {
+        for variant in row["variants"].as_array().into_iter().flatten() {
+            let Some(codes) = variant["keyCode"].as_array().filter(|codes| codes.len() == 1) else {
+                continue;
+            };
+            let name = codes[0].as_str().unwrap_or_default();
+            if matches!(name, "Print" | "SysReq") {
+                return PRINT;
+            }
+            if let Some(vk) = key(name.strip_prefix("Alpha").unwrap_or(name)) {
+                return vk;
+            }
+        }
+    }
+    PRINT
+}
+
+pub struct Controller {
+    path: PathBuf,
+    at: Instant,
+    game_key_at: Option<Instant>,
+    game_key: u16,
+    toggle: u16,
+    manual: Option<u16>,
+    enabled: bool,
+    in_game: bool,
+    in_raid: bool,
+    next_raid_check: f64,
+    previous_down: bool,
+    manual_down: bool,
+    next_shot: f64,
+    suppress_until: f64,
+    count: u64,
+    error: Option<&'static str>,
+}
+
+impl Controller {
+    pub fn load(directory: &Path) -> Self {
+        let path = directory.join("screenshot-keys.json");
+        let value = read_json(&path).unwrap_or_default();
+        let (toggle, manual) = parse_keys(value["key"].as_str().unwrap_or("Pause"), value["manual_key"].as_str()).unwrap_or((PAUSE, None));
+        Self { path, at: Instant::now(), game_key_at: None, game_key: PRINT, toggle, manual, enabled: false, in_game: false, in_raid: false, next_raid_check: 0.0, previous_down: false, manual_down: false, next_shot: 0.0, suppress_until: 0.0, count: 0, error: None }
+    }
+
+    fn refresh_game_key(&mut self) {
+        if self.game_key_at.is_some_and(|at| at.elapsed() < Duration::from_secs(5)) {
+            return;
+        }
+        self.game_key_at = Some(Instant::now());
+        if let Some(path) = std::env::var_os("APPDATA").map(PathBuf::from).map(|path| path.join("Battlestate Games/Escape from Tarkov/Settings/Control.ini")) {
+            if let Ok(value) = read_json(&path) {
+                self.game_key = game_key(&value);
+            }
+        }
+    }
+
+    pub fn status(&mut self) -> Value {
+        self.refresh_game_key();
+        json!({"enabled": self.enabled, "in_game": self.in_game, "in_raid": self.in_raid, "interval_ms": 3000, "count": self.count, "error": self.error, "key": name(self.toggle), "manual_key": self.manual.map(name), "game_key": name(self.game_key)})
+    }
+
+    fn enable(&mut self, enabled: bool) {
+        if enabled == self.enabled {
+            return;
+        }
+        self.enabled = enabled;
+        self.error = None;
+        if enabled {
+            self.next_shot = 0.0;
+            self.next_raid_check = 0.0;
+        } else {
+            self.in_game = false;
+            self.in_raid = false;
+            self.suppress_until = 0.0;
+        }
+    }
+
+    fn set_keys(&mut self, request: Keys) -> Result<Value, &'static str> {
+        self.refresh_game_key();
+        let (toggle, manual) = parse_keys(&request.key, request.manual_key.as_deref())?;
+        if manual.is_none() && toggle == self.game_key {
+            return Err("duplicate_screenshot_key");
+        }
+        save_json(&self.path, &json!({"key": request.key, "manual_key": request.manual_key})).map_err(|_| "settings_save_failed")?;
+        if toggle != self.toggle {
+            self.previous_down = key_state(toggle) & 0x8000 != 0;
+            self.suppress_until = 0.0;
+        }
+        if manual != self.manual {
+            self.manual_down = manual.is_some_and(|vk| key_state(vk) & 0x8000 != 0);
+        }
+        self.toggle = toggle;
+        self.manual = manual;
+        Ok(self.status())
+    }
+
+    fn step(&mut self, now: f64, key_state: impl Fn(u16) -> u16, focused: impl Fn() -> bool, in_raid: impl FnOnce() -> bool, send: impl FnOnce(u16) -> bool) {
+        let toggle = key_state(self.toggle);
+        let manual = self.manual.map(&key_state).unwrap_or(0);
+        let mut toggle_pressed = !self.previous_down && toggle & 0x8001 != 0;
+        let mut manual_pressed = !self.manual_down && manual & 0x8001 != 0;
+        self.previous_down = toggle & 0x8000 != 0;
+        self.manual_down = manual & 0x8000 != 0;
+        if (toggle_pressed || manual_pressed) && MODIFIERS.into_iter().any(|key| key_state(key) & 0x8000 != 0) {
+            toggle_pressed = false;
+            manual_pressed = false;
+        }
+        if toggle_pressed && now >= self.suppress_until && (self.manual.is_some() || self.toggle != self.game_key) {
+            self.enable(!self.enabled);
+        }
+        let game_focused = (self.enabled || manual_pressed) && focused();
+        self.in_game = self.enabled && game_focused;
+        let due = self.in_game && now >= self.next_shot;
+        if !self.enabled {
+            self.in_raid = false;
+        } else if now >= self.next_raid_check || due && self.in_raid {
+            self.next_raid_check = now + 0.5;
+            self.in_raid = in_raid();
+            if !self.in_raid {
+                self.next_shot = 0.0;
+            }
+        }
+        if !game_focused {
+            return;
+        }
+        let timed = self.in_raid && now >= self.next_shot;
+        if !timed && !manual_pressed {
+            return;
+        }
+        if self.in_raid {
+            self.next_shot = now + 3.0;
+        }
+        if manual_pressed && self.manual == Some(self.game_key) {
+            return;
+        }
+        let ok = send(self.game_key);
+        if self.game_key == self.toggle {
+            self.previous_down = key_state(self.game_key) & 0x8000 != 0;
+            self.suppress_until = now + 0.23;
+        }
+        if self.manual == Some(self.game_key) {
+            self.manual_down = key_state(self.game_key) & 0x8000 != 0;
+        }
+        if self.enabled {
+            if ok {
+                self.count += u64::from(timed);
+                self.error = None;
+            } else {
+                self.error = Some("uipi");
+            }
+        }
+    }
+
+    pub fn tick(&mut self, in_raid: impl FnOnce() -> bool) {
+        self.refresh_game_key();
+        self.step(self.at.elapsed().as_secs_f64(), key_state, game_focused, in_raid, send_key);
+    }
+
+    pub fn initialize(&mut self) {
+        self.previous_down = key_state(self.toggle) & 0x8000 != 0;
+        self.manual_down = self.manual.is_some_and(|vk| key_state(vk) & 0x8000 != 0);
+    }
+}
+
+fn parse_keys(toggle: &str, manual: Option<&str>) -> Result<(u16, Option<u16>), &'static str> {
+    let toggle = key(toggle).ok_or("unsupported_screenshot_key")?;
+    let manual = manual.map(|name| key(name).ok_or("unsupported_screenshot_key")).transpose()?;
+    if Some(toggle) == manual {
+        return Err("duplicate_screenshot_key");
+    }
+    Ok((toggle, manual))
+}
+
+#[derive(Default, Deserialize)]
+pub struct Enable {
+    enabled: Option<bool>,
+}
+
+#[derive(Deserialize)]
+pub struct Keys {
+    key: String,
+    manual_key: Option<String>,
+}
+
+pub async fn status(State(app): State<App>) -> Json<Value> {
+    Json(app.auto_shot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).status())
+}
+
+pub async fn enable(State(app): State<App>, request: Option<Json<Enable>>) -> Json<Value> {
+    let mut controller = app.auto_shot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let enabled = request.and_then(|Json(request)| request.enabled).unwrap_or(!controller.enabled);
+    controller.enable(enabled);
+    Json(controller.status())
+}
+
+pub async fn keys(State(app): State<App>, Json(request): Json<Keys>) -> HttpResult {
+    app.auto_shot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).set_keys(request).map(Json).map_err(|message| error(StatusCode::BAD_REQUEST, message))
+}
+
+#[cfg(windows)]
+fn key_state(vk: u16) -> u16 {
+    unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(vk)) as u16 }
+}
+
+#[cfg(windows)]
+fn game_focused() -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId};
+    let window = unsafe { GetForegroundWindow() };
+    if window.is_null() {
+        return false;
+    }
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(window, &mut pid) };
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if !process.is_null() {
+        let mut path = [0u16; 520];
+        let mut size = path.len() as u32;
+        let result = unsafe { QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut size) };
+        unsafe { CloseHandle(process) };
+        if result != 0 && String::from_utf16_lossy(&path[..size as usize]).rsplit('\\').next().is_some_and(|name| name.to_ascii_lowercase().starts_with("escapefromtarkov")) {
+            return true;
+        }
+    }
+    let mut title = [0u16; 128];
+    let length = unsafe { GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32) };
+    length > 0 && String::from_utf16_lossy(&title[..length as usize]).trim().eq_ignore_ascii_case("EscapeFromTarkov")
+}
+
+#[cfg(windows)]
+fn send_key(vk: u16) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP};
+    if !game_focused() {
+        return false;
+    }
+    let scan = if vk == PRINT { 0x37 } else { unsafe { MapVirtualKeyW(u32::from(vk), 0) as u16 } };
+    let flags = if matches!(vk, PRINT | 0x21..=0x24 | 0x2d | 0x2e) { KEYEVENTF_EXTENDEDKEY } else { 0 };
+    let input = |flags| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 } } };
+    if unsafe { SendInput(1, &input(flags), std::mem::size_of::<INPUT>() as i32) } != 1 {
+        return false;
+    }
+    std::thread::sleep(Duration::from_millis(30));
+    unsafe { SendInput(1, &input(flags | KEYEVENTF_KEYUP), std::mem::size_of::<INPUT>() as i32) == 1 }
+}
+
+#[cfg(not(windows))]
+fn key_state(_: u16) -> u16 { 0 }
+#[cfg(not(windows))]
+fn game_focused() -> bool { false }
+#[cfg(not(windows))]
+fn send_key(_: u16) -> bool { false }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn captures_only_in_a_focused_raid_and_keeps_native_manual_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut controller = Controller::load(directory.path());
+        let game = json!({"allKeyBindings": [{"keyName": "MakeScreenshot", "variants": [{"keyCode": ["F11"]}]}]});
+        controller.game_key = game_key(&game);
+        assert_eq!(controller.game_key, 0x7a);
+        controller.manual = Some(controller.game_key);
+        let mut sent = Vec::new();
+        controller.step(0.0, |key| if key == PAUSE { 0x8000 } else { 0 }, || true, || false, |key| { sent.push(key); true });
+        assert!(controller.enabled);
+        assert!(sent.is_empty());
+        controller.step(1.0, |_| 0, || false, || true, |key| { sent.push(key); true });
+        assert!(sent.is_empty());
+        controller.step(2.0, |_| 0, || true, || true, |key| { sent.push(key); true });
+        assert_eq!(sent, [0x7a]);
+        controller.step(2.1, |key| if key == 0x7a { 0x8000 } else { 0 }, || true, || true, |key| { sent.push(key); true });
+        assert_eq!(sent, [0x7a]);
+        assert_eq!(controller.count, 1);
+    }
+}

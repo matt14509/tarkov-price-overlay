@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, Metadata};
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use flate2::read::GzDecoder;
-use serde::Deserialize;
+use flate2::write::GzEncoder;
+use flate2::Compression;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::upstream;
@@ -28,7 +30,7 @@ impl CatalogKey {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub(crate) struct Snapshot {
     pub v: u32,
     pub ts: f64,
@@ -57,11 +59,12 @@ pub struct Catalogs {
     directory: PathBuf,
     current: Mutex<HashMap<CatalogKey, Loaded>>,
     requests: Mutex<HashMap<CatalogKey, Option<Instant>>>,
+    active: Mutex<HashSet<CatalogKey>>,
 }
 
 impl Catalogs {
     pub fn new(directory: PathBuf) -> Self {
-        Self { directory, current: Mutex::new(HashMap::new()), requests: Mutex::new(HashMap::new()) }
+        Self { directory, current: Mutex::new(HashMap::new()), requests: Mutex::new(HashMap::new()), active: Mutex::default() }
     }
 
     pub fn load(&self, key: CatalogKey) -> Option<Arc<Catalog>> {
@@ -88,6 +91,7 @@ impl Catalogs {
     }
 
     pub fn refresh(&self, key: CatalogKey) {
+        self.active.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key);
         if self.load(key).is_some_and(|catalog| catalog.age() < 600) {
             return;
         }
@@ -101,6 +105,9 @@ impl Catalogs {
         drop(requests);
         match upstream::fetch(key).and_then(|snapshot| Catalog::from_snapshot(snapshot, key, "json").map_err(str::to_owned)) {
             Ok(catalog) => {
+                if let Err(error) = self.save(key, &catalog.snapshot) {
+                    eprintln!("[catalog] snapshot save: {error}");
+                }
                 if let Ok(mut current) = self.current.lock() {
                     current.insert(key, (None, 0, Arc::new(catalog)));
                 }
@@ -110,6 +117,31 @@ impl Catalogs {
         if let Ok(mut requests) = self.requests.lock() {
             requests.insert(key, Some(Instant::now() + Duration::from_secs(30)));
         }
+    }
+
+    pub fn refresh_active(&self) {
+        let keys: Vec<_> = self.active.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().copied().collect();
+        for key in keys {
+            self.refresh(key);
+        }
+    }
+
+    pub fn mark_active(&self, key: CatalogKey) {
+        self.active.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key);
+    }
+
+    pub fn refreshing(&self, key: CatalogKey) -> bool {
+        self.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key).is_some_and(Option::is_none)
+    }
+
+    fn save(&self, key: CatalogKey, snapshot: &Snapshot) -> std::io::Result<()> {
+        std::fs::create_dir_all(&self.directory)?;
+        let mut file = tempfile::NamedTempFile::new_in(&self.directory)?;
+        let mut encoder = GzEncoder::new(file.as_file_mut(), Compression::new(5));
+        serde_json::to_writer(&mut encoder, snapshot).map_err(std::io::Error::other)?;
+        encoder.finish()?.sync_all()?;
+        file.persist(self.directory.join(format!("{}_{}.json.gz", key.lang, key.mode))).map_err(|error| error.error)?;
+        Ok(())
     }
 
     pub fn status(&self) -> Value {

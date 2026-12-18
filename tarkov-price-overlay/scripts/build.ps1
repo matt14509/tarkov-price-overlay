@@ -1,164 +1,38 @@
-# Integrated build for the portable Tarkov Price Overlay.
-#
-# Run from C:\project root in PowerShell:
-#   pwsh -File scripts\build.ps1
-# or:
-#   powershell -ExecutionPolicy Bypass -File scripts\build.ps1
-#
-# Flags (for faster iteration on the parts you actually changed):
-#   -SkipPython   reuse the already-staged sidecar in src-tauri\binaries\
-#                 (3-5 min saved; safe ONLY when no python-core/* changed)
-#   -SkipBundle   build the EXE without creating the portable ZIP
-#   -SkipDeps     skip `pip install` step (no-op if requirements.txt unchanged
-#                 since last build — kept as an opt-in escape hatch)
-#
-# Typical loops:
-#   UI / Rust tweak only ......... build.ps1 -SkipPython -SkipBundle   (~1 min)
-#   backend edit ................. build.ps1 -SkipBundle               (~4 min)
-#   full release prep ............ build.ps1                           (~5-8 min)
-#
-# Prereqs (one-time):
-#   - python-core/.venv exists (python -m venv python-core/.venv)
-#   - npm install run at repo root
-#   - rust + tauri CLI (cargo install tauri-cli OR npm-installed via @tauri-apps/cli)
-
+# Build the Windows application and its Rust sidecars.
+# Pass -SkipBundle to skip the portable ZIP during local development.
 param(
-    [switch]$SkipPython,
-    [switch]$SkipBundle,
-    [switch]$SkipDeps,
-    # Force the native engine build and PyInstaller packaging even if the cached inputs match.
-    [switch]$ForcePython
+    [switch]$SkipBundle
 )
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
+$native = Join-Path $root 'native-core'
+$staged = Join-Path $root 'src-tauri\binaries'
+$platform = 'x86_64-pc-windows-msvc'
+$assets = Join-Path $staged 'native'
+New-Item -ItemType Directory -Force -Path $staged, $assets | Out-Null
 
-# Remove-Item with retries. Freshly written PyInstaller trees get transiently
-# locked (AV scan, just-killed process still releasing DLL handles) and a
-# single failed delete used to abort the whole build mid-way — leaving a
-# stale .pybuild-hash so the NEXT build needlessly re-ran PyInstaller too.
-function Remove-DirWithRetry([string]$path, [int]$tries = 3) {
-    for ($i = 1; $i -le $tries; $i++) {
-        try {
-            if (Test-Path $path) { Remove-Item -Recurse -Force $path -ErrorAction Stop }
-            return
-        } catch {
-            if ($i -eq $tries) { throw }
-            Write-Host "[build] delete of $path blocked ($($_.Exception.Message.Split("`n")[0])) - retry $i/$($tries-1) in 3s"
-            Start-Sleep -Seconds 3
-        }
-    }
-}
-Write-Host "[build] working dir: $root"
-Write-Host ("[build] flags: SkipPython=$SkipPython SkipBundle=$SkipBundle SkipDeps=$SkipDeps")
+Write-Host '[build] preparing pinned OCR models and runtime'
+& "$PSScriptRoot\prepare-native.ps1"
 
-$staged = "$root\src-tauri\binaries"
-$platform = "x86_64-pc-windows-msvc"
-$stagedSidecar = "$staged\tarkov-server-$platform.exe"
-
-# ── PyInstaller content-hash cache ──────────────────────────────────────
-# The PyInstaller step is the slowest part of a full build (~3-4 min) and
-# most releases don't touch python-core at all. Hash every python input
-# (sources, spec, requirements, runtime hook); when the hash matches the
-# one recorded by the previous build AND a staged sidecar exists, skip
-# PyInstaller automatically. Native model versions and hashes are pinned by prepare-native.ps1.
-$pyHashFile = "$staged\.pybuild-hash"
-# -Exclude bench_*: benchmark scripts aren't bundled (PyInstaller follows
-# main.py imports only) so editing them must not bust the cache.
-# 11-27 python-core/data/ 도 묶음에 그대로 들어가므로(spec datas) 해시에 넣는다 — 1.3.7 점검에서 자료만 바뀐 빌드가
-# 옛 묶음을 재사용할 수 있고, 추적 안 되는 자료(map_user.json)가 미리보기 빌드 묶음째 실려 나간 것을 확인.
-$pyInputs = @(Get-ChildItem "$root\python-core\*.py" -Exclude "bench_*.py" -ErrorAction SilentlyContinue) +
-            @(Get-ChildItem "$root\python-core\data" -Recurse -File -ErrorAction SilentlyContinue) +
-            @(Get-ChildItem "$root\native-core\src" -Recurse -File) +
-            @(Get-Item "$root\tarkov-server.spec", "$root\python-core\requirements.txt", "$root\native-core\Cargo.toml", "$root\native-core\Cargo.lock", "$root\scripts\prepare-native.ps1")
-$pyHash = (($pyInputs | Sort-Object FullName | ForEach-Object {
-    (Get-FileHash $_.FullName -Algorithm SHA256).Hash
-}) -join "|")
-$pyHash = (Get-FileHash -InputStream ([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($pyHash))) -Algorithm SHA256).Hash
-
-if (-not $SkipPython -and -not $ForcePython -and
-    (Test-Path $stagedSidecar) -and (Test-Path "$staged\_internal\native\dact_native.dll") -and (Test-Path $pyHashFile) -and
-    (([string](Get-Content $pyHashFile -Raw -ErrorAction SilentlyContinue)).Trim() -eq $pyHash)) {
-    Write-Host "[build] python inputs unchanged (hash match) - skipping PyInstaller (use -ForcePython to override)"
-    $SkipPython = $true
+Write-Host '[build] compiling Rust server and flea helper'
+& cargo build --locked --release --target $platform --target-dir "$native\target" --manifest-path "$native\Cargo.toml" --features server,flea-sale --bin tarkov-server --bin tarkov-flea
+if ($LASTEXITCODE -ne 0) { throw 'Rust sidecar build failed' }
+foreach ($binary in @('tarkov-server', 'tarkov-flea')) {
+    Copy-Item -LiteralPath "$native\target\$platform\release\$binary.exe" -Destination "$staged\$binary-$platform.exe" -Force
 }
 
-if ($SkipPython) {
-    # Need a staged sidecar from a previous full build. Without it Tauri
-    # bundle would silently skip the externalBin and produce a broken app.
-    if (-not (Test-Path $stagedSidecar) -or -not (Test-Path "$staged\_internal\native\dact_native.dll")) {
-        throw "[-SkipPython] no staged sidecar with native OCR. Run build.ps1 once first."
-    }
-    Write-Host "[build] -SkipPython: reusing existing sidecar at $stagedSidecar"
-} else {
-    # 1) Python deps + PyInstaller
-    $venvPython = if ($env:TPO_BUILD_PYTHON) { $env:TPO_BUILD_PYTHON } else { "$root\python-core\.venv\Scripts\python.exe" }
-    if (-not (Test-Path $venvPython)) {
-        throw "venv python not found at $venvPython. Create it: python -m venv python-core\.venv"
-    }
-    if ($SkipDeps) {
-        Write-Host "[build] -SkipDeps: skipping pip install (assuming requirements unchanged)"
-    } else {
-        Write-Host "[build] installing python deps + pyinstaller"
-        & $venvPython -m pip install --upgrade pip
-        if ($LASTEXITCODE -ne 0) { throw 'pip upgrade failed' }
-        & $venvPython -m pip install -r "$root\python-core\requirements.txt"
-        if ($LASTEXITCODE -ne 0) { throw 'Python dependency installation failed' }
-        & $venvPython -m pip install pyinstaller
-        if ($LASTEXITCODE -ne 0) { throw 'PyInstaller installation failed' }
-    }
-
-    # 2) Native engine + PyInstaller bundle
-    & "$PSScriptRoot\prepare-native.ps1"
-    Write-Host "[build] running PyInstaller..."
-    # 11-15 Smart App Control fix: pin the build timestamp so tarkov-server.exe (bootloader only, spec append_pkg=False)
-    # keeps the SAME hash across releases and keeps its reputation. Do not change this value.
-    $env:SOURCE_DATE_EPOCH = "1767225600"
-    $distPython = "$root\dist-python"
-    Remove-DirWithRetry $distPython
-    & $venvPython -m PyInstaller "$root\tarkov-server.spec" `
-        --distpath $distPython `
-        --workpath "$root\build-python" `
-        --noconfirm
-    if ($LASTEXITCODE -ne 0) { throw 'PyInstaller build failed' }
-
-    $serverExe = "$distPython\tarkov-server\tarkov-server.exe"
-    if (-not (Test-Path $serverExe)) {
-        throw "PyInstaller did not produce $serverExe. Check the build log above."
-    }
-
-    # 3) Copy PyInstaller --onedir output into src-tauri\binaries\
-    Write-Host "[build] staging sidecar files into src-tauri\binaries"
-    Remove-DirWithRetry $staged
-    New-Item -ItemType Directory -Force -Path $staged | Out-Null
-    Copy-Item -Recurse -Force "$distPython\tarkov-server\*" $staged
-
-    # Tauri requires a platform suffix on externalBin entries.
-    Rename-Item "$staged\tarkov-server.exe" "tarkov-server-$platform.exe"
-    # The python code lives beside the exe (spec append_pkg=False) - tauri.conf.json ships it as a resource next to tarkov-server.exe.
-    if (-not (Test-Path "$staged\tarkov-server.pkg")) {
-        throw "PyInstaller did not produce tarkov-server.pkg (spec append_pkg=False). Check the build log above."
-    }
-
-    # Record the input hash so the next build can skip PyInstaller when
-    # nothing python-side changed.
-    Set-Content -Path $pyHashFile -Value $pyHash -Encoding ascii
-    Write-Host "[build] recorded python input hash for the skip cache"
+# Stage only the models, their native runtime and license files. Source data is embedded in the Rust server.
+foreach ($file in @('ch_PP-OCRv5_det_mobile.onnx', 'eslav_PP-OCRv5_rec_mobile.onnx', 'onnxruntime.dll', 'onnxruntime_providers_shared.dll', 'PaddleOCR-LICENSE.txt', 'onnxruntime-LICENSE.txt', 'onnxruntime-ThirdPartyNotices.txt')) {
+    Copy-Item -LiteralPath "$native\models\$file" -Destination $assets -Force
 }
 
-Write-Host "[build] compiling the flea sale helper"
-& "$PSScriptRoot\build-flea.ps1"
-if ($LASTEXITCODE -ne 0) { throw 'Flea sale helper build failed' }
-Copy-Item -LiteralPath "$root\native-core\target\release\tarkov-flea.exe" -Destination "$staged\tarkov-flea-$platform.exe" -Force
-
-Write-Host "[build] compiling the Tauri EXE"
+Write-Host '[build] compiling the Tauri EXE'
 & npm run tauri -- build --no-bundle -- --locked
 if ($LASTEXITCODE -ne 0) { throw 'Tauri build failed' }
 
 if (-not $SkipBundle) {
     & "$PSScriptRoot\portable.ps1"
 }
-
-Write-Host ""
-Write-Host "[build] done."
+Write-Host '[build] done.'

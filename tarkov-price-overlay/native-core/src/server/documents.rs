@@ -1,0 +1,200 @@
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use flate2::Compression;
+use serde_json::Value;
+
+const TTL: Duration = Duration::from_secs(6 * 3600);
+const DISK_TTL: Duration = Duration::from_secs(7 * 86400);
+const MAX_SIZE: u64 = 128 * 1024 * 1024;
+const MAX_DOCUMENTS: usize = 32;
+static QUEST_KO: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/quest_ko.json")).expect("quest locale"));
+
+#[derive(Default)]
+struct Entry {
+    value: Option<Arc<Value>>,
+    loaded: Option<Instant>,
+    refreshing: bool,
+    used: Option<Instant>,
+}
+
+type Cache = HashMap<String, Arc<Mutex<Entry>>>;
+
+pub struct Documents {
+    directory: PathBuf,
+    entries: Mutex<Cache>,
+}
+
+impl Documents {
+    pub fn new(state_directory: &Path) -> Self {
+        Self { directory: state_directory.join("mapdata"), entries: Mutex::default() }
+    }
+
+    pub fn disk_path(&self, path: &str) -> PathBuf {
+        self.directory.join(format!("{}.json.gz", path.replace('/', "__")))
+    }
+
+    pub fn date(&self, path: &str) -> Option<String> {
+        let stamp = self.disk_path(path).metadata().ok()?.modified().ok()?;
+        Some(chrono::DateTime::<chrono::Utc>::from(stamp).format("%Y-%m-%d").to_string())
+    }
+
+    pub fn get(&self, path: &str) -> Arc<Value> {
+        if !path.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'/')) {
+            return Arc::new(Value::Null);
+        }
+        let entry = {
+            let mut entries = self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if entries.len() >= MAX_DOCUMENTS && !entries.contains_key(path) {
+                let oldest = entries.iter().filter_map(|(key, entry)| entry.try_lock().ok().filter(|entry| !entry.refreshing).map(|entry| (key.clone(), entry.used))).min_by_key(|(_, used)| *used).map(|(key, _)| key);
+                if let Some(oldest) = oldest {
+                    entries.remove(&oldest);
+                }
+            }
+            entries.entry(path.to_owned()).or_default().clone()
+        };
+        let mut cached = entry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        cached.used = Some(Instant::now());
+        if cached.loaded.is_some_and(|loaded| loaded.elapsed() < TTL) {
+            return cached.value.clone().unwrap_or_else(|| Arc::new(Value::Null));
+        }
+        let disk = self.disk_path(path);
+        let age = disk.metadata().ok().and_then(|metadata| metadata.modified().ok()).and_then(|modified| modified.elapsed().ok());
+        if cached.value.is_none() {
+            if let Ok(value) = read_disk(&disk) {
+                if !value.is_null() {
+                    cached.value = Some(Arc::new(value));
+                }
+            }
+        }
+        if let Some(value) = cached.value.clone() {
+            if age.is_some_and(|age| age < DISK_TTL) || cached.refreshing {
+                if age.is_none_or(|age| age >= TTL) && !cached.refreshing {
+                    cached.refreshing = true;
+                    let entry = Arc::clone(&entry);
+                    let path = path.to_owned();
+                    std::thread::spawn(move || {
+                        let fetched = fetch(&path, &disk);
+                        let mut cached = entry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if let Ok(value) = fetched {
+                            cached.value = Some(Arc::new(value));
+                        }
+                        cached.loaded = Some(Instant::now());
+                        cached.refreshing = false;
+                    });
+                }
+                cached.loaded = Some(Instant::now());
+                return value;
+            }
+        }
+        if let Ok(value) = fetch(path, &disk) {
+            cached.value = Some(Arc::new(value));
+        }
+        if cached.value.is_some() {
+            cached.loaded = Some(Instant::now());
+        }
+        cached.value.clone().unwrap_or_else(|| Arc::new(Value::Null))
+    }
+
+    pub fn mode(&self, mode: &str, suffix: &str) -> Arc<Value> {
+        if mode != "pvp-season" {
+            return self.get(&format!("{mode}/{suffix}"));
+        }
+        let base = self.get(&format!("regular/{suffix}"));
+        let season = self.get(&format!("pvp-season/{suffix}"));
+        let Some(season) = season.as_object().filter(|value| !value.is_empty()) else {
+            return base;
+        };
+        let mut merged = base.as_object().cloned().unwrap_or_default();
+        for (key, value) in season {
+            if let (Some(base), Some(season)) = (merged.get_mut(key).and_then(Value::as_object_mut), value.as_object()) {
+                base.extend(season.clone());
+            } else {
+                merged.insert(key.clone(), value.clone());
+            }
+        }
+        Arc::new(Value::Object(merged))
+    }
+
+    pub fn task_locale(&self, mode: &str, lang: &str) -> Arc<Value> {
+        let document = self.mode(mode, &format!("tasks_{lang}"));
+        if lang == "ko" {
+            Arc::new(korean_quests(&document))
+        } else {
+            document
+        }
+    }
+}
+
+pub fn korean_quests(document: &Value) -> Value {
+    let mut result = document.as_object().cloned().unwrap_or_default();
+    for (key, translation) in ["names", "objectives"].into_iter().flat_map(|field| QUEST_KO[field].as_object().into_iter().flatten()) {
+        let translated = result.get(key).and_then(Value::as_str).is_some_and(|text| text.chars().any(|ch| ('\u{ac00}'..='\u{d7a3}').contains(&ch)));
+        if !translated {
+            result.insert(key.clone(), translation.clone());
+        }
+    }
+    Value::Object(result)
+}
+
+pub fn mode(value: &str) -> &'static str {
+    match value {
+        "pve" => "pve",
+        "season" | "pvp-season" => "pvp-season",
+        _ => "regular",
+    }
+}
+
+pub fn language(value: &str) -> &'static str {
+    match value {
+        "ru" => "ru",
+        "ko" => "ko",
+        "zh" => "zh",
+        _ => "en",
+    }
+}
+
+pub fn rows(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten().chain(value.as_object().into_iter().flat_map(|object| object.values()))
+}
+
+pub fn loc<'a>(local: &'a Value, english: &'a Value, key: &'a Value) -> Option<&'a str> {
+    let key = key.as_str()?;
+    local[key].as_str().filter(|value| !value.trim().is_empty()).or_else(|| english[key].as_str().filter(|value| !value.trim().is_empty())).map(str::trim)
+}
+
+pub fn id(value: &Value) -> Option<&str> {
+    value.as_str().or_else(|| value["id"].as_str())
+}
+
+fn read_disk(path: &Path) -> std::io::Result<Value> {
+    serde_json::from_reader(GzDecoder::new(BufReader::new(File::open(path)?)).take(MAX_SIZE)).map_err(std::io::Error::other)
+}
+
+fn fetch(path: &str, disk: &Path) -> Result<Value, String> {
+    let value = crate::upstream::document(path)?;
+    if value.is_null() {
+        return Err("empty document".to_owned());
+    }
+    if let Err(error) = write_disk(disk, &value) {
+        eprintln!("[mapdata] cache {path}: {error}");
+    }
+    Ok(value)
+}
+
+fn write_disk(path: &Path, value: &Value) -> std::io::Result<()> {
+    let parent = path.parent().ok_or_else(|| std::io::Error::other("missing mapdata directory"))?;
+    std::fs::create_dir_all(parent)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    let mut encoder = GzEncoder::new(temporary.as_file_mut(), Compression::new(5));
+    serde_json::to_writer(&mut encoder, value).map_err(std::io::Error::other)?;
+    encoder.finish()?.sync_all()?;
+    temporary.persist(path).map_err(|error| error.error)?;
+    Ok(())
+}
