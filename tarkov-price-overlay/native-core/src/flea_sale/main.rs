@@ -30,9 +30,13 @@ impl Area {
     }
 }
 
-const TITLE: Area = Area(4, 150, 200, 27);
+const CLOSE: Area = Area(1556, 150, 42, 26);
 const ITEM: Area = Area(919, 547, 590, 39);
 const QUANTITY: Area = Area(1528, 560, 67, 48);
+const QUANTITY_WIDE: Area = Area(1470, 560, 111, 48);
+const UNIT_LABEL: Area = Area(921, 678, 165, 23);
+const PRICE_FOR_ALL: Area = Area(932, 1088, 18, 18);
+const SELECTION_FIELDS: [Area; 5] = [ITEM, QUANTITY, QUANTITY_WIDE, UNIT_LABEL, PRICE_FOR_ALL];
 const MINIMUM: Area = Area(1418, 288, 159, 27);
 const MINIMUM_PADDED: Area = Area(1395, 288, 182, 27);
 const MINIMUM_WIDE: Area = Area(1340, 288, 237, 27);
@@ -90,66 +94,118 @@ fn price_for(minimum: u32) -> Result<u32, String> {
         .ok_or_else(|| "Цена лота должна быть больше 0 ₽. Лот не размещён.".into())
 }
 
-fn short_line(ocr: &mut OcrEngine, image: &RgbImage, layout: dialog::Layout, area: Area) -> Result<String, String> {
-    let (value, confidence) = ocr.read_line(&layout.crop(image, area)?)?;
+fn short_line(ocr: &mut OcrEngine, image: &RgbImage, area: Area) -> Result<String, String> {
+    let (value, confidence) = ocr.read_line(&area.crop(image))?;
     Ok(if confidence >= 0.72 { value.trim().to_owned() } else { String::new() })
 }
 
-fn field(ocr: &mut OcrEngine, image: &RgbImage, layout: dialog::Layout, area: Area) -> Result<String, String> {
-    let mut regions = ocr.read(&layout.crop(image, area)?, 2.0)?;
+fn field(ocr: &mut OcrEngine, image: &RgbImage, area: Area) -> Result<String, String> {
+    let mut regions = ocr.read(&area.crop(image), 2.0)?;
     regions.retain(|region| region.confidence >= 0.72);
     regions.sort_by_key(|region| region.bounds[0][0]);
     Ok(regions.into_iter().map(|region| region.text).collect::<Vec<_>>().join(" "))
 }
 
 #[derive(Debug, PartialEq, Eq)]
+struct SelectedItem {
+    name: String,
+    quantity: u32,
+}
+
+impl SelectedItem {
+    fn verify(&self, current: &Self) -> Result<(), String> {
+        if !context::same_item_name(&self.name, &current.name) {
+            return Err("Выбранный предмет изменился. Лот не размещён.".into());
+        }
+        if self.quantity != current.quantity {
+            return Err("Количество предметов изменилось. Лот не размещён.".into());
+        }
+        Ok(())
+    }
+
+    fn summary(&self, price: u32) -> String {
+        if self.quantity == 1 {
+            format!("{} · {price} ₽", self.name)
+        } else {
+            format!("{} ×{} · {price} ₽ за штуку", self.name, self.quantity)
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
 struct Offer {
-    item: String,
+    item: SelectedItem,
     minimum: u32,
 }
 
-fn read_selected_item(ocr: &mut OcrEngine, image: &RgbImage, layout: dialog::Layout) -> Result<String, String> {
-    let name = field(ocr, image, layout, ITEM)?;
+fn selected_quantity(text: &str) -> Option<u32> {
+    let text = text.trim().strip_prefix(['x', 'X', 'х', 'Х', '×'])?.trim();
+    if text.starts_with('0') {
+        return None;
+    }
+    digits(text).filter(|&count| count > 0)
+}
+
+fn validate_batch(price_for_all: bool, label: &str) -> Result<(), String> {
+    if price_for_all {
+        return Err("Нужна цена за штуку. Снимите галочку «Требовать за все выкладываемые предметы».".into());
+    }
+    if !matches!(normalized(label).as_str(), "(заодинпредмет)" | "заодинпредмет") {
+        return Err("Не удалось подтвердить цену за штуку. Лот не размещён.".into());
+    }
+    Ok(())
+}
+
+fn read_selected_item(ocr: &mut OcrEngine, image: &RgbImage) -> Result<SelectedItem, String> {
+    let name = field(ocr, image, ITEM)?;
     if name.chars().filter(|c| c.is_alphanumeric()).count() < 4 {
         return Err("Название выбранного предмета должно быть видно.".into());
     }
-    let one_item = |text: String| matches!(normalized(&text).as_str(), "x1" | "х1" | "×1");
-    if !one_item(short_line(ocr, image, layout, QUANTITY)?) && !one_item(field(ocr, image, layout, QUANTITY)?) {
-        return Err("Выберите ровно один предмет. Отключите «Автовыбор похожих» в игре, если выбрано несколько.".into());
+    let mut quantity = selected_quantity(&short_line(ocr, image, QUANTITY)?);
+    if quantity.is_none() {
+        quantity = selected_quantity(&short_line(ocr, image, QUANTITY_WIDE)?);
     }
-    Ok(name)
+    if quantity.is_none() {
+        quantity = selected_quantity(&field(ocr, image, QUANTITY_WIDE)?);
+    }
+    let quantity = quantity.ok_or("Не удалось прочитать количество предметов в лоте.")?;
+    if quantity > 1 {
+        let price_for_all = dialog::checkmark(&PRICE_FOR_ALL.crop(image));
+        validate_batch(price_for_all, &short_line(ocr, image, UNIT_LABEL)?)?;
+    }
+    Ok(SelectedItem { name, quantity })
 }
 
-fn read_minimum(ocr: &mut OcrEngine, image: &RgbImage, layout: dialog::Layout) -> Result<Option<u32>, String> {
+fn read_minimum(ocr: &mut OcrEngine, image: &RgbImage) -> Result<Option<u32>, String> {
     for area in [MINIMUM, MINIMUM_PADDED, MINIMUM_WIDE] {
-        if let Some(minimum) = minimum_rubles(&short_line(ocr, image, layout, area)?) {
+        if let Some(minimum) = minimum_rubles(&short_line(ocr, image, area)?) {
             return Ok(Some(minimum));
         }
     }
     Ok(None)
 }
 
-fn read_offer(ocr: &mut OcrEngine, image: &RgbImage, layout: dialog::Layout) -> Result<Offer, String> {
-    let item = read_selected_item(ocr, image, layout)?;
-    let minimum = read_minimum(ocr, image, layout)?.ok_or("Не удалось распознать строку «МИН.» с ценой в рублях.")?;
+fn read_offer(ocr: &mut OcrEngine, image: &RgbImage) -> Result<Offer, String> {
+    let item = read_selected_item(ocr, image)?;
+    let minimum = read_minimum(ocr, image)?.ok_or("Не удалось распознать строку «МИН.» с ценой в рублях.")?;
     Ok(Offer { item, minimum })
 }
 
-fn read_requirements(ocr: &mut OcrEngine, image: &RgbImage, layout: dialog::Layout) -> Result<(), String> {
+fn read_requirements(ocr: &mut OcrEngine, image: &RgbImage) -> Result<(), String> {
     let mut rubles = false;
     for (area, threshold) in [(RUB_ICON_TIGHT, 0.58), (RUB_GLYPH, 0.62), (RUB_ICON, 0.58)] {
-        let (symbol, confidence) = ocr.read_line(&layout.crop(image, area)?)?;
+        let (symbol, confidence) = ocr.read_line(&area.crop(image))?;
         if confidence >= threshold && ruble_symbol(symbol.trim()) {
             rubles = true;
             break;
         }
     }
-    if !rubles && !ruble_symbol(&field(ocr, image, layout, RUB_ICON)?) {
+    if !rubles && !ruble_symbol(&field(ocr, image, RUB_ICON)?) {
         return Err("Поле суммы в рублях не распознано.".into());
     }
     for area in OTHER_INPUTS {
-        let amount = normalized(&field(ocr, image, layout, area)?);
-        let empty_placeholder = amount.is_empty() && normalized(&short_line(ocr, image, layout, area)?) == "введитесумму";
+        let amount = normalized(&field(ocr, image, area)?);
+        let empty_placeholder = amount.is_empty() && normalized(&short_line(ocr, image, area)?) == "введитесумму";
         if !matches!(amount.as_str(), "введитесумму" | "0") && !empty_placeholder {
             return Err("Очистите поля долларов и евро перед размещением лота.".into());
         }
@@ -198,14 +254,19 @@ fn run() -> Result<(), String> {
     if mode.as_deref().is_some_and(|arg| arg == "--inspect") {
         let file = arguments.next().ok_or("Укажите PNG с открытым окном выставления лота.")?;
         let image = image::open(file).map_err(|error| error.to_string())?.into_rgb8();
+        if !supported_dimensions(image.width(), image.height()) {
+            return Err(FRAME_SIZE_ERROR.into());
+        }
+        if !dialog::is_open(&CLOSE.crop(&image)) {
+            return Err(dialog::NOT_FOUND.into());
+        }
         let mut ocr = OcrEngine::open(&assets()?)?;
-        let layout = dialog::find(&mut ocr, &image, dialog::Search::Preflight)?.ok_or(dialog::NOT_FOUND)?;
-        let offer = read_offer(&mut ocr, &image, layout)?;
-        read_requirements(&mut ocr, &image, layout)?;
-        if !dialog::submit_visible(&mut ocr, &image, layout)? {
+        let offer = read_offer(&mut ocr, &image)?;
+        read_requirements(&mut ocr, &image)?;
+        if !dialog::submit_visible(&mut ocr, &image)? {
             return Err("Кнопка «Разместить лот» не распознана.".into());
         }
-        println!("{} · минимум {} ₽ · цена лота {} ₽", offer.item, offer.minimum, price_for(offer.minimum)?);
+        println!("Минимум {} ₽ · {}", offer.minimum, offer.item.summary(price_for(offer.minimum)?));
         return Ok(());
     }
     let quote = mode.as_deref().is_some_and(|arg| arg == "--quote");
@@ -241,6 +302,37 @@ mod tests {
         }
         assert_eq!(digits("29 000"), Some(29_000));
         assert_eq!(digits("Введите сумму"), None);
+    }
+
+    #[test]
+    fn reads_only_explicit_positive_item_counts() {
+        for (label, count) in [("x1", 1), ("Х 2", 2), ("х3", 3), ("×12", 12), ("X 1 500", 1500)] {
+            assert_eq!(selected_quantity(label), Some(count));
+        }
+        for label in ["", "3", "x", "х0", "x03", "×-3", "x3 ₽", "x1 2", "x3ci", "x4294967296"] {
+            assert_eq!(selected_quantity(label), None, "{label}");
+        }
+    }
+
+    #[test]
+    fn only_accepts_batches_priced_per_item() {
+        let unit = "(за один предмет)";
+        assert!(validate_batch(false, unit).is_ok());
+        assert!(validate_batch(false, "За один предмет").is_ok());
+        assert!(validate_batch(true, unit).is_err());
+        for label in ["", "(за все предметы)", "цена лота"] {
+            assert!(validate_batch(false, label).is_err());
+        }
+    }
+
+    #[test]
+    fn preserves_the_per_item_price_and_rejects_changed_selection() {
+        let selection = SelectedItem { name: "Водный фильтр".into(), quantity: 3 };
+        let price = price_for(25_677).unwrap();
+        assert_eq!(selection.summary(price), "Водный фильтр ×3 · 25676 ₽ за штуку");
+        assert!(selection.verify(&selection).is_ok());
+        assert!(selection.verify(&SelectedItem { name: selection.name.clone(), quantity: 2 }).is_err());
+        assert!(selection.verify(&SelectedItem { name: "Другой предмет".into(), quantity: 3 }).is_err());
     }
 
     #[test]

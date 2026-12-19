@@ -65,12 +65,81 @@ pub fn menu_regions((width, height): (u32, u32), (x, y): (u32, u32)) -> [Crop; 2
     ]
 }
 
-pub fn offer_row((width, height): (u32, u32), (x, y): (u32, u32)) -> Option<Crop> {
-    let x = x + 42 * width / super::BASE_W;
-    let y = y + 75 * height / super::BASE_H;
-    let w = 192 * width / super::BASE_W;
-    let h = 24 * height / super::BASE_H;
-    (x + w <= width && y + h <= height).then_some((x, y, w, h))
+// Белый значок «Создать лот» в сетке контекстного меню при 2560×1440.
+const OFFER_ICON: [u16; 16] = [
+    0x0000, 0x1000, 0x7800, 0x7c00, 0xfe00, 0xfc00, 0x7800, 0x3000,
+    0x0000, 0x00e0, 0xcff0, 0x61f8, 0x3bf6, 0x0fee, 0x001c, 0x0018,
+];
+
+fn active_offer_row(menu: &RgbImage, x: u32, y: u32) -> bool {
+    if x < 7 || y < 7 || x + 170 >= menu.width() || y + 23 > menu.height() {
+        return false;
+    }
+    let bright = |x, y| menu.get_pixel(x, y).0.into_iter().all(|c| c >= 110);
+    let rows: [u32; 30] = std::array::from_fn(|dy| {
+        (0..30).fold(0, |bits, dx| bits | (u32::from(bright(x - 7 + dx, y - 7 + dy as u32)) << dx))
+    });
+    for (dy, slice) in rows.windows(16).enumerate() {
+        for dx in 0..=14 {
+            let mut errors = 0;
+            for (actual, expected) in slice.iter().zip(OFFER_ICON) {
+                errors += (((actual >> dx) as u16) ^ expected).count_ones();
+                if errors > 28 {
+                    break;
+                }
+            }
+            if errors <= 28 {
+                let left = x - 7 + dx;
+                let top = y - 7 + dy as u32;
+                let lit = |i, j| bright(left + i, top + j);
+                let active = [(38, 99), (104, 132), (137, 162)].into_iter().all(|(a, b)| {
+                    (a..b).filter(|&i| (3..14).any(|j| lit(i, j))).count() >= ((b - a) / 2) as usize
+                });
+                // Одинаковые цифры по сторонам «/» означают исчерпанный лимит.
+                return active && (15..=17).all(|shift| {
+                    (137..145).flat_map(|i| (3..14).map(move |j| (i, j)))
+                        .filter(|&(i, j)| lit(i, j) != lit(i + shift, j)).count() > 18
+                });
+            }
+        }
+    }
+    false
+}
+
+pub fn preset_command(before: &RgbImage, opened: &RgbImage, (left, top, _, _): Crop, point: (u32, u32), (width, height): (u32, u32)) -> Option<(u32, u32)> {
+    if !visibly_changed(before, opened) {
+        return None;
+    }
+    let x = (point.0 - left) * super::BASE_W / width;
+    let y = (point.1 - top) * super::BASE_H / height;
+    let x = if x > 30 { x.checked_sub(244)? } else { x };
+    let y = if y > 30 { y.checked_sub(278)? } else { y };
+    let scaled;
+    let menu = if opened.dimensions() == (290, 300) {
+        opened
+    } else {
+        scaled = imageops::resize(opened, 290, 300, imageops::FilterType::Triangle);
+        &scaled
+    };
+    let mut command = None;
+    for index in 1..=9 {
+        let offset = 7 + (80 * index + 1) / 3;
+        if active_offer_row(menu, x + 27, y + offset - 9) {
+            if command.is_some() {
+                return None;
+            }
+            let target_x = (x + 138) * opened.width() / 290;
+            let target_y = (y + offset) * opened.height() / 300;
+            let row_height = 10 * opened.height() / 300;
+            let half_width = 60 * opened.width() / 290;
+            let row = (target_x - half_width, target_y - row_height, 2 * half_width, 2 * row_height);
+            if !visibly_changed(&crop(before, row), &crop(opened, row)) {
+                return None;
+            }
+            command = Some((left + target_x, top + target_y));
+        }
+    }
+    command
 }
 
 pub fn hovered_item(ocr: &mut OcrEngine, frame: &RgbImage, point: (u32, u32)) -> Result<String, String> {
@@ -147,10 +216,9 @@ fn command_boxes(regions: &[TextRegion]) -> Vec<(u32, u32, u32, u32)> {
 }
 
 pub fn offer_command(ocr: &mut OcrEngine, before: &RgbImage, opened: &RgbImage, point: (u32, u32)) -> Result<((u32, u32), Crop), String> {
-    if let Some(bounds) = offer_row(opened.dimensions(), point) {
-        if let Some(point) = read_offer_row(ocr, &crop(before, bounds), &crop(opened, bounds), bounds)? {
-            return Ok((point, bounds));
-        }
+    let [first, _] = menu_regions(opened.dimensions(), point);
+    if let Some(command) = preset_command(&crop(before, first), &crop(opened, first), first, point, opened.dimensions()) {
+        return Ok((command, first));
     }
     for bounds in menu_regions(opened.dimensions(), point) {
         let before = crop(before, bounds);
@@ -169,14 +237,6 @@ fn pixel_changed(old: &image::Rgb<u8>, new: &image::Rgb<u8>) -> bool {
 fn visibly_changed(before: &RgbImage, opened: &RgbImage) -> bool {
     before.pixels().zip(opened.pixels()).step_by(12)
         .filter(|(old, new)| pixel_changed(old, new)).take(12).count() == 12
-}
-
-pub fn read_offer_row(ocr: &mut OcrEngine, before: &RgbImage, opened: &RgbImage, (x, y, w, h): Crop) -> Result<Option<(u32, u32)>, String> {
-    if !visibly_changed(before, opened) {
-        return Ok(None);
-    }
-    let (label, confidence) = ocr.read_line(opened)?;
-    Ok((confidence >= 0.8 && is_offer_command(&label)).then_some((x + w / 2, y + h / 2)))
 }
 
 pub fn read_menu(ocr: &mut OcrEngine, before: &RgbImage, opened: &RgbImage, (left, top, _, _): Crop) -> Result<Option<(u32, u32)>, String> {
@@ -202,6 +262,75 @@ pub fn read_menu(ocr: &mut OcrEngine, before: &RgbImage, opened: &RgbImage, (lef
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn draw_offer(menu: &mut RgbImage, (x, y): (u32, u32), full: bool) {
+        let left = x - 111;
+        let top = y - 9;
+        let white = image::Rgb([210; 3]);
+        for (dy, row) in OFFER_ICON.into_iter().enumerate() {
+            for dx in 0..16 {
+                if row & (1 << dx) != 0 {
+                    menu.put_pixel(left + dx, top + dy as u32, white);
+                }
+            }
+        }
+        for j in 3..14 {
+            for i in (38..99).chain(104..132).chain(137..162) {
+                let lit = match i {
+                    137..145 => !(139..143).contains(&i) || j == 3 || j == 13,
+                    153..161 if full => !(155..159).contains(&i) || j == 3 || j == 13,
+                    153..161 => i == 158 || i == 159 || j == 9 || j == 10,
+                    _ => j % 2 == 1,
+                };
+                if lit {
+                    menu.put_pixel(left + i, top + j, white);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn clicks_a_preset_relative_to_the_cursor_and_flips_near_the_edges() {
+        let size = (2560, 1440);
+        for (point, expected) in [
+            ((2149, 888), (2287, 975)),
+            ((549, 888), (687, 948)),
+            ((2500, 888), (2394, 975)),
+            ((549, 1400), (687, 1209)),
+            ((2500, 1400), (2394, 1209)),
+        ] {
+            let [bounds, _] = menu_regions(size, point);
+            let before = RgbImage::new(bounds.2, bounds.3);
+            let mut opened = before.clone();
+            draw_offer(&mut opened, (expected.0 - bounds.0, expected.1 - bounds.1), false);
+            assert_eq!(preset_command(&before, &opened, bounds, point, size), Some(expected));
+        }
+    }
+
+    #[test]
+    fn never_clicks_an_unchanged_disabled_full_or_ambiguous_row() {
+        let size = (2560, 1440);
+        let point = (2149, 888);
+        let [bounds, _] = menu_regions(size, point);
+        let before = RgbImage::new(bounds.2, bounds.3);
+        let mut opened = before.clone();
+        let target = (156, 105);
+        let find = |old: &RgbImage, new: &RgbImage| preset_command(old, new, bounds, point, size);
+        draw_offer(&mut opened, target, true);
+        assert_eq!(find(&before, &opened), None);
+        opened = before.clone();
+        draw_offer(&mut opened, target, false);
+        let disabled = RgbImage::from_fn(290, 300, |x, y| image::Rgb(opened.get_pixel(x, y).0.map(|v| v / 3)));
+        assert_eq!(find(&before, &disabled), None);
+        assert_eq!(find(&opened, &opened), None);
+        let mut old = opened.clone();
+        for x in 0..250 {
+            old.put_pixel(x, 0, image::Rgb([255; 3]));
+        }
+        assert_eq!(find(&old, &opened), None);
+        draw_offer(&mut opened, (156, 78), false);
+        assert_eq!(find(&before, &opened), None);
+    }
 
     #[test]
     fn matches_hot_rod_short_and_localized_names_without_matching_other_drinks() {
@@ -232,7 +361,7 @@ mod tests {
         assert!(!is_offer_command("СОЗДАТЬ ЛОТ"));
         assert!(!is_offer_command("РАЗМЕСТИТЬ ЛОТ"));
     }
-}
+
     #[test]
     fn looks_below_and_to_the_right_first_and_flips_at_screen_edges() {
         let [(x, y, w, h), _] = menu_regions((2560, 1440), (2149, 888));
@@ -240,3 +369,4 @@ mod tests {
         let [(x, y, w, h), _] = menu_regions((1920, 1080), (1890, 1038));
         assert!(x < 1890 && y < 1038 && x + w <= 1920 && y + h <= 1080);
     }
+}
