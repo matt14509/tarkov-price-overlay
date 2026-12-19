@@ -141,6 +141,14 @@ fn quest_row(props: &RaidProps, quest: &Quest, excluded: &UseStateHandle<HashSet
             <div class="reference-raid-quest-head">
                 <input type="checkbox" {checked} onchange={toggle} aria-label={quest.entry.name.clone()} />
                 { link(&quest.entry, &props.on_entry) }
+                if !quest.keys.is_empty() {
+                    <span class="reference-raid-quest-keys">
+                        { "🔑 " }
+                        {for quest.keys.iter().enumerate().map(|(i, group)| html! {
+                            <>if i > 0 { { ", " } }{ choices(group, t, &props.on_entry) }</>
+                        })}
+                    </span>
+                }
             </div>
             if !quest.objectives.is_empty() || !quest.locations.is_empty() {
                 <details>

@@ -2389,7 +2389,10 @@ html, body, #root {
 .reference-raid-section ul { margin: 3px 0; padding-left: 16px; }
 .reference-raid-section .reference-raid-list { list-style: none; padding-left: 0; }
 .reference-raid-quest { padding: 4px 0; }
-.reference-raid-quest-head { display: flex; align-items: start; gap: 5px; }
+.reference-raid-quest-head { display: flex; flex-wrap: wrap; align-items: start; gap: 3px 5px; }
+.reference-raid-quest-head input { flex: none; margin-top: 2px; }
+.reference-raid-quest-keys { color: #d7c3ff; font-size: var(--card-fs-xs); }
+.reference .reference-raid-quest-keys .reference-link { color: inherit; }
 .reference-raid-quest details { margin: 3px 0 0 22px; }
 .reference-raid-quest summary { cursor: pointer; color: #cdc4b0; font-size: var(--card-fs-xs); }
 .reference-raid-quest .reference-locations { margin-top: 4px; }
