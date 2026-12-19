@@ -5,6 +5,7 @@ use std::time::{Duration, Instant, SystemTime};
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
+use dact_native::ocr::edit_ratio;
 use dact_native::quest_tracker::Mode;
 use dact_native::screenshots::{self, Screenshot};
 use serde::Deserialize;
@@ -142,19 +143,6 @@ impl Radar {
 
 fn normalized(value: &str) -> String {
     value.to_lowercase().replace('ё', "е").chars().map(|ch| if ch.is_alphanumeric() { ch } else { ' ' }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn edit_ratio(a: &str, b: &str) -> f64 {
-    let b: Vec<_> = b.chars().collect();
-    let mut previous: Vec<usize> = (0..=b.len()).collect();
-    for (index, ch) in a.chars().enumerate() {
-        let mut current = vec![index + 1];
-        for (column, other) in b.iter().enumerate() {
-            current.push((current[column] + 1).min(previous[column + 1] + 1).min(previous[column] + usize::from(ch != *other)));
-        }
-        previous = current;
-    }
-    1.0 - previous[b.len()] as f64 / a.chars().count().max(b.len()).max(1) as f64
 }
 
 fn match_exits(lines: &[String], candidates: &[(String, String)]) -> BTreeSet<String> {

@@ -15,6 +15,9 @@ const DISK_TTL: Duration = Duration::from_secs(7 * 86400);
 const MAX_SIZE: u64 = 128 * 1024 * 1024;
 const MAX_DOCUMENTS: usize = 32;
 static QUEST_KO: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/quest_ko.json")).expect("quest locale"));
+pub(crate) static QUEST_FALLBACKS: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../data/quest_fallbacks.json")).expect("quest fallback data")
+});
 
 #[derive(Default)]
 struct Entry {
@@ -69,7 +72,7 @@ impl Documents {
         if cached.value.is_none() {
             if let Ok(value) = read_disk(&disk) {
                 if !value.is_null() {
-                    cached.value = Some(Arc::new(value));
+                    cached.value = Some(Arc::new(with_quest_locale_fallbacks(path, value)));
                 }
             }
         }
@@ -83,7 +86,7 @@ impl Documents {
                         let fetched = fetch(&path, &disk);
                         let mut cached = entry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         if let Ok(value) = fetched {
-                            cached.value = Some(Arc::new(value));
+                            cached.value = Some(Arc::new(with_quest_locale_fallbacks(&path, value)));
                         }
                         cached.loaded = Some(Instant::now());
                         cached.refreshing = false;
@@ -94,7 +97,7 @@ impl Documents {
             }
         }
         if let Ok(value) = fetch(path, &disk) {
-            cached.value = Some(Arc::new(value));
+            cached.value = Some(Arc::new(with_quest_locale_fallbacks(path, value)));
         }
         if cached.value.is_some() {
             cached.loaded = Some(Instant::now());
@@ -130,6 +133,21 @@ impl Documents {
             document
         }
     }
+}
+
+fn with_quest_locale_fallbacks(path: &str, mut document: Value) -> Value {
+    let Some(lang) = path.split_once("/tasks_").map(|(_, lang)| lang) else {
+        return document;
+    };
+    if let Some(names) = document.as_object_mut() {
+        let locales = &QUEST_FALLBACKS["locales"];
+        for language in [lang, "en"] {
+            for (key, value) in locales[language].as_object().into_iter().flatten() {
+                names.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+    }
+    document
 }
 
 pub fn korean_quests(document: &Value) -> Value {

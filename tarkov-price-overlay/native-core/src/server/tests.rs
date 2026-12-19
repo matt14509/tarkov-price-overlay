@@ -106,13 +106,39 @@ async fn radar_reference_and_map_routes_use_the_same_saved_documents() {
     assert_eq!(map.1["locks"][0]["kn"], "Ключ от комнаты");
     assert_eq!(map.1["extracts"][0]["en"], "Exit A");
     let index = request(&app, "GET", "/reference/index?lang=ru", desktop, Value::Null).await.1;
-    assert_eq!(index["entries"].as_array().unwrap().len(), 2);
+    assert!(index["entries"].as_array().unwrap().iter().any(|row| row["id"] == "task"));
+    assert!(index["entries"].as_array().unwrap().iter().any(|row| row["id"] == "key"));
     let entry = request(&app, "GET", "/reference/entry?kind=key&id=key&lang=ru", desktop, Value::Null).await.1;
     assert_eq!(entry["key_uses"], 40);
     assert_eq!(entry["locations"][0]["map"], "test-map");
     let plan = request(&app, "GET", "/reference/raid?map=test-map&lang=ru", desktop, Value::Null).await.1;
     assert_eq!(plan["plan"]["quests"].as_array().unwrap().len(), 1);
     assert_eq!(plan["plan"]["exits"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn lighthouse_fallback_quest_has_three_localized_map_targets() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = fixture_app(directory.path());
+    let lighthouse = "5704e4dad2720bb55b8b4567";
+    for (path, value) in [
+        ("regular/maps", json!({"maps": {lighthouse: {"normalizedName": "lighthouse"}}})),
+        ("regular/maps_en", json!({})),
+        ("regular/maps_ru", json!({})),
+        ("regular/tasks", json!({"tasks": {}})),
+        ("regular/tasks_en", json!({})),
+        ("regular/tasks_ru", json!({})),
+    ] {
+        write_doc(directory.path(), path, value);
+    }
+    let desktop = Some("http://tauri.localhost");
+    let quest = "6a764077161e4b45b101566e";
+    request(&app, "POST", "/quests/manual-started", desktop, json!({"by_mode": {"pvp": [quest]}})).await;
+    let radar = request(&app, "GET", "/radar?map=lighthouse&lang=ru", desktop, Value::Null).await.1;
+    let targets = radar["targets"].as_array().unwrap();
+    assert_eq!(targets.len(), 3);
+    assert!(targets.iter().all(|target| target["task"] == quest && target["name"] == "Честный отзыв" && target["y"].is_null()));
+    assert!(targets.iter().any(|target| target["obj"] == "honest-review-un-checkpoint" && target["objective"].as_str().unwrap().contains("ООН")));
 }
 
 fn write_catalog(directory: &Path) {

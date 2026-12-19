@@ -18,6 +18,8 @@ const FINISHED_SECONDS: i64 = 12 * 3600;
 const RESTART_WINDOW: i64 = 6 * 3600;
 const RESTART_SLACK: i64 = 300;
 const RESTART_MIN: usize = 3;
+const HONEST_REVIEW_ID: &str = "6a764077161e4b45b101566e";
+const LEGACY_HONEST_REVIEW_ID: &str = "honest-review";
 
 static MODE_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)Session mode:\s*([^\s|]+)").unwrap());
 static MODE_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?:\.\d+)?\|[^\r\n]*?Session mode:\s*([^\s|]+)").unwrap());
@@ -229,8 +231,16 @@ pub struct Tracker {
 impl Tracker {
     pub fn new(directory: &Path) -> Self {
         let path = directory.join("quest_state.json");
+        let mut saved = Saved::load(&path);
+        let mut dirty = false;
+        for statuses in saved.status_by_mode.values_mut() {
+            if let Some(imported) = statuses.remove(LEGACY_HONEST_REVIEW_ID) {
+                statuses.entry(HONEST_REVIEW_ID.to_owned()).or_insert(imported);
+                dirty = true;
+            }
+        }
         Self {
-            saved: Saved::load(&path), path, dirty: false,
+            saved, path, dirty,
             offsets: HashMap::new(), backend_offsets: HashMap::new(), backend_done: HashSet::new(),
             segments: HashMap::new(), folder_modes: HashMap::new(), unknown: BTreeSet::new(), restart_hits: per_mode(), detected: None,
         }
@@ -267,6 +277,26 @@ impl Tracker {
 
     pub fn all_status(&self, mode: Mode) -> BTreeMap<String, String> {
         self.saved.status_by_mode.get(&mode).into_iter().flatten().map(|(id, entry)| (id.clone(), entry.status.clone())).collect()
+    }
+
+    pub fn import_started(&mut self, mode: Mode, ids: impl IntoIterator<Item = String>) -> io::Result<usize> {
+        let Some(current) = self.saved.status_by_mode.get(&mode) else {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid quest mode"));
+        };
+        let mut updated = current.clone();
+        for id in ids {
+            // A dated event from the log always takes precedence over an imported status.
+            updated.entry(id).or_insert_with(|| Entry { status: "started".to_owned(), ts: 0 });
+        }
+        let added = updated.len() - current.len();
+        if added > 0 {
+            let previous = self.saved.status_by_mode.insert(mode, updated).unwrap();
+            if let Err(error) = self.save() {
+                self.saved.status_by_mode.insert(mode, previous);
+                return Err(error);
+            }
+        }
+        Ok(added)
     }
 
     pub fn quest_status(&self, mode: Mode, id: &str) -> Option<&str> {
@@ -554,6 +584,64 @@ mod tests {
         assert_eq!(tracker.quest_status(Mode::Pvp, "old"), None);
         assert_eq!(tracker.all_status(Mode::Pvp)["old"], "completed");
         assert!(!Tracker::new(directory.path()).enabled());
+    }
+
+    #[test]
+    fn screenshot_import_adds_only_missing_quests_and_log_events_take_precedence() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        let now = Utc::now().timestamp();
+        let folder_name = Local.timestamp_opt(now, 0).unwrap().format("log_%Y.%m.%d_%H-%M-%S_1.3.8.0.50000").to_string();
+        let folder = directory.path().join("Logs").join(folder_name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("application_000.log"), format!("{}|Info|application|Session mode: Pvp\n", stamp(now))).unwrap();
+        let log = folder.join("push-notifications_000.log");
+        fs::write(&log, event("completed", 12, now)).unwrap();
+
+        let mut tracker = Tracker::new(&state);
+        tracker.set_path(directory.path().to_str().unwrap()).unwrap();
+        let imported = || ["completed".into(), "imported".into()];
+        assert_eq!(tracker.import_started(Mode::Pvp, imported()).unwrap(), 1);
+        assert_eq!(tracker.import_started(Mode::Pvp, imported()).unwrap(), 0);
+        assert_eq!(tracker.quest_status(Mode::Pvp, "completed"), Some("completed"));
+        assert_eq!(tracker.quest_status(Mode::Pve, "imported"), None);
+        assert_eq!(Tracker::new(&state).quest_status(Mode::Pvp, "imported"), Some("started"));
+
+        use std::io::Write;
+        writeln!(fs::OpenOptions::new().append(true).open(log).unwrap(), "{}", event("imported", 12, now + 1)).unwrap();
+        tracker.scan().unwrap();
+        assert_eq!(Tracker::new(&state).quest_status(Mode::Pvp, "imported"), Some("completed"));
+    }
+
+    #[test]
+    fn honest_review_migrates_the_imported_status_and_tracks_turn_in_by_game_id() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("quest_state.json");
+        let now = Utc::now().timestamp();
+        let name = Local.timestamp_opt(now, 0).unwrap().format("log_%Y.%m.%d_%H-%M-%S_1.3.8.0.50000").to_string();
+        let folder = directory.path().join("Logs").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("application_000.log"), format!("{}|Info|application|Session mode: Pvp\n", stamp(now))).unwrap();
+        game_paths::save_json(&state, &json!({
+            "install_path": directory.path(),
+            "status_by_mode": {
+                "pvp": { (LEGACY_HONEST_REVIEW_ID): {"status": "started", "ts": 0} },
+                "pve": {
+                    (LEGACY_HONEST_REVIEW_ID): {"status": "started", "ts": 0},
+                    (HONEST_REVIEW_ID): {"status": "completed", "ts": now}
+                }
+            }
+        })).unwrap();
+
+        let mut tracker = Tracker::new(directory.path());
+        assert_eq!(tracker.quest_status(Mode::Pvp, HONEST_REVIEW_ID), Some("started"));
+        assert_eq!(tracker.quest_status(Mode::Pve, HONEST_REVIEW_ID), Some("completed"));
+        tracker.scan().unwrap();
+        assert!(game_paths::read_json(&state).unwrap()["status_by_mode"]["pvp"][LEGACY_HONEST_REVIEW_ID].is_null());
+
+        fs::write(folder.join("push-notifications_000.log"), event(HONEST_REVIEW_ID, 12, now)).unwrap();
+        tracker.scan().unwrap();
+        assert_eq!(Tracker::new(directory.path()).quest_status(Mode::Pvp, HONEST_REVIEW_ID), Some("completed"));
     }
 
     #[test]

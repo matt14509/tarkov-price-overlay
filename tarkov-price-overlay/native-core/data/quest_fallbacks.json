@@ -1,0 +1,63 @@
+{
+  "source": "https://eftlibrary.com/live-map/lighthouse",
+  "idSource": "https://www.tarkovraidcompass.com/api/tasks",
+  "tasks": {
+    "6a764077161e4b45b101566e": {
+      "id": "6a764077161e4b45b101566e",
+      "normalizedName": "honest-review",
+      "name": "Honest Review",
+      "map": "5704e4dad2720bb55b8b4567",
+      "wiki": "https://escapefromtarkov.fandom.com/wiki/Honest_Review",
+      "position2d": true,
+      "objectives": [
+        {
+          "id": "honest-review-village-crossroads",
+          "type": "visit",
+          "description": "honest-review-village-crossroads",
+          "zones": [
+            {"map": "5704e4dad2720bb55b8b4567", "position": {"x": -196.68, "z": -248.9}}
+          ]
+        },
+        {
+          "id": "honest-review-un-checkpoint",
+          "type": "visit",
+          "description": "honest-review-un-checkpoint",
+          "zones": [
+            {"map": "5704e4dad2720bb55b8b4567", "position": {"x": 9.81, "z": 112.57}}
+          ]
+        },
+        {
+          "id": "honest-review-water-treatment",
+          "type": "visit",
+          "description": "honest-review-water-treatment",
+          "zones": [
+            {"map": "5704e4dad2720bb55b8b4567", "position": {"x": -169.8, "z": -746.9}}
+          ]
+        }
+      ]
+    }
+  },
+  "locales": {
+    "en": {
+      "honest-review-village-crossroads": "Scout the village crossroads",
+      "honest-review-un-checkpoint": "Scout the UN checkpoint on the main road",
+      "honest-review-water-treatment": "Scout the parking area at water treatment building 2"
+    },
+    "ru": {
+      "Honest Review": "Честный отзыв",
+      "honest-review-village-crossroads": "Осмотреть перекрёсток в деревне",
+      "honest-review-un-checkpoint": "Осмотреть блокпост ООН на главной дороге",
+      "honest-review-water-treatment": "Осмотреть парковку у здания № 2 очистных сооружений"
+    },
+    "ko": {
+      "honest-review-village-crossroads": "마을 교차로 정찰",
+      "honest-review-un-checkpoint": "주요 도로의 UN 검문소 정찰",
+      "honest-review-water-treatment": "정수장 2번 건물 주차장 정찰"
+    },
+    "zh": {
+      "honest-review-village-crossroads": "侦察村庄路口",
+      "honest-review-un-checkpoint": "侦察主路上的联合国检查站",
+      "honest-review-water-treatment": "侦察污水处理厂二号楼停车场"
+    }
+  }
+}

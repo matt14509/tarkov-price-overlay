@@ -3,7 +3,7 @@ use std::sync::{Arc, LazyLock};
 
 use serde_json::{json, Map, Value};
 
-use crate::documents::{id, loc, rows, Documents};
+use crate::documents::{id, loc, rows, Documents, QUEST_FALLBACKS};
 
 pub static RULES: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/map_rules.json")).expect("map rules"));
 static EXTRACTS: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/extracts_ours.json")).expect("extract list"));
@@ -104,6 +104,13 @@ pub fn tasks(document: &Value) -> Map<String, Value> {
     for (id, rule) in RULES["radar"]["TASK_KEY_FIX"].as_object().into_iter().flatten() {
         if let Some(task) = tasks.get_mut(id) {
             fix_task(task, rule);
+        }
+    }
+    if document["tasks"].is_object() {
+        for (id, fallback) in QUEST_FALLBACKS["tasks"].as_object().into_iter().flatten() {
+            if !tasks.values().any(|task| task["normalizedName"] == fallback["normalizedName"]) {
+                tasks.entry(id.clone()).or_insert_with(|| fallback.clone());
+            }
         }
     }
     tasks
@@ -317,6 +324,10 @@ pub fn quest_targets(data: &MapData, slug: &str, quests: QuestTargets<'_>, playe
                 }
                 kept.push(position);
                 let mut row = target("quest", name, position, player.0, player.1);
+                if task["position2d"] == true {
+                    row["y"] = Value::Null;
+                    row["dy"] = Value::Null;
+                }
                 row["objective"] = json!(text);
                 row["optional"] = json!(objective["optional"].as_bool().unwrap_or(false));
                 row["task"] = json!(tid);

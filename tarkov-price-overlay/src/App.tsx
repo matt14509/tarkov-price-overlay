@@ -18,6 +18,7 @@ import { RadarPanel, type RadarState, RADAR_SIZE_KEY, loadRadarSize, RADAR_WIDTH
 import { prefetchMap, loadMapTextScale, saveMapTextScale } from "./RadarMap";
 import { buildProofFor, setPartyIdent } from "./buildIdent";
 import { SetupCheck, SafetyNote } from "./SetupCheck";
+import { QuestScreenshotImport } from "./QuestScreenshotImport";
 import { MAP_SHARE_ASKED_KEY, MAP_SHARE_KEY, MapShareSettings, fetchMapShareClosed, loadMapShareAsked, loadMapShareOn, useMapShareAuto } from "./MapShare";
 import { Icon } from "./Icon";
 import { chooseHelpMode, captureScale, boxMismatch, refitBox, refitStreak, defaultScaleOf, nextScanStreak, scanFitBox, resetGeo, SCAN_STREAK_N, SCAN_STREAK_USER, type HelpMode, type PrimaryBox, type ScanStreak } from "./captureHelp";
@@ -7016,6 +7017,10 @@ function App() {
               />
             </div>
             <div className="settings-sub">{t.subQuestSync}</div>
+            <QuestScreenshotImport mode={questDisplayMode} t={t} onImported={() => {
+              void fetchQuestStatus();
+              if (radarActive) void loadRadar();
+            }} />
             {/* 11-06 진영은 퀘스트 로그 연동을 꺼도 직접 고를 수 있어야 해서 연동 상태(questStatus)와 상관없이 보인다 */}
             <div className="settings-row">
               <label title={t.factionHint}>{t.factionLabel}</label>

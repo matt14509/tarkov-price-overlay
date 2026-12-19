@@ -11,6 +11,7 @@ mod map_share;
 mod maps;
 mod local_setup;
 mod progress;
+mod quest_import;
 mod quests;
 mod radar;
 mod raid_logs;
@@ -25,7 +26,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::extract::{Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Query, Request, State};
 use axum::http::header::{ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN, HOST, ORIGIN, VARY};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -189,6 +190,7 @@ fn router(state: App) -> Router {
         .route("/quests/path", post(quests::set_path))
         .route("/quests/enabled", post(quests::set_enabled))
         .route("/quests/reset", post(quests::reset))
+        .route("/quests/import-screenshot", post(quest_import::import).layer(DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/diagnostics", get(local_setup::diagnostics))
         .route("/debug/screen", get(local_setup::screen))
         .route("/diag/env", get(local_setup::environment))

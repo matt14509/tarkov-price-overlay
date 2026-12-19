@@ -202,6 +202,19 @@ pub fn price_or_status(text: &str) -> bool {
     unwrap_nospace(text).is_none() && TRADE_STATUS.is_match(text.trim())
 }
 
+pub fn edit_ratio(a: &str, b: &str) -> f64 {
+    let b: Vec<_> = b.chars().collect();
+    let mut previous: Vec<usize> = (0..=b.len()).collect();
+    for (index, ch) in a.chars().enumerate() {
+        let mut current = vec![index + 1];
+        for (column, other) in b.iter().enumerate() {
+            current.push((current[column] + 1).min(previous[column + 1] + 1).min(previous[column] + usize::from(ch != *other)));
+        }
+        previous = current;
+    }
+    1.0 - previous[b.len()] as f64 / a.chars().count().max(b.len()).max(1) as f64
+}
+
 pub fn unwrap_nospace(text: &str) -> Option<&str> {
     let text = text.trim();
     let offset = prefix_end(text).or_else(|| {

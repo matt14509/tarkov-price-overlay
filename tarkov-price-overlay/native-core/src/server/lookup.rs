@@ -77,11 +77,15 @@ impl Lookup {
     }
 
     pub fn read_exfil(&self, image: &image::RgbImage, assets: &Path) -> Result<Vec<dact_native::ocr::TextRegion>, String> {
+        self.with_ocr(assets, |ocr| ocr.read_exfil(image))
+    }
+
+    pub fn with_ocr<T>(&self, assets: &Path, operation: impl FnOnce(&mut OcrEngine) -> Result<T, String>) -> Result<T, String> {
         let mut ocr = self.ocr.lock().map_err(|error| error.to_string())?;
         if ocr.is_none() {
             *ocr = Some(OcrEngine::open(assets)?);
         }
-        ocr.as_mut().expect("OCR initialized").read_exfil(image)
+        operation(ocr.as_mut().expect("OCR initialized"))
     }
 
     fn superseded(&self, sequence: Option<u64>) -> bool {

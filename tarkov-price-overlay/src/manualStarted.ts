@@ -15,7 +15,14 @@ export const questModeKey = (m?: string | null): QuestModeKey => (m === "pve" ? 
 export function loadManualStarted(): Record<string, string[]> {
   try {
     const v = JSON.parse(localStorage.getItem(MANUAL_STARTED_KEY) || "{}");
-    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+    if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+    for (const mode of ["pvp", "pve", "season"]) {
+      const ids = v[mode];
+      if (Array.isArray(ids) && ids.includes("honest-review")) {
+        v[mode] = [...new Set(ids.map((id) => id === "honest-review" ? "6a764077161e4b45b101566e" : id))];
+      }
+    }
+    return v;
   } catch {
     return {};
   }
