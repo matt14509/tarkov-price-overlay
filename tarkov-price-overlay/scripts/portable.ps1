@@ -24,8 +24,8 @@ $serverExe = Join-Path $binDir "tarkov-server-x86_64-pc-windows-msvc.exe"
 $fleaExe = Join-Path $binDir "tarkov-flea-x86_64-pc-windows-msvc.exe"
 $nativeDir = Join-Path $binDir "native"
 
-# Read version from package.json
-$version = (Get-Content (Join-Path $root "package.json") -Raw | ConvertFrom-Json).version
+# Read version from the desktop configuration.
+$version = (Get-Content (Join-Path $root "src-tauri\tauri.conf.json") -Raw | ConvertFrom-Json).version
 Write-Host "[portable] version=$version"
 
 foreach ($p in @($mainExe, $serverExe, $fleaExe, "$nativeDir\onnxruntime.dll", "$nativeDir\onnxruntime_providers_shared.dll", "$nativeDir\ch_PP-OCRv5_det_mobile.onnx", "$nativeDir\eslav_PP-OCRv5_rec_mobile.onnx")) {

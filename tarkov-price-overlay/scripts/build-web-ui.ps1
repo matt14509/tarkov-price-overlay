@@ -15,7 +15,7 @@ if (!(Test-Path -LiteralPath $wasmBindgen -PathType Leaf)) {
         if ($LASTEXITCODE -ne 0) {
             throw 'wasm-bindgen download failed'
         }
-        # npm can launch Windows PowerShell with PSModulePath inherited from PowerShell 7.
+        # Use the platform SHA-256 implementation in both PowerShell editions.
         $sha256 = [System.Security.Cryptography.SHA256]::Create()
         try {
             $file = [System.IO.File]::OpenRead($archive)
@@ -55,3 +55,19 @@ if ($LASTEXITCODE -ne 0) {
 if ($LASTEXITCODE -ne 0) {
     throw 'Could not generate the WebAssembly loader'
 }
+
+# The browser runs native ES modules. Stage only the application assets and
+# the Rust WebAssembly output, excluding tests and any previous build files.
+$dist = Join-Path $root 'dist'
+if (Test-Path -LiteralPath $dist) {
+    $resolvedDist = (Resolve-Path -LiteralPath $dist).ProviderPath
+    if ((Split-Path -Parent $resolvedDist) -ne $root -or (Get-Item -LiteralPath $dist).LinkType) {
+        throw "Invalid web output directory: $dist"
+    }
+    Remove-Item -LiteralPath $resolvedDist -Recurse -Force
+}
+New-Item -ItemType Directory -Force -Path "$dist/src", "$dist/rust-ui" | Out-Null
+Copy-Item -LiteralPath (Join-Path $root 'index.html') -Destination $dist
+Get-ChildItem -LiteralPath (Join-Path $root 'src') -File | Where-Object Extension -In '.js', '.css' | Copy-Item -Destination "$dist/src"
+Get-ChildItem -LiteralPath (Join-Path $root 'public') -File -Filter '*.svg' | Copy-Item -Destination $dist
+Copy-Item -LiteralPath "$root/public/rust-ui/tpo_web_ui.js", "$root/public/rust-ui/tpo_web_ui_bg.wasm" -Destination "$dist/rust-ui"

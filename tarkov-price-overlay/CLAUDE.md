@@ -5,7 +5,8 @@ Escape from Tarkov 게임 화면의 아이템 툴팁을 F2 전역 핫키로 캡�
 
 ## 아키텍처
 
-- `src/` — React + TypeScript UI (오버레이 카드·설정·피드백 패널). i18n: `src/i18n.ts`
+- `src/` — HTML/CSS/JavaScript UI (오버레이 카드·설정·피드백 패널). i18n: `src/i18n.js`
+- `web-ui/` — Rust/Yew/WebAssembly UI 및 계산 로직
 - `src-tauri/` — Tauri 2 셸: 투명 always-on-top 윈도우, 전역 핫키, 사이드카 관리, 업데이터
 - `native-core/` — Rust 사이드카 로컬 서버(Axum), Win32 캡처, ONNX Runtime OCR, json.tarkov.dev 시세
 - 랜딩·탈콥 가이드(tarkov.aquapado.com)와 그 생성기·배포 스크립트는 **별도 비공개 저장소** `C:\project\tarkov-site` 로 분리됨(2026-11-06). 사용법은 그 폴더의 README.md
@@ -15,14 +16,14 @@ Escape from Tarkov 게임 화면의 아이템 툴팁을 F2 전역 핫키로 캡�
 
 - **dev** = 작업·로컬 테스트 라인. 모든 커밋은 dev에. **master** = 릴리즈 라인 — 직접 커밋 금지.
 - push·릴리즈는 사용자가 명시 요청할 때만. 릴리즈 전체 절차는 user-level 스킬 **`/릴리즈`** 를 따른다.
-- `scripts/release.ps1`이 릴리즈를 전부 자동화: 3파일 버전 일치 검증 → 전체 빌드 → dev push → master 머지·태그 → PUBLIC 배포 레포 `pado8/tarkov-price-overlay-releases`에 GitHub Release(.exe 첨부).
-- 버전 범프는 3파일 동시: `package.json` / `src-tauri/Cargo.toml` / `src-tauri/tauri.conf.json` — 하나라도 빠지면 release.ps1이 거부한다.
+- `scripts/release.ps1`이 릴리즈를 전부 자동화: 2파일 버전 일치 검증 → 전체 빌드 → dev push → master 머지·태그 → PUBLIC 배포 레포 `pado8/tarkov-price-overlay-releases`에 GitHub Release.
+- 버전 범프는 2파일 동시: `src-tauri/Cargo.toml` / `src-tauri/tauri.conf.json` — 하나라도 빠지면 release.ps1이 거부한다.
 
 ## 명령
 
 | 목적 | 명령 |
 |---|---|
-| 프론트 타입체크 | `npx tsc --noEmit` |
+| 브라우저 UI 테스트 | `scripts\build-web-ui.ps1` 후 `scripts\test-web-ui.ps1` |
 | Rust 체크 | `src-tauri`에서 `cargo check` |
 | 전체 빌드 | `powershell -ExecutionPolicy Bypass -File scripts\build.ps1` (Rust 사이드카 + Tauri + 포터블 ZIP) |
 | 빠른 빌드 | `scripts\build-quick.ps1` (ZIP 없이 빌드) |

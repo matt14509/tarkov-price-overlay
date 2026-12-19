@@ -1,0 +1,134 @@
+import { assert, test } from "./harness.js";
+import { element, mount } from "../src/view.js";
+import { rustUi } from "../src/WasmPanel.js";
+
+const wait = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function until(get, message) {
+    for (let i = 0; i < 80; i++) {
+        const found = get();
+        if (found) return found;
+        await wait(25);
+    }
+    throw new Error(message);
+}
+
+test("overlay startup, settings, OCR result, history, radar and minimap use Rust panels with browser events", async () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    const originalFetch = window.fetch;
+    const originalConsoleError = console.error;
+    const errors = [];
+    const onError = (event) => errors.push(event.error ?? event.reason ?? event.message);
+    window.addEventListener("error", onError);
+    window.addEventListener("unhandledrejection", onError);
+    console.error = (...args) => { errors.push(args.join(" ")); originalConsoleError(...args); };
+
+    const monitor = { position: { x: 0, y: 0 }, size: { width: 1920, height: 1080 }, scaleFactor: 1 };
+    monitor.workArea = { position: monitor.position, size: monitor.size };
+    const listeners = new Map();
+    const listen = async (name, fn) => {
+        const group = listeners.get(name) ?? new Set();
+        group.add(fn);
+        listeners.set(name, group);
+        return () => group.delete(fn);
+    };
+    const emit = async (name, payload) => {
+        for (const fn of listeners.get(name) ?? []) fn({ payload });
+    };
+    const noop = async () => {};
+    const desktopWindow = {
+        listen, emit, onFocusChanged: async () => () => {}, onMoved: async () => () => {},
+        onResized: async () => () => {}, onScaleChanged: async () => () => {},
+        outerPosition: async () => ({ x: 0, y: 0 }), outerSize: async () => ({ width: 800, height: 600 }),
+        scaleFactor: async () => 1, setSize: noop, setPosition: noop, show: noop, hide: noop, setFocus: noop,
+        isVisible: async () => true, isMinimized: async () => false, isMaximized: async () => false, startDragging: noop,
+    };
+    class Position { constructor(x, y) { this.x = x; this.y = y; } }
+    class Size { constructor(width, height) { this.width = width; this.height = height; } }
+    window.__TAURI__ = {
+        app: { getVersion: async () => "1.3.8" },
+        core: { invoke: async (name) => ({
+            engine_port: 8765, get_foreground_kind: "other", get_cursor_position: { x: 500, y: 500, left: false, mods: 0 },
+            resolve_install_id: "test-install", build_proof: "", sidecar_missing_state: false,
+            sidecar_blocked_state: false, sidecar_port_busy_state: false, take_unclean_exit: false,
+        })[name] },
+        event: { listen, emit, emitTo: async (_window, name, payload) => emit(name, payload) },
+        window: { getCurrentWindow: () => desktopWindow, primaryMonitor: async () => monitor,
+            currentMonitor: async () => monitor, availableMonitors: async () => [monitor],
+            PhysicalPosition: Position, PhysicalSize: Size, LogicalSize: Size, Window: { getByLabel: async () => null } },
+        opener: { openUrl: noop }, dialog: { open: async () => null, ask: async () => false },
+        notification: { isPermissionGranted: async () => false, requestPermission: async () => "denied", sendNotification: noop },
+    };
+
+    // Keep the browser test independent of external services and user data.
+    window.fetch = async (request, options) => {
+        const url = new URL(typeof request === "string" ? request : request.url ?? String(request), document.baseURI);
+        if (url.protocol === "file:") return originalFetch(request, options);
+        const responses = {
+            "/health": { ok: true }, "/catalog/active": { ok: true }, "/diag/env": { is_admin: true },
+            "/diag/setup": {}, "/radar/auto_shot": { enabled: false, in_game: false, count: 0 },
+            "/radar/folder": { folder: null, source: "auto", prune_keep: null },
+            "/radar": { map: null, maps: [{ id: "customs", name: "Customs" }], raid: { state: "idle" }, targets: [], folder: null },
+            "/hideout/stations": [],
+            "/progress": { quests: [], hideout: {} }, "/backup/pending": {},
+            "/lookup": { raw_text: "Test item", item_id: "test-item", item_name: "Test item", short_name: "Test",
+                width: 2, height: 1, weight: 0.5, icon: null, wiki: null, base_price: 30000,
+                flea_price: 70000, flea_last_low: 80000, flea_low_24h: 60000, flea_high_24h: 90000,
+                flea_last_offer_count: 12, flea_min_level: 15, flea_change_48h_pct: 1, trader_price: 50000,
+                sell_for: [{ name: "Trader", price: 50000 }], barters_for: [], barters_using: [], buy_for: [],
+                used_in_tasks: [], crafts_for: [], crafts_using: [], needed_for_hideout: [], caliber: null, caliber_display: null,
+                matched_from: "Test item", mon: [1920, 1080] },
+        };
+        return new Response(JSON.stringify(responses[url.pathname] ?? {}), { headers: { "Content-Type": "application/json" } });
+    };
+    localStorage.setItem("tarkov.captureRegion", JSON.stringify({ lang: "en" }));
+    localStorage.setItem("tarkov.statsNoticeShown", "true");
+    localStorage.setItem("tarkov.soundOn", "false");
+    let unmount;
+    try {
+        const { initializeFrontend } = await import("../src/engine.js");
+        assert.equal(await initializeFrontend(), false);
+        const { default: App } = await import("../src/App.js");
+        unmount = mount(root, element(App));
+        const gear = await until(() => root.querySelector(".settings-gear"), "Rust header did not mount");
+        gear.click();
+        const input = await until(() => root.querySelector("#player-level-input"), "Settings did not open");
+        input.value = "34";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        await until(() => localStorage.getItem("tarkov.playerLevel") === "34", "Player level was not saved");
+        gear.click();
+        await until(() => !root.querySelector(".settings"), "Settings did not close");
+        await emit("hotkey-lookup", { x: 500, y: 500 });
+        await until(() => root.textContent.includes("Test item"), "The OCR result did not render");
+        await until(() => root.querySelector('[data-panel="prices"]')?.textContent.includes("80"), "Latest flea price did not render");
+        root.querySelector('[data-tour="hist"]').click();
+        await until(() => root.querySelector('[data-panel="history"] .history-row[title="Test item"]'), "History did not show the lookup");
+        root.querySelector('[data-tour="map"]').click();
+        await until(() => root.querySelector('[data-panel="map-picker"]')?.textContent.includes("Customs"), "Radar map selector did not render");
+        unmount();
+        unmount = undefined;
+        const { MiniWindow } = await import("../src/MiniWindow.js");
+        unmount = mount(root, element(MiniWindow));
+        await emit("mini-data", { data: null, lang: "en", showScav: true, snap: false, fontSize: 15, opacity: 100, bgOpacity: 85 });
+        await until(() => root.querySelector('[data-panel="mini-controls"]'), "Minimap controls did not mount");
+        const ui = rustUi();
+        ui.telemetry_set_enabled(true);
+        ui.telemetry_report("regression_test", "local-only");
+        const queue = JSON.parse(localStorage.getItem("tarkov.stats.queue"));
+        assert.ok(queue.some((event) => event.event_type === "regression_test"));
+        ui.telemetry_set_enabled(false);
+        ui.telemetry_report("consent_disabled");
+        assert.ok(!JSON.parse(localStorage.getItem("tarkov.stats.queue")).some((event) => event.event_type === "consent_disabled"));
+        await wait(50);
+        assert.equal(errors.length, 0, errors.map(String).join("\n"));
+    } finally {
+        unmount?.();
+        root.remove();
+        localStorage.clear();
+        window.fetch = originalFetch;
+        console.error = originalConsoleError;
+        window.removeEventListener("error", onError);
+        window.removeEventListener("unhandledrejection", onError);
+    }
+});

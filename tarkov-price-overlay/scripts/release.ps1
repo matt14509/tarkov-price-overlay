@@ -1,7 +1,7 @@
 # Release pipeline for tarkov-price-overlay
 #
 # What it does:
-#   1. Verifies version is bumped consistently across package.json / Cargo.toml / tauri.conf.json
+#   1. Verifies version is bumped consistently across Cargo.toml / tauri.conf.json
 #   2. Builds the portable ZIP via build.ps1
 #   3. Pushes dev branch
 #   4. Merges dev -> master, pushes master, tags vX.Y.Z
@@ -35,15 +35,14 @@ $tag = "v$Version"
 Write-Host "[release] === preparing $tag ==="
 
 # 1. Verify versions are consistent
-$pkg = (Get-Content "$root\package.json" -Raw | ConvertFrom-Json).version
 $cargoLine = (Get-Content "$root\src-tauri\Cargo.toml" | Select-String '^version\s*=').Line
 $cargo = $cargoLine -replace '^version\s*=\s*"([^"]+)".*', '$1'
 $tauriCfg = (Get-Content "$root\src-tauri\tauri.conf.json" -Raw | ConvertFrom-Json).version
 
-Write-Host "[release] versions: package.json=$pkg, Cargo.toml=$cargo, tauri.conf.json=$tauriCfg"
-foreach ($v in @($pkg, $cargo, $tauriCfg)) {
+Write-Host "[release] versions: Cargo.toml=$cargo, tauri.conf.json=$tauriCfg"
+foreach ($v in @($cargo, $tauriCfg)) {
     if ($v -ne $Version) {
-        throw "Version mismatch: expected $Version but found '$pkg' / '$cargo' / '$tauriCfg'. Bump all three first."
+        throw "Version mismatch: expected $Version but found '$cargo' / '$tauriCfg'. Bump both first."
     }
 }
 

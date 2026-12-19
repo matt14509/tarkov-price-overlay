@@ -12,13 +12,9 @@ env/
 .mypy_cache/
 .ruff_cache/
 
-# Node / React
-node_modules/
+# Browser build output
 dist/
-dist-ssr/
 *.local
-.npm/
-.pnp.*
 
 # Tauri
 src-tauri/target/

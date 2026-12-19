@@ -358,7 +358,7 @@ A. [GitHub Issues](https://github.com/pado8/tarkov-price-overlay-releases/issues
 > 비슷한 EFT OCR 도구 만드시려는 분들을 위한 참고. 이 섹션은 비공개 레포 README에만 있음.
 
 **프론트엔드 / 윈도우 / 트레이**
-- [Tauri 2](https://tauri.app) + React 19 + TypeScript
+- [Tauri 2](https://tauri.app) + Yew/WebAssembly + HTML/CSS/JavaScript
 - 투명 보더리스 윈도우, 항상 위, 시스템 트레이 처리까지 다 됨
 - Electron 대비 빌드 사이즈 훨씬 작고 메모리 적게 먹음
 

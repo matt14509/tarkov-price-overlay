@@ -29,7 +29,8 @@ foreach ($file in @('ch_PP-OCRv5_det_mobile.onnx', 'eslav_PP-OCRv5_rec_mobile.on
 }
 
 Write-Host '[build] compiling the Tauri EXE'
-& npm run tauri -- build --no-bundle -- --locked
+& "$PSScriptRoot\build-web-ui.ps1"
+& cargo build --locked --release --manifest-path "$root\src-tauri\Cargo.toml" --features tauri/custom-protocol
 if ($LASTEXITCODE -ne 0) { throw 'Tauri build failed' }
 
 if (-not $SkipBundle) {

@@ -301,7 +301,7 @@ struct Hotkeys(Mutex<HotkeyConfig>);
 /// Mouse-button hotkeys. tauri-plugin-global-shortcut is keyboard-only, so we
 /// run a tiny background polling thread (~60 Hz via device_query) for mouse
 /// side buttons and the wheel click. Same emit contract as the keyboard hotkey
-/// handler — same cursor payload, same window-show fallback — so React doesn't
+/// handler — same cursor payload, same window-show fallback — so the frontend doesn't
 /// care which input bound the shortcut.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MouseHotkeyButton {
@@ -579,7 +579,7 @@ struct CursorNow {
 
 #[tauri::command]
 fn log_msg(msg: String) {
-    println!("[react] {}", msg);
+    println!("[frontend] {}", msg);
 }
 
 fn parse_accel(accelerator: &str) -> Result<Shortcut, String> {
@@ -960,7 +960,7 @@ fn unregister_all_hotkeys(app: tauri::AppHandle) -> Result<(), String> {
 
 /// Snap the main overlay window to the primary monitor's top-left corner.
 /// Panic-button for users whose saved window position lands on a now-
-/// disconnected secondary display. The React side also does this on
+/// disconnected secondary display. The frontend also does this on
 /// startup, but having a tray entry means a stranded user can recover
 /// without restarting the app.
 #[tauri::command]
@@ -2052,7 +2052,7 @@ pub fn run() {
                         let _ = app.emit("tray-settings", ());
                     }
                     "recover" => {
-                        // Synthesize the same effect as the React-side
+                        // Synthesize the same effect as the frontend
                         // recover button — useful when the overlay sits
                         // off-screen and the user can't reach it via the
                         // UI at all.

@@ -4,9 +4,8 @@ Windows 포터블 ZIP을 만드는 절차.
 
 ## 사전 준비 (한 번만)
 
-1. **Node.js 22** and **npm** for the web frontend.
-2. **Rust stable** with the Windows MSVC target and **Visual Studio C++ Build Tools**.
-3. Run `npm ci` in the application directory.
+1. **Rust stable** with the Windows MSVC target and **Visual Studio C++ Build Tools**.
+2. PowerShell and Microsoft Edge (or Chrome for browser tests).
 
 ## Windows build
 
@@ -34,7 +33,14 @@ Yew renders setup checks, capture calibration, the first-run tour, display setti
 powershell -ExecutionPolicy Bypass -File scripts/build-web-ui.ps1
 ```
 
-The script writes to `public/rust-ui`. The `npm run build` and `npm run dev` commands run it before Vite builds the React app shell, map state and data loading, and remaining panels.
+The script compiles Rust to WebAssembly, generates the browser loader under `public/rust-ui`, and copies the HTML, CSS, browser JavaScript modules, and WebAssembly into `dist`. Tauri embeds these assets directly during the Cargo build. The Rust host provides its window, event, dialog and notification APIs to the browser. The WebAssembly module also manages the party WebSocket session and calculates item value, trader alerts, loot matching, capture geometry, faction-specific quests and map threats.
+
+Run the browser interface tests after building the web assets:
+
+```powershell
+pwsh -File scripts/test-web-ui.ps1
+cargo test --locked --manifest-path web-ui/Cargo.toml
+```
 
 ## Rust HTTP development
 

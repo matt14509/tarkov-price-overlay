@@ -30,5 +30,5 @@ Write-Host "[run-local] launching $exe"
 Write-Host "[run-local] stdout/stderr will print here. Press Ctrl+C to quit."
 Write-Host ""
 
-# Run in foreground so console logs (sidecar/out, hotkey, react) stream live.
+# Run in foreground so console logs (sidecar/out, hotkey, frontend) stream live.
 & $exe

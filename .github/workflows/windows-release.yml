@@ -28,21 +28,15 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: tarkov-price-overlay/package-lock.json
       - name: Check release version
         run: |
-          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
-          $tauriVersion = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          $version = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
           $cargoVersion = cargo pkgid --locked --manifest-path src-tauri/Cargo.toml
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
-          if ($version -ne $tauriVersion -or $version -ne ($cargoVersion -split '[@#]')[-1]) {
-            throw 'package.json, tauri.conf.json and Cargo.toml must use the same version'
+          if ($version -ne ($cargoVersion -split '[@#]')[-1]) {
+            throw 'tauri.conf.json and Cargo.toml must use the same version'
           }
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") {
             throw "Release tag must be v$version for this checkout"
@@ -50,13 +44,10 @@ jobs:
           "APP_VERSION=$version" >> $env:GITHUB_ENV
       - name: Prepare dependencies
         run: |
-          rustup target add x86_64-pc-windows-msvc
+          rustup target add x86_64-pc-windows-msvc wasm32-unknown-unknown
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
-          npm ci
-      - name: Run frontend tests
-        run: npm run test:layout
       - name: Run Rust web UI tests
         run: cargo test --locked --manifest-path web-ui/Cargo.toml
       - name: Run Rust server tests
@@ -64,6 +55,8 @@ jobs:
       - name: Build portable ZIP
         run: |
           ./scripts/build.ps1
+      - name: Run browser interface tests
+        run: ./scripts/test-web-ui.ps1
       - name: Stage release files
         run: |
           $output = Join-Path $env:RUNNER_TEMP 'windows-release'
