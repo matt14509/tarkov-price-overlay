@@ -1064,7 +1064,7 @@ type LookupResult = {
   flea_price: number | null;
   flea_low_24h: number | null;
   flea_high_24h: number | null;
-  flea_last_low: number | null;
+  flea_last_low?: number | null;
   flea_last_offer_count: number | null;
   flea_min_level?: number | null;
   flea_change_48h_pct: number | null;
@@ -1107,6 +1107,14 @@ type LookupResult = {
   // "wide_" so the dashboard can tell rescue reads from normal ones.
   attempt?: string | null;
 };
+
+function overlayFleaPrices(result: LookupResult | null) {
+  const lastLow = result?.flea_last_low;
+  const average = result?.flea_price;
+  const fleaLastLow = lastLow != null && lastLow > 0 ? lastLow : null;
+  const fleaAverage = average != null && average > 0 ? average : null;
+  return { lastLow: fleaLastLow, average: fleaAverage, primary: fleaLastLow ?? fleaAverage };
+}
 
 type AmmoRound = {
   id: string | null;
@@ -5699,7 +5707,7 @@ function App() {
               if (data.scan?.wm === "win") dailyAdd("fwm");
               else if (data.scan?.wm === "full") dailyAdd("ffm");
             }
-          } else if (data.flea_price == null && data.trader_price == null) {
+          } else if (overlayFleaPrices(data).primary == null && data.trader_price == null) {
             // Matched but untradeable / no market price — send the public
             // catalog id so the dashboard shows WHICH items (e.g. new patch
             // items) are surfacing as priceless.
@@ -5877,7 +5885,7 @@ function App() {
       // mixing them into the same buckets polluted the failure diagnostics.
       if (data.item_name == null) {
         reportEvent("lookup_nomatch", "manual_" + (currentWebUi()?.lookup_miss(data.raw_text ?? "") ?? "no_match"));
-      } else if (data.flea_price == null && data.trader_price == null) {
+      } else if (overlayFleaPrices(data).primary == null && data.trader_price == null) {
         reportEvent("lookup_noprice", data.item_id ?? undefined);
       } else {
         // "manual:<id>" — 콘솔이 F2 와 수동을 나눠 세고, 아이템 순위에도 같이 들어간다
@@ -6247,8 +6255,9 @@ function App() {
   // 미니맵 모드는 지도 크기 그대로(카드 기본 폭·사용자가 넓힌 폭 무시 — '어느 선 이하로 안 줄어든다' 피드백)
   const cardW = miniOn ? `${miniSize}px` : `${Math.min(CARD_W_MAX, Math.max(cardWidth ?? Math.round((280 * region.fontSize) / FONT_DEFAULT), radarActive && !showSettings ? (radarWidth > 0 ? radarWidth : radarSize) + 30 : 0, showSettings ? 360 : 0, reference && !wideMode ? 410 : 0))}px`;
   const overlayClasses = currentWebUi()?.overlay_classes(wideMode, wideMapSide, portrait, pipActive, dodging, wideSettling) ?? "overlay";
+  const fleaPrices = overlayFleaPrices(result);
   const priceTier = result?.item_name
-    ? itemPriceColorTier(result.flea_price, result.trader_price, result.width, result.height)
+    ? itemPriceColorTier(fleaPrices.primary, result.trader_price, result.width, result.height)
     : null;
   return (
     <div className={overlayClasses}
@@ -6338,7 +6347,7 @@ function App() {
             t: panelStrings(t, ["history"], ["clear", "clearHistory"]),
             entries: history.map(({ ts, result, raw_text }) => ({
               ts, itemId: result.item_id, name: result.item_name, shortName: result.short_name,
-              raw: raw_text, price: result.flea_price ?? result.trader_price,
+              raw: raw_text, price: overlayFleaPrices(result).primary ?? result.trader_price,
             })),
           }} onAction={(event: { kind: "clear" } | { kind: "lookup"; name: string | null; id: string | null }) => {
             if (event.kind === "clear") {
@@ -7749,7 +7758,7 @@ function App() {
               </div>
             )}
             {result.item_name && (() => {
-              const rawPrice = result.flea_price ?? result.trader_price;
+              const rawPrice = fleaPrices.primary ?? result.trader_price;
               const slots = (result.width ?? 0) * (result.height ?? 0);
               const slotPrice = rawPrice == null ? null : rawPrice / Math.max(1, slots);
               // 11-05: 고른 서버 기준으로 끝낸(완료·실패, 카드에서 직접 달성 찍은 것 포함) 퀘스트와
@@ -7782,7 +7791,7 @@ function App() {
               const sellAdv = region.showSellAdvice
                 ? sellAdvice({
                     basePrice: result.base_price,
-                    fleaPrice: result.flea_price,
+                    fleaPrice: fleaPrices.primary,
                     noFlea: result.no_flea,
                     rates: result.flea_fee_rates,
                     traders: (result.sell_for ?? []).map((s) => ({ name: s.name, price: s.price })),
@@ -7800,7 +7809,7 @@ function App() {
               const bestTraderName =
                 result.sell_for[0]?.name ?? null;
               // Show the notice when both prices and the flea offer count are unavailable.
-              const noMarketPrice = result.flea_price == null && result.trader_price == null && (result.sell_for?.length ?? 0) === 0 && (result.no_flea || result.flea_last_offer_count == null);
+              const noMarketPrice = rawPrice == null && (result.sell_for?.length ?? 0) === 0 && (result.no_flea || result.flea_last_offer_count == null);
               return (
                 <div className="prices">
                   {noticeBelow && !noticeBelowClosed && (
@@ -7960,7 +7969,8 @@ function App() {
                     name="prices"
                     data={{
                       t: panelStrings(t, ["flea", "sellKeep"], ["trader", "playerLevelHint", "playerLevelShort", "sellFir", "slotPrice", "lootTierHint"]),
-                      flea: result.flea_price, fleaOfferCount: result.flea_last_offer_count, trader: result.trader_price, traderName: bestTraderName,
+                      fleaLastLow: fleaPrices.lastLow, fleaAverage: fleaPrices.average,
+                      fleaOfferCount: result.flea_last_offer_count, trader: result.trader_price, traderName: bestTraderName,
                       fleaLevel: result.flea_min_level, playerLevel, levelOpen: levelEditOpen, levelDraft: playerLevelDraft,
                       levelMin: PLAYER_LEVEL_MIN, levelMax: PLAYER_LEVEL_MAX, noFlea: !!result.no_flea,
                       pct: result.flea_change_48h_pct, keep: sellAdv?.keep ?? null,

@@ -17,7 +17,8 @@ enum Keep {
 #[serde(rename_all = "camelCase")]
 pub struct Card {
     t: crate::panels::Text,
-    flea: Option<f64>,
+    flea_last_low: Option<f64>,
+    flea_average: Option<f64>,
     flea_offer_count: Option<u32>,
     trader: Option<f64>,
     trader_name: Option<String>,
@@ -82,6 +83,11 @@ pub fn Prices(props: &Props<Card>) -> Html {
     let card = &props.data;
     let t = &card.t;
     let flea_level = card.flea_level.filter(|_| !card.no_flea);
+    let flea_label = if card.flea_last_low.is_none() && card.flea_average.is_some() {
+        "fleaAverage24h"
+    } else {
+        "flea"
+    };
     let commit = {
         let callback = props.action.clone();
         Callback::from(move |_| emit(&callback, LevelAction::Commit))
@@ -102,7 +108,7 @@ pub fn Prices(props: &Props<Card>) -> Html {
         <>
             <div class="price">
                 <span class="label">
-                    { label(t, "flea") }
+                    { label(t, flea_label) }
                     if let Some(level) = flea_level {
                         {{
                             let (style, hint) = unlock_badge(card, level);
@@ -117,8 +123,14 @@ pub fn Prices(props: &Props<Card>) -> Html {
                         }}
                     }
                 </span>
-                <span class="value">{ rubles(card.flea) }</span>
+                <span class="value">{ rubles(card.flea_last_low.or(card.flea_average)) }</span>
             </div>
+            if let Some(average) = card.flea_average.filter(|_| card.flea_last_low.is_some()) {
+                <div class="price sub-price">
+                    <span class="label">{ label(t, "fleaAverage24h") }</span>
+                    <span class="value sub-value">{ rubles(Some(average)) }</span>
+                </div>
+            }
             if card.level_open && flea_level.is_some() {
                 <div class="player-level-inline card-lvl-edit">
                     <label for="player-level-card" title={label(t, "playerLevelHint")}>{ label(t, "playerLevelShort") }{ ":" }</label>
