@@ -88,23 +88,51 @@ pub fn save_json(path: &Path, value: &impl serde::Serialize) -> std::io::Result<
     Ok(())
 }
 
-pub fn detect_install() -> Option<PathBuf> {
-    let candidate = registry_install();
-    if candidate.as_ref().is_some_and(|path| !list_log_folders(path).is_empty()) {
-        return candidate;
+pub fn live_len(path: &Path) -> std::io::Result<u64> {
+    use std::io::{Seek, SeekFrom};
+    let mut file = fs::File::open(path)?;
+    file.seek(SeekFrom::End(0))
+}
+
+pub fn pick_install(candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
+    let mut seen = std::collections::HashSet::new();
+    let mut best: Option<(i64, PathBuf)> = None;
+    let mut first_existing: Option<PathBuf> = None;
+    for candidate in candidates {
+        let key = candidate.to_string_lossy().trim_end_matches(['\\', '/']).to_ascii_lowercase();
+        if !seen.insert(key) || !candidate.is_dir() {
+            continue;
+        }
+        if first_existing.is_none() {
+            first_existing = Some(candidate.clone());
+        }
+        let folders = list_log_folders(&candidate);
+        if let Some(latest) = folders.last() {
+            let stamp = folder_start(latest).unwrap_or(0);
+            if best.as_ref().is_none_or(|(best_stamp, _)| stamp > *best_stamp) {
+                best = Some((stamp, candidate));
+            }
+        }
     }
-    let paths = [
+    best.map(|(_, path)| path).or(first_existing)
+}
+
+pub fn detect_install() -> Option<PathBuf> {
+    let mut candidates = registry_installs();
+    for path in [
         r"C:\Battlestate Games\EFT", r"C:\Battlestate Games\EscapeFromTarkov", r"C:\Program Files\Battlestate Games\EFT",
         r"C:\Program Files (x86)\Battlestate Games\EFT", r"C:\Program Files (x86)\Steam\steamapps\common\Escape from Tarkov",
         r"D:\Battlestate Games\EFT", r"D:\Games\Escape from Tarkov", r"E:\Battlestate Games\EFT", r"E:\Games\Escape from Tarkov",
         r"F:\Battlestate Games\EFT", r"F:\Games\Escape from Tarkov", r"G:\Battlestate Games\EFT", r"G:\Games\Escape from Tarkov",
-    ];
-    paths.iter().map(PathBuf::from).find(|path| !list_log_folders(path).is_empty()).or(candidate)
+    ] {
+        candidates.push(PathBuf::from(path));
+    }
+    pick_install(candidates)
 }
 
 #[cfg(not(windows))]
-fn registry_install() -> Option<PathBuf> {
-    None
+fn registry_installs() -> Vec<PathBuf> {
+    Vec::new()
 }
 
 #[cfg(windows)]
@@ -159,15 +187,18 @@ pub(crate) mod registry {
 }
 
 #[cfg(windows)]
-fn registry_install() -> Option<PathBuf> {
+fn registry_installs() -> Vec<PathBuf> {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    let mut out = Vec::new();
     for (root, path) in [
         (HKEY_LOCAL_MACHINE, r"SOFTWARE\Battlestate Games\EscapeFromTarkov"),
         (HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Battlestate Games\EscapeFromTarkov"),
         (HKEY_CURRENT_USER, r"SOFTWARE\Battlestate Games\EscapeFromTarkov"),
     ] {
-        if let Some(path) = ["InstallLocation", "Path", "InstallPath"].iter().filter_map(|name| registry::string(root, path, name)).map(PathBuf::from).find(|path| path.is_dir()) {
-            return Some(path);
+        for name in ["InstallLocation", "Path", "InstallPath"] {
+            if let Some(path) = registry::string(root, path, name).map(PathBuf::from).filter(|path| path.is_dir()) {
+                out.push(path);
+            }
         }
     }
     for (root, key) in [
@@ -179,12 +210,12 @@ fn registry_install() -> Option<PathBuf> {
             let path = format!("{key}\\{name}");
             if registry::string(root, &path, "DisplayName").is_some_and(|name| name.contains("Escape from Tarkov") && !name.contains("Arena")) {
                 if let Some(path) = registry::string(root, &path, "InstallLocation").map(PathBuf::from).filter(|path| path.is_dir()) {
-                    return Some(path);
+                    out.push(path);
                 }
             }
         }
     }
-    None
+    out
 }
 
 pub fn screenshots_dir() -> Option<PathBuf> {
@@ -200,4 +231,25 @@ pub fn screenshots_dir() -> Option<PathBuf> {
         candidates.push(PathBuf::from(home).join("Documents"));
     }
     candidates.into_iter().map(|path| path.join("Escape from Tarkov/Screenshots")).find(|path| path.is_dir())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pick_install_prefers_candidate_with_newest_logs() {
+        let root = tempfile::tempdir().unwrap();
+        let empty = root.path().join("steam");
+        let older = root.path().join("older");
+        let newer = root.path().join("fixer");
+        fs::create_dir_all(empty.join("build")).unwrap();
+        fs::create_dir_all(older.join("Logs/log_2026.12.10_10-00-00_1.3.5.1.49322")).unwrap();
+        fs::create_dir_all(newer.join("Logs/log_2026.12.19_21-03-50_1.3.5.1.49322")).unwrap();
+        assert_eq!(pick_install([empty.clone(), older.clone(), newer.clone()]), Some(newer.clone()));
+        assert_eq!(pick_install([empty.clone()]), Some(empty));
+        let sample = newer.join("sample.log");
+        fs::write(&sample, b"1234567").unwrap();
+        assert_eq!(live_len(&sample).unwrap(), 7);
+    }
 }

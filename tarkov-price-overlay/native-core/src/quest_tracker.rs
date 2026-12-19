@@ -376,7 +376,7 @@ impl Tracker {
 
     fn segments_for(&mut self, folder: &Path, now: i64) -> Option<Segments> {
         let age = game_paths::folder_start(folder).map_or(i64::MAX, |start| now - start);
-        let size = game_paths::log_files(folder, "application_").first().and_then(|path| path.metadata().ok()).map(|metadata| metadata.len());
+        let size = game_paths::log_files(folder, "application_").first().and_then(|path| game_paths::live_len(path).ok());
         if let Some((previous, segments)) = self.segments.get(folder) {
             if age > FINISHED_SECONDS || *previous == size {
                 return Some(segments.clone());
@@ -479,7 +479,7 @@ impl Tracker {
             }
             for path in game_paths::log_files(&folder, "push-notifications") {
                 let offset = self.offsets.get(&path).copied().unwrap_or(0);
-                if path.metadata().is_ok_and(|metadata| offset == metadata.len()) {
+                if game_paths::live_len(&path).is_ok_and(|len| offset == len) {
                     continue;
                 }
                 let Ok(scan) = quest_log::read(&path, offset) else {
@@ -517,7 +517,7 @@ impl Tracker {
 
 fn read_backend(path: &Path, offset: u64, unknown: &mut BTreeSet<String>, found: &mut Times) -> io::Result<(u64, bool)> {
     let mut file = File::open(path)?;
-    let size = file.metadata()?.len();
+    let size = file.seek(SeekFrom::End(0))?;
     let mut position = if offset > size { 0 } else { offset };
     file.seek(SeekFrom::Start(position))?;
     let mut lines = BufReader::new(file);
@@ -696,5 +696,25 @@ mod tests {
         tracker.restart_hits.insert(mode, entries.iter().map(|(id, (ts, _))| (id.to_string(), (ts + 90 * 86400, 0))).collect());
         tracker.apply_restart().unwrap();
         assert_eq!(tracker.saved.ignore_before[&mode], base + 90 * 86400 - RESTART_SLACK);
+    }
+
+    #[test]
+    fn segments_refresh_after_application_log_grows_from_zero() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        let now = Utc::now().timestamp();
+        let name = Local.timestamp_opt(now, 0).unwrap().format("log_%Y.%m.%d_%H-%M-%S_1.3.5.1.49322").to_string();
+        let folder = directory.path().join("Logs").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        let app = folder.join("application_000.log");
+        let push = folder.join("push-notifications_000.log");
+        fs::write(&app, b"").unwrap();
+        fs::write(&push, event("done_quest", 12, now)).unwrap();
+        let mut tracker = Tracker::new(&state);
+        tracker.set_path(directory.path().to_str().unwrap()).unwrap();
+        assert_eq!(tracker.quest_status(Mode::Pvp, "done_quest"), None);
+        fs::write(&app, format!("{}|Info|application|Session mode: Regular\n", stamp(now))).unwrap();
+        tracker.scan().unwrap();
+        assert_eq!(tracker.quest_status(Mode::Pvp, "done_quest"), Some("completed"));
     }
 }

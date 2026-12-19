@@ -22,7 +22,8 @@ pub(crate) struct QuestEvent {
 
 pub(crate) fn read(path: &Path, offset: u64) -> io::Result<Scan> {
     let mut file = File::open(path)?;
-    let offset = if offset <= file.metadata()?.len() { offset } else { 0 };
+    let len = file.seek(SeekFrom::End(0))?;
+    let offset = if offset <= len { offset } else { 0 };
     file.seek(SeekFrom::Start(offset))?;
     scan(file, offset)
 }

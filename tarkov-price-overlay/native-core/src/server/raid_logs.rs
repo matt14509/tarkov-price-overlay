@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -97,11 +97,14 @@ impl Logs {
         let mut timeline = Timeline::default();
         for folder in folders {
             for path in dact_native::game_paths::log_files(folder, "application").into_iter().chain(if include_backend { dact_native::game_paths::log_files(folder, "backend") } else { Vec::new() }) {
-                let Ok(size) = path.metadata().map(|metadata| metadata.len()) else {
+                let Ok(mut file) = File::open(&path) else {
                     continue;
                 };
-                if self.files.get(&path).is_none_or(|(previous, _)| *previous != size) {
-                    if let Ok(parsed) = File::open(&path).and_then(|file| parse(BufReader::new(file))) {
+                let Ok(size) = file.seek(SeekFrom::End(0)) else {
+                    continue;
+                };
+                if self.files.get(&path).is_none_or(|(previous, _)| *previous != size) && file.seek(SeekFrom::Start(0)).is_ok() {
+                    if let Ok(parsed) = parse(BufReader::new(file)) {
                         self.files.insert(path.clone(), (size, parsed));
                     }
                 }
@@ -223,5 +226,24 @@ mod tests {
         assert!(timeline.map_at(first as f64 + 184.0, &timeline.ends()).is_none());
         assert!(!timeline.active(first + 400));
         assert_eq!(timeline.loading_after(Some(first as f64 + 30.0), first + 420).unwrap().map, Some("night-factory"));
+    }
+
+    #[test]
+    fn timeline_tracks_appended_city_load_and_raid_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("log_2026.12.19_21-03-50_1.3.5.1.49322");
+        std::fs::create_dir_all(&folder).unwrap();
+        let app = folder.join("2026.12.19_21-03-50_1.3.5.1.49322 application_000.log");
+        std::fs::write(&app, "2026-12-19 21:05:25.721|1.3.5.1.49322|Info|application|PrepareSelectedProfileLocally ProfileId:5fe1536ef7b2e92b862f4a2f AccountId:5463476\n").unwrap();
+        let mut logs = Logs::default();
+        let now = NaiveDateTime::parse_from_str("2026-12-19 21:40:00", "%Y-%m-%d %H:%M:%S").unwrap().and_local_timezone(Local).earliest().unwrap().timestamp();
+        let first = logs.timeline(std::slice::from_ref(&folder), true);
+        assert!(first.loading_after(None, now).is_none());
+        assert!(!first.active(now));
+        use std::io::Write;
+        writeln!(std::fs::OpenOptions::new().append(true).open(&app).unwrap(), "2026-12-19 21:28:52.254|1.3.5.1.49322|Info|application|scene preset path:maps/city_preset.bundle rcid:city.scenespreset.asset\n2026-12-19 21:31:48.959|1.3.5.1.49322|Info|application|GameStarted:159.17(10.77) real:178.1(12.02) diff:18.93").unwrap();
+        let updated = logs.timeline(std::slice::from_ref(&folder), true);
+        assert_eq!(updated.loading_after(None, now).and_then(|load| load.map), Some("streets-of-tarkov"));
+        assert!(updated.active(now));
     }
 }
