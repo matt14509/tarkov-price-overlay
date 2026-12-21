@@ -175,7 +175,7 @@ pub fn MapFeatures(props: &Props<Features>) -> Html {
             {for props.data.bosses.iter().enumerate().map(|(index, boss)| html! {
                 <g key={format!("boss{index}")} class="radar-bosszone" opacity={boss.pin.opacity.to_string()} onclick={pick(&props.action, &boss.pin.target)}>
                     <polygon points={projection.polygon(&boss_outline(boss))} fill={if boss.cult { "rgba(150,100,230,0.16)" } else { "rgba(229,57,53,0.17)" }}
-                        stroke={if boss.cult { CULT_COLOR } else { BOSS_COLOR }} stroke-width="1.2" stroke-linejoin="round" />
+                        stroke={if boss.cult { CULT_COLOR } else { BOSS_COLOR }} stroke-width="1.2" stroke-linejoin="round" pointer-events="none" />
                     if boss.badge {
                         { boss_badge(&projection.at(boss.pin.target.p), boss.cult) }
                     }

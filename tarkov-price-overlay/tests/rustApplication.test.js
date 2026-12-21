@@ -147,3 +147,28 @@ test("Rust opens authenticated developer replies and remembers acknowledged mess
         assert.deepEqual(await ui.open_dev_replies([reply]), []);
     } finally { localStorage.clear(); }
 });
+
+test("FloorResolver places containers accurately across Interchange, Customs, Shoreline, and Streets", async () => {
+    const td = JSON.parse(await readFile(new URL("../native-core/data/td_maps.json", import.meta.url), "utf8"));
+    const { FloorResolver } = rustUi();
+    const interchange = new FloorResolver(td.maps.interchange.layers);
+    const customs = new FloorResolver(td.maps.customs.layers);
+    const shoreline = new FloorResolver(td.maps.shoreline.layers);
+    const streets = new FloorResolver(td.maps["streets-of-tarkov"].layers);
+    try {
+        assert.equal(interchange.find(-210, 21.7, -360), undefined);
+        assert.equal(interchange.find(-91, 27.3, 120), "First_Floor");
+        assert.equal(interchange.find(-10, 36.8, -77), "Second_Floor");
+        assert.equal(customs.find(59, 4.7, -65.4), "Second_Floor");
+        assert.equal(customs.find(271, 13.0, -72.9), "Third_Floor");
+        assert.equal(shoreline.find(-250, 0.0, -100), "Second_Floor");
+        assert.equal(shoreline.find(-214.3, -1.0, -361.8), undefined);
+        assert.equal(streets.find(-97.2, 8.6, -10.7), "Second_Floor");
+        assert.equal(streets.find(-120.9, 10.7, -18.8), "Third_Floor");
+    } finally {
+        interchange.free();
+        customs.free();
+        shoreline.free();
+        streets.free();
+    }
+});

@@ -77,6 +77,7 @@ fn parse(reader: impl BufRead) -> std::io::Result<Parsed> {
 #[derive(Default)]
 pub struct Logs {
     files: HashMap<PathBuf, (u64, Parsed)>,
+    clocks: HashMap<PathBuf, ClockFile>,
 }
 
 #[derive(Default)]
@@ -92,7 +93,111 @@ pub struct RaidState {
     pub ts: Option<i64>,
 }
 
+#[derive(Clone, Copy)]
+struct Clock {
+    ts: i64,
+    end: i64,
+    total: Option<i64>,
+}
+
+#[derive(Default)]
+struct ClockFile {
+    pos: u64,
+    clock: Option<Clock>,
+    base: Option<(i64, i64, &'static str)>,
+    departure: Vec<i64>,
+    tail: Option<i64>,
+}
+
+static GAME_TIMER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"GameTimer utcNow:(\S+ \S+) start:\S+ \S+ escape:(\S+ \S+) PastTime:([\d:.]+).*?sessionTime:([\d:.]*)\)").unwrap());
+static ESCAPE_UPDATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Escape dateTime update to:(\S+ \S+) from:").unwrap());
+const CLOCK_FORMATS: [&str; 5] = ["%m/%d/%Y %H:%M:%S", "%d.%m.%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M:%S"];
+
+fn utc_date(value: &str, fmt: &str) -> Option<i64> {
+    NaiveDateTime::parse_from_str(value, fmt).ok().map(|v| v.and_utc().timestamp())
+}
+
+fn timespan(value: &str) -> Option<i64> {
+    let values: Vec<_> = value.split(':').collect();
+    let [hours, minutes, seconds] = values.as_slice() else { return None; };
+    let seconds = seconds.parse::<f64>().ok()?;
+    Some(hours.parse::<i64>().ok()? * 3600 + minutes.parse::<i64>().ok()? * 60 + seconds.round() as i64)
+}
+
+impl ClockFile {
+    fn refresh(&mut self, path: &Path) -> std::io::Result<()> {
+        let mut file = File::open(path)?;
+        let size = file.seek(SeekFrom::End(0))?;
+        if size < self.pos { *self = Self::default(); }
+        if size == self.pos { return Ok(()); }
+        file.seek(SeekFrom::Start(self.pos))?;
+        let mut reader = BufReader::new(file);
+        let mut bytes = Vec::new();
+        while reader.read_until(b'\n', &mut bytes)? > 0 {
+            if bytes.last() != Some(&b'\n') { break; }
+            self.pos += bytes.len() as u64;
+            let line = String::from_utf8_lossy(&bytes);
+            if let Some(ts) = line.get(..19).and_then(|v| NaiveDateTime::parse_from_str(v, "%Y-%m-%d %H:%M:%S").ok()).and_then(|v| Local.from_local_datetime(&v).earliest()).map(|v| v.timestamp()) {
+                self.tail = Some(ts);
+            }
+            if let Some(ts) = self.tail {
+                if let Some(c) = GAME_TIMER.captures(&line) {
+                    let total = timespan(&c[4]).filter(|v| *v > 0 && *v <= 10800);
+                    let mut left = None;
+                    self.base = None;
+                    for fmt in CLOCK_FORMATS {
+                        if let Some((now, end)) = utc_date(&c[1], fmt).zip(utc_date(&c[2], fmt)) {
+                            if (1..=10800).contains(&(end - now)) {
+                                left = Some(end - now);
+                                self.base = Some((ts, now, fmt));
+                                break;
+                            }
+                        }
+                    }
+                    if left.is_none() {
+                        left = total.zip(timespan(&c[3])).map(|(total, past)| total - past).filter(|v| (1..=10800).contains(v));
+                    }
+                    if let Some(left) = left {
+                        self.clock = Some(Clock { ts, end: ts + left, total });
+                    }
+                } else if let (Some(c), Some((base_ts, base_now, fmt)), Some(clock)) = (ESCAPE_UPDATE.captures(&line), self.base, self.clock) {
+                    if let Some(end) = utc_date(&c[1], fmt) {
+                        let left = end - (base_now + ts - base_ts);
+                        if ts >= base_ts && (1..=10800).contains(&left) {
+                            self.clock = Some(Clock { ts, end: ts + left, total: clock.total });
+                        }
+                    }
+                }
+                if line.contains("OnReadyToDeparture") && self.departure.last().is_none_or(|previous| ts - previous > 2) {
+                    self.departure.push(ts);
+                    if self.departure.len() > 300 { self.departure.remove(0); }
+                }
+            }
+            bytes.clear();
+        }
+        Ok(())
+    }
+}
+
 impl Logs {
+    pub fn clock(&mut self, folder: Option<&Path>, raid: &RaidState, now: i64) -> Option<serde_json::Value> {
+        if raid.state != "raid" { return None; }
+        let anchor = raid.ts?;
+        let folder = folder?;
+        let files = dact_native::game_paths::log_files(folder, "output");
+        self.clocks.retain(|path, _| files.contains(path));
+        for path in files {
+            let _ = self.clocks.entry(path.clone()).or_default().refresh(&path);
+        }
+        let state = self.clocks.values().filter(|state| state.clock.is_some()).max_by_key(|state| state.clock.map(|clock| clock.ts))?;
+        let clock = state.clock?;
+        if clock.ts < anchor - 2 || clock.end <= now { return None; }
+        let mut deps: Vec<_> = self.clocks.values().flat_map(|state| state.departure.iter().copied()).filter(|ts| *ts >= anchor - 2 && *ts <= now + 5).collect();
+        deps.sort_unstable();
+        deps.dedup();
+        Some(serde_json::json!({"end": clock.end, "total": clock.total, "btr_dep": deps}))
+    }
+
     pub fn timeline(&mut self, folders: &[PathBuf], include_backend: bool) -> Timeline {
         let mut timeline = Timeline::default();
         for folder in folders {
@@ -145,9 +250,9 @@ impl Timeline {
     pub fn state(&self) -> RaidState {
         let mut result = RaidState { state: "menu", ts: None };
         for (ts, mark) in self.sequence() {
-            if matches!(mark, Mark::Load | Mark::Started) && result.state != "raid" {
+            if mark == Mark::Load || mark == Mark::Started && result.state != "raid" {
                 result = RaidState { state: "raid", ts: Some(ts) };
-            } else if mark == Mark::Menu && result.state == "raid" {
+            } else if matches!(mark, Mark::Menu | Mark::End) && result.state == "raid" {
                 result = RaidState { state: "out", ts: Some(ts) };
             }
         }
@@ -192,7 +297,7 @@ impl Timeline {
         let mut started = None;
         for (ts, mark) in self.sequence().into_iter().filter(|(ts, _)| *ts >= anchor) {
             if ts > anchor && matches!(mark, Mark::Load | Mark::End) {
-                break;
+                return None;
             }
             if mark == Mark::Started {
                 started.get_or_insert(ts);
@@ -226,6 +331,25 @@ mod tests {
         assert!(timeline.map_at(first as f64 + 184.0, &timeline.ends()).is_none());
         assert!(!timeline.active(first + 400));
         assert_eq!(timeline.loading_after(Some(first as f64 + 30.0), first + 420).unwrap().map, Some("night-factory"));
+    }
+
+    #[test]
+    fn clock_reads_scav_remaining_time_and_retries_a_partial_departure() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("output_000.log");
+        std::fs::write(&path, "2026-12-17 01:00:00.001|output|GameTimer utcNow:12/17/2026 01:00:00 start:12/17/2026 00:40:00 escape:12/17/2026 01:20:00 PastTime:00:20:00 (sessionTime:00:40:00)\n2026-12-17 01:01:00.001|output|warning\nAudio.BTR:OnReadyToDeparture").unwrap();
+        let mut state = ClockFile::default();
+        state.refresh(&path).unwrap();
+        let clock = state.clock.unwrap();
+        assert_eq!(clock.end - clock.ts, 1200);
+        assert_eq!(clock.total, Some(2400));
+        assert!(state.departure.is_empty());
+        writeln!(std::fs::OpenOptions::new().append(true).open(&path).unwrap(), "(event)").unwrap();
+        state.refresh(&path).unwrap();
+        assert_eq!(state.departure, vec![clock.ts + 60]);
+        state.refresh(&path).unwrap();
+        assert_eq!(state.departure.len(), 1);
     }
 
     #[test]

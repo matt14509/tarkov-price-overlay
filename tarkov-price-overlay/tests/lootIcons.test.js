@@ -76,6 +76,7 @@ test("RICH_CONTAINER_KEYS includes only high-value container kinds and excludes 
   for (const k of [
     "shturmans-stash",
     "safe",
+    "bank-safe",
     "technical-supply-crate",
     "ration-supply-crate",
     "medical-supply-crate",
@@ -164,4 +165,12 @@ test("Reserve Tank Battery spawns expose a dedicated loot filter chip and style"
   const radarMap = await readFile(new URL("../src/RadarMap.js", import.meta.url), "utf8");
   assert.match(radarMap, /lootChip\("tbat"/);
   assert.match(radarMap, /doc\.tank_battery/);
+});
+
+test("RadarMap resolves floors for all containers and compares op against viewFloor", async () => {
+  const radarMap = await readFile(new URL("../src/RadarMap.js", import.meta.url), "utf8");
+  assert.match(radarMap, /const containerFloor = lootFloorAt\(p\);/);
+  assert.match(radarMap, /const otherFloor = containerFloor != null && containerFloor !== \(floorNow \?\? "base"\);/);
+  assert.match(radarMap, /const op = \(x, y, z\) => floorLayers\.length && autoFloor\(floorLayers, x, y, z\) !== viewFloor \? DIM : 1;/);
+  assert.equal(/FLOOR_M/.test(radarMap), false);
 });

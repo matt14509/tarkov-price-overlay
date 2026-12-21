@@ -19,6 +19,10 @@ pub(crate) static QUEST_FALLBACKS: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../data/quest_fallbacks.json")).expect("quest fallback data")
 });
 
+pub(crate) static MISSING_TASKS: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../data/missing_tasks.json")).expect("missing task data")
+});
+
 #[derive(Default)]
 struct Entry {
     value: Option<Arc<Value>>,
@@ -141,6 +145,11 @@ fn with_quest_locale_fallbacks(path: &str, mut document: Value) -> Value {
     };
     if let Some(names) = document.as_object_mut() {
         let locales = &QUEST_FALLBACKS["locales"];
+        for language in [lang, "en"] {
+            for (key, value) in MISSING_TASKS["loc"][language].as_object().into_iter().flatten() {
+                names.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
         for language in [lang, "en"] {
             for (key, value) in locales[language].as_object().into_iter().flatten() {
                 names.entry(key.clone()).or_insert_with(|| value.clone());

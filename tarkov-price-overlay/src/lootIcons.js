@@ -58,6 +58,7 @@ export const STASH_KIND_COLOR = {
 export const RICH_CONTAINER_KEYS = new Set([
     "shturmans-stash",
     "safe",
+    "bank-safe",
     "technical-supply-crate",
     "ration-supply-crate",
     "medical-supply-crate",

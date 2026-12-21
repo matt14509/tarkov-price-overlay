@@ -12,16 +12,19 @@ import { loadWebUi } from "./WasmPanel.js";
 export const MINI_LABEL = "minimap";
 export function MiniWindow() {
     const [p, setP] = viewState(null);
+    const [peeked, setPeeked] = viewState(false);
     const [miniSize, setMiniSize] = viewState(loadMiniSize);
     const [mapAlpha, setMapAlpha] = viewState(loadMapAlpha);
     const session = viewRef(null);
     const snapRef = viewRef(true);
     snapRef.current = p?.snap ?? true;
     viewEffect(() => {
-        const un = listen("mini-data", (e) => setP(e.payload));
+        const un = listen("mini-data", (e) => { setP(e.payload); setPeeked(Boolean(e.payload.peek)); });
+        const unPeek = listen("mini-peek-state", (e) => setPeeked(Boolean(e.payload)));
         void emitTo("main", "mini-ready"); // 본 창이 지금 데이터를 다시 보낸다(창이 늦게 뜬 경우)
         return () => {
             un.then((f) => f());
+            unPeek.then((f) => f());
         };
     }, []);
     // 창 크기 = 지도 크기(본 창 미니맵과 같은 정사각형)
@@ -65,14 +68,14 @@ export function MiniWindow() {
     if (!p)
         return null;
     const t = T[p.lang];
-    return (element("div", { className: "overlay pip" },
+    return (element("div", { className: "overlay pip" + (peeked ? " peeked" : "") },
         element("div", { className: "card card-mini", style: {
                 "--card-fs": `${p.fontSize}px`,
                 width: `${miniSize}px`,
                 ["--card-op"]: String(p.opacity / 100),
                 ["--card-bg-alpha"]: String(p.bgOpacity / 100),
             } },
-            element(RadarPanel, { data: p.data, companionQuests: p.partyQuests, loading: false, t: t, lang: p.lang, showScav: p.showScav, onToggleScav: () => { }, onPickMap: () => { }, onClose: () => { }, story: "", onPickStory: () => { }, size: miniSize, onSize: () => { }, mini: true, miniSize: miniSize, onMiniSize: (px) => {
+            element(RadarPanel, { data: p.data, companionQuests: p.partyQuests, loading: false, t: t, lang: p.lang, showScav: p.showScav, onToggleScav: () => { }, onPickMap: (map) => emitTo("main", "mini-pick-map", map), onClose: () => { }, story: "", onPickStory: () => { }, size: miniSize, onSize: () => { }, mini: true, miniSize: miniSize, onMiniSize: (px) => {
                     setMiniSize(px);
                     try {
                         localStorage.setItem(RADAR_MINI_SIZE_KEY, String(px));

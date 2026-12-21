@@ -216,3 +216,12 @@ async fn persists_quest_and_radar_settings_through_http() {
     assert_eq!(settings.folder.as_deref(), Some(shots.as_path()));
     assert_eq!(settings.prune_keep, Some(25));
 }
+
+#[test]
+fn map_image_metadata_exposes_valid_layers_for_multifloor_maps() {
+    for slug in ["interchange", "customs", "shoreline", "streets-of-tarkov"] {
+        let meta = crate::map_image::meta(slug).expect("map image metadata");
+        assert!(meta["bounds"].as_array().is_some_and(|bounds| bounds.len() == 2), "{slug} bounds");
+        assert!(meta["layers"].as_array().is_some_and(|layers| !layers.is_empty()), "{slug} layers");
+    }
+}

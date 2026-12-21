@@ -357,13 +357,17 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
         closeBtn));
     if (mini) {
         // 지도만 남긴 미니맵 — 상태 안내도 지도 자리 안에서 한 줄로. 도구(옮기기·작게·크게·펼치기)는 마우스를 올렸을 때만(CSS)
-        const ready = !!(data && data.folder && (data.shot || data.pre_raid) && data.map);
+        const ready = !!(data?.map && (data.map_source === "manual" || (data.folder && (data.shot || data.pre_raid))));
         const msg = !data ? (loading ? t.hintLoading : t.radarNoShot) : !data.folder ? t.radarNoFolder : !data.shot && !data.pre_raid ? t.radarNoShot : t.radarNoMap;
         if (data && !ready)
             statEmpty(emptyKey(data));
         const badge = !ready ? null : !data.shot ? { text: t.radarPreRaidShort, title: t.radarPreRaid } : data.shot.age > STALE_SEC ? { text: ago(data.shot.age, t), title: t.radarStale } : null;
         return (element("div", { className: "radar radar-mini", style: { width: miniSize } },
             ready && (element(RadarMap, { data: data, lang: lang, t: t, showScav: showScav, onToggleScav: onToggleScav, layers: layers, onToggleLayer: toggleLayer, showQuestContent: showQuestContent, hiddenQuests: hiddenSet, arrowFocusIds: arrowFocusIds, onToggleArrowFocus: toggleArrowFocus, onClearArrowFocus: clearArrowFocus, size: miniSize, fixed: fixed, highlightKey: highlightKey, bigMe: bigMe, mini: true, mapAlpha: mapAlpha / 100, friends: friendsHere, partyQuests: partyQuests, onReference: onReference })),
+            data?.maps?.length > 0 && element("div", { className: "radar-mini-map-picker" }, element(WasmPanel, { name: "map-picker", data: {
+                label: t.radarPickMap, selected: data.map_source === "manual" && data.map ? data.map.id : "",
+                choices: [{ id: "", name: data.map_source === "log" && data.map ? `${t.radarFromLog}: ${data.map.name}` : t.radarPickMap }, ...data.maps],
+            }, onAction: (map) => onPickMap(map || null) })),
             element(WasmPanel, { name: "mini-controls", data: {
                     t: panelStrings(t, ["radarMini"]), size: miniSize, min: RADAR_MINI_MIN, max: RADAR_MINI_MAX,
                     drag: Boolean(dragRegion), separate: Boolean(onMiniClose), empty: ready ? null : msg, badge,

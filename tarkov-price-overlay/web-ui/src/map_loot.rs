@@ -44,7 +44,7 @@ pub struct Loot {
 fn container_view(props: &Props<Loot>, container: &Container, index: usize, hit: bool) -> Html {
     let key = format!("lt{}{index}", if hit { "h" } else { "r" });
     let click = pick(&props.action, &container.target);
-    let opacity = if hit && container.target.loot_kind.is_none() { 1.0 } else { container.opacity }.to_string();
+    let opacity = container.opacity.to_string();
     if props.data.size == 0.0 {
         return html! {
             <g {key} class="radar-lootmark" data-loot={container.tag.clone()} onclick={click} {opacity}>

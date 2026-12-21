@@ -57,6 +57,10 @@ const BACKUP_KEYS: &[&str] = &[
     "tarkov.radar.miniWithWide",
     "tarkov.radar.myExitsOnly",
     "tarkov.radar.myKeys",
+    "tarkov.radar.myKeysOffByMode",
+    "tarkov.radar.miniHotkey",
+    "tarkov.radar.peekKey",
+    "tarkov.radar.peekMode",
     "tarkov.radar.myLabels",
     "tarkov.radar.planSel",
     "tarkov.radar.plans",
@@ -281,6 +285,7 @@ pub fn clear_lookup_history() {
 const RICH_KINDS: &[&str] = &[
     "shturmans-stash",
     "safe",
+    "bank-safe",
     "technical-supply-crate",
     "ration-supply-crate",
     "medical-supply-crate",

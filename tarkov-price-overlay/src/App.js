@@ -1,3 +1,4 @@
+import { PEEK_OFF, peekStep, peekModRecord } from "./miniPeek.js";
 import { element, fragment } from "./view.js";
 import { effect as viewEffect, memo as viewMemo, reference as viewRef, state as viewState } from "./view.js";
 import { syncManualStarted, onManualStartedChange, clearManualStarted } from "./manualStarted.js";
@@ -141,7 +142,8 @@ function guideUrl(lang, path) {
 // 보였다 — 고장이 아니라 첫 실행 OCR 모델 로딩(백신 검사까지 1분 가까이). 시작 직후엔 '켜지는 중'으로.
 const APP_STARTED_AT = Date.now();
 const SIDECAR_STARTING_MS = 45_000;
-function sidecarErrorText(s, dead, missing, fails, blocked = false, portBusy = false) {
+function sidecarErrorText(s, dead, missing, fails, blocked = false, portBusy = false, reason = "") {
+    if (dead && reason.includes("1073741795")) return s.sidecarCpuUnsupported;
     if (blocked)
         return s.sidecarBlocked;
     if (missing)
@@ -345,6 +347,13 @@ async function gameMonitorScale() {
     catch { /* 아래로 */ }
     return 1;
 }
+function initialUiLanguage() {
+    for (const language of navigator.languages?.length ? navigator.languages : [navigator.language]) {
+        const base = language?.toLowerCase().split("-")[0];
+        if (["ko", "en", "ru", "zh"].includes(base)) return base;
+    }
+    return "en";
+}
 const DEFAULT_REGION = {
     offsetX: 10,
     offsetY: -75,
@@ -354,7 +363,7 @@ const DEFAULT_REGION = {
     groundOffsetY: 30,
     groundWidth: 160,
     groundHeight: 30,
-    lang: "ko",
+    lang: initialUiLanguage(),
     gameMode: "regular",
     hideDelaySec: 5,
     autoHide: true,
@@ -916,6 +925,15 @@ function App() {
     const [soundOn, setSoundOn] = viewState(loadSoundOn);
     const [recordingTarget, setRecordingTarget] = viewState(null);
     const recordingHotkey = recordingTarget !== null;
+    const [miniHotkey, setMiniHotkey] = viewState(() => localStorage.getItem("tarkov.radar.miniHotkey") ?? "");
+    const [peekKey, setPeekKey] = viewState(() => localStorage.getItem("tarkov.radar.peekKey") ?? "");
+    const [peekMode, setPeekMode] = viewState(() => localStorage.getItem("tarkov.radar.peekMode") === "toggle" ? "toggle" : "hold");
+    const [peek, setPeek] = viewState(PEEK_OFF);
+    const [peekFailed, setPeekFailed] = viewState(false);
+    const [miniHotkeyFailed, setMiniHotkeyFailed] = viewState(false);
+    viewEffect(() => {
+        if (!showSettings && recordingTarget != null) setRecordingTarget(null);
+    }, [showSettings, recordingTarget]);
     // Mirror into a ref so the click-through poll (a stable [cardVisible] effect)
     // can read the current recording state without going stale — while recording
     // a hotkey we must not auto-hide the card.
@@ -1035,6 +1053,12 @@ function App() {
     const announceShownRef = viewRef(false); // 11-20 하루 요약 ans: 공지 배너가 실제로 보임(anl·anx 의 분모)
     // Server-driven announcement to show on launch (null = nothing to show).
     const [remoteAnnounce, setRemoteAnnounce] = viewState(null);
+    const [maintenance, setMaintenance] = viewState(null);
+    viewEffect(() => {
+        if (!maintenance) return;
+        const timeout = window.setTimeout(() => setMaintenance(null), 10000);
+        return () => window.clearTimeout(timeout);
+    }, [maintenance]);
     // Anonymous stats are opt-out: enabled by default, with a one-time
     // informational notice (not a blocking consent gate).
     const [statsEnabled, setStatsEnabled] = viewState(loadStatsEnabled);
@@ -1260,7 +1284,7 @@ function App() {
             alive = false;
         };
     }, []);
-    useMapShareAuto(mapShareOn, (closed, first) => {
+    useMapShareAuto(mapShareOn && statsEnabled, (closed, first) => {
         if (first)
             reportEvent("help", "mapshare:closed_seen"); // 11-11 통계: 닫힘 응답을 이 PC 가 처음 받음
         setMapShareClosed(closed);
@@ -1768,6 +1792,7 @@ function App() {
     // then on "auto-recovering, try again" would be a LIE — connection errors
     // switch to an honest "restart the app" instruction instead.
     const sidecarDeadRef = viewRef(false);
+    const sidecarExitReasonRef = viewRef("");
     // 11-08 통계 후속: 사이드카 실행 파일이 없음(백신 격리 추정) — 다시 실행해도 소용없으니 복원·예외·재설치 안내
     const sidecarMissingRef = viewRef(false);
     // 11-15 releases 이슈 #5: Windows 스마트 앱 컨트롤이 서명 없는 새 시세 엔진을 막음(os error 4551) — 다시 실행해도 같으니 바로 알린다
@@ -1778,6 +1803,7 @@ function App() {
         const un = listen("sidecar-dead", (e) => {
             log("Frontend: sidecar-dead received — restart budget exhausted");
             sidecarDeadRef.current = true;
+            sidecarExitReasonRef.current = String(e.payload ?? "");
             // 이유(spawn failed: … / unexpected exit code=…)를 짧은 태그로. 경로·개인정보 없음.
             // 11-18 셸이 엔진의 마지막 오류 이름·번호를 '|' 뒤에 붙인다(예: unexpected exit code=1|OSError_10048) — 그 부분도 담는다
             const [head, tag] = String(e.payload ?? "").split("|");
@@ -2040,7 +2066,10 @@ function App() {
                 setDevReplies(data.replies);
                 log(`reply: ${data.replies.length} new`);
             }
-            if (data.announcement) setRemoteAnnounce(data.announcement);
+            if (data.announcement) {
+                if (["ko", "en", "ru", "zh"].some((lang) => String(data.announcement[lang] ?? "").trimStart().startsWith("🛠"))) setMaintenance(data.announcement);
+                else setRemoteAnnounce(data.announcement);
+            }
         }).catch(() => dailyAdd("anf"));
     }, []);
     // 11-20 데이터 백업(1.3.6): 백업 대상(src/backup.js 허용 목록)이 바뀌면 5초 안에 엔진에 스냅샷을 올리고(로컬, 외부 요청 0),
@@ -2499,7 +2528,7 @@ function App() {
         setCardVisible(true);
     };
     // ── 지도 ───────────────────────────────────────────────────────────
-    const radarUrl = (full) => rustUi().radar_url(ENGINE_API, dataLang(region.lang), region.gameMode, getGameLang(region), gameKeyOAtRef.current, full, radarMapRef.current, radarStoryRef.current);
+    const radarUrl = (full) => rustUi().radar_url(ENGINE_API, region.lang, region.gameMode, getGameLang(region), gameKeyOAtRef.current, full, radarMapRef.current, radarStoryRef.current);
     // 스크린샷 폴더 설정(사이드카에 저장) — 설정 패널을 열 때 읽고, 선택/초기화 때 보낸다
     const loadRadarFolder = async () => {
         try {
@@ -2791,8 +2820,12 @@ function App() {
                     pipMoveArmedAtRef.current = Date.now() + 800;
                     dprHoldRef.current = null; // 배율 왕복 멈춤이 남아 있으면 내용 크기로 못 돌아간다
                     dprFlipsRef.current = [];
-                    applyRef.current?.(); // 폭 800·내용 높이로
-                    await win.setPosition(new PhysicalPosition(p.x, p.y));
+                    const monitors = await availableMonitors();
+                    const inside = monitors.some((m) => p.x >= m.position.x && p.x < m.position.x + m.size.width && p.y >= m.position.y && p.y < m.position.y + m.size.height);
+                    const back = inside ? p : (await primaryMonitor())?.position ?? p;
+                    if (dead) return;
+                    await win.setPosition(new PhysicalPosition(back.x, back.y));
+                    await applyRef.current?.();
                     log("pip: off");
                 }
             }
@@ -2807,6 +2840,70 @@ function App() {
     // 나란히 보기와 함께 띄우는 미니맵 창 — 켜지면 저장한 미니맵 자리(없으면 나란히 창이 없는 모니터 오른쪽 위)에 포커스 없이 띄우고
     // 지도 데이터를 이벤트로 넘긴다(미니맵 창은 사이드카를 따로 부르지 않음). 꺼지면 숨김
     const companionOn = IS_MAIN_WINDOW && wideMode && miniWithWide && radarEnabled;
+    const peekActionRef = viewRef(() => {});
+    peekActionRef.current = (event) => setPeek((previous) => peekStep(previous, event, peekMode, (pipActive && cardVisible) || companionOn, Date.now()));
+    viewEffect(() => {
+        if (!IS_MAIN_WINDOW) return;
+        const un = listen("mini-peek", (e) => peekActionRef.current(e.payload));
+        return () => { un.then((stop) => stop()); };
+    }, []);
+    viewEffect(() => {
+        localStorage.setItem("tarkov.radar.peekKey", peekKey);
+        localStorage.setItem("tarkov.radar.peekMode", peekMode);
+        peekActionRef.current("reset");
+        invoke("set_peek_key", { accelerator: recordingTarget == null ? peekKey : "" }).then(() => setPeekFailed(false)).catch(() => setPeekFailed(true));
+    }, [peekKey, peekMode, recordingTarget]);
+    viewEffect(() => {
+        if (!peek.hidden || peekMode !== "hold") return;
+        const timer = window.setInterval(() => peekActionRef.current("tick"), 500);
+        return () => window.clearInterval(timer);
+    }, [peek.hidden, peekMode]);
+    viewEffect(() => {
+        if (showSettings || !cardVisible) peekActionRef.current("reset");
+    }, [showSettings, cardVisible]);
+    viewEffect(() => {
+        emitTo(MINI_LABEL, "mini-peek-state", peek.hidden).catch(() => {});
+    }, [peek.hidden]);
+    const registerMiniKey = async (key) => {
+        const mouse = isMouseHotkey(key);
+        try {
+            await invoke(mouse ? "register_mini_hotkey" : "register_mini_mouse", mouse ? { accelerator: "" } : { button: "" });
+            await invoke(mouse ? "register_mini_mouse" : "register_mini_hotkey", mouse ? { button: key } : { accelerator: key });
+            setMiniHotkeyFailed(false);
+        } catch { setMiniHotkeyFailed(true); }
+    };
+    viewEffect(() => {
+        localStorage.setItem("tarkov.radar.miniHotkey", miniHotkey);
+        if (recordingTarget == null) void registerMiniKey(miniHotkey);
+    }, [miniHotkey, recordingTarget]);
+    const miniKeyAction = viewRef(async () => {});
+    const miniKeyAt = viewRef(0);
+    miniKeyAction.current = async () => {
+        if (Date.now() - miniKeyAt.current < 250) return;
+        miniKeyAt.current = Date.now();
+        peekActionRef.current("reset");
+        if (wideMode) {
+            const next = !miniWithWide || companionAutoHiddenRef.current;
+            if (next && !radarEnabled) { setRadarEnabled(true); currentWebUi()?.save_map_preference("radar_enabled", true); }
+            if (next && companionAutoHiddenRef.current) companionAutoShow("hotkey");
+            setMiniWithWide(next);
+            currentWebUi()?.save_map_preference("mini_with_wide", next);
+        } else if (pipActive && cardVisible) {
+            miniReturnRef.current = false;
+            setRadarActive(false);
+            setCardVisible(false);
+        } else {
+            setRadarEnabled(true);
+            currentWebUi()?.save_map_preference("radar_enabled", true);
+            if (!radarMini) pickRadarMini(true);
+            await openRadarRef.current(false, false);
+        }
+    };
+    viewEffect(() => {
+        if (!IS_MAIN_WINDOW) return;
+        const un = listen("hotkey-mini", () => miniKeyAction.current().catch((error) => log(String(error))));
+        return () => { un.then((stop) => stop()); };
+    }, []);
     const companionOnRef = viewRef(companionOn);
     companionOnRef.current = companionOn;
     const companionMap = radarData?.map?.id ?? null;
@@ -2815,7 +2912,7 @@ function App() {
     mapModeRef.current = mapMode;
     const companionQuests = viewMemo(() => companionOn && party.showQuests ? partyQuestsForMap(party.questShares, companionMap, mapMode) : undefined, [companionOn, party.showQuests, party.questShares, companionMap, mapMode]);
     const miniPayloadRef = viewRef(null);
-    miniPayloadRef.current = { data: radarData, lang: region.lang, showScav: radarShowScav, snap: miniSnap, fontSize: region.fontSize, opacity: region.opacity, bgOpacity: region.bgOpacity, partyQuests: companionQuests };
+    miniPayloadRef.current = { data: radarData, lang: region.lang, showScav: radarShowScav, snap: miniSnap, fontSize: region.fontSize, opacity: region.opacity, bgOpacity: region.bgOpacity, partyQuests: companionQuests, peek: peek.hidden };
     const sendMini = () => {
         if (miniPayloadRef.current)
             emitTo(MINI_LABEL, "mini-data", miniPayloadRef.current).catch(() => { });
@@ -2899,7 +2996,7 @@ function App() {
     viewEffect(() => {
         if (companionOn)
             sendMini();
-    }, [companionOn, radarData, region.lang, radarShowScav, miniSnap, region.fontSize, region.opacity, region.bgOpacity, companionQuests]);
+    }, [companionOn, radarData, region.lang, radarShowScav, miniSnap, region.fontSize, region.opacity, region.bgOpacity, companionQuests, peek.hidden]);
     viewEffect(() => {
         if (!IS_MAIN_WINDOW)
             return;
@@ -2911,6 +3008,13 @@ function App() {
             dailyAdd("mwx"); // 11-12 통계: 미니맵 창의 ✕ 로 끔
             setMiniWithWide(false);
             currentWebUi()?.save_map_preference("mini_with_wide", false);
+        });
+        const pickMap = listen("mini-pick-map", (e) => {
+            const map = e.payload;
+            if (map != null && (typeof map !== "string" || !/^[a-z0-9-]+$/.test(map))) return;
+            setReferenceMap(null);
+            radarMapRef.current = map || null;
+            void loadRadarRef.current();
         });
         const snapped = listen("mini-snapped", () => dailyAdd("msn")); // 미니맵 창이 모서리에 붙음(본 창 미니맵과 같은 키)
         // 11-20 미니맵 창(RadarMap 의 stat 등)이 센 하루 요약 — 본 창의 dailyAcc 에 더한다
@@ -2924,6 +3028,7 @@ function App() {
             ready.then((f) => f());
             close.then((f) => f());
             snapped.then((f) => f());
+            pickMap.then((f) => f());
             dadd.then((f) => f());
         };
     }, []);
@@ -3158,6 +3263,7 @@ function App() {
                 // 마지막 스크린샷 뒤의 새 로딩이 보이면 그 맵 지도를 미리 받아 그려 두고 지도 데이터만 조용히 바꾼다(창은 안 띄움).
                 // 첫 스크린샷 전엔 사이드카가 지난 레이드 스크린샷을 빼고 맵·탈출구·퀘스트 위치만 준다(pre_raid).
                 if (events.newLoading) {
+                    peekActionRef.current("reset");
                     radarMapRef.current = null; // 새 레이드 — 수동 선택은 풀고 로그 맵으로
                     setReferenceMap(null);
                     radarManualFallbackRef.current = null; // 로그로 맵이 잡히는 PC — 되돌릴 수동 맵 없음
@@ -3180,9 +3286,9 @@ function App() {
                     }
                 }
                 // 11-28 #67 레이드 중 → 끝(은신처·메뉴로 돌아옴)으로 바뀌는 순간에만 — 미니맵이 떠 있으면 숨긴다(앱을 켠 직후 첫 값은 기준만)
-                if (events.raidChanged) {
+                if (events.raidChanged || JSON.stringify(d.raid_clock ?? null) !== JSON.stringify(radarDataRef.current?.raid_clock ?? null)) {
                     setRadarData((current) => current && {
-                        ...current, raid: d.raid ?? current.raid, raid_side: d.raid_side ?? current.raid_side,
+                        ...current, raid: d.raid ?? current.raid, raid_side: d.raid_side ?? current.raid_side, raid_clock: d.raid_clock ?? null,
                     });
                 }
                 // 사용자가 토글 단축키로 이미 숨긴 미니맵(cardVisible 꺼짐)은 건드리지 않는다 — '우리가 숨김' 표시가 없으니 다음 레이드에도 안 띄움
@@ -3942,7 +4048,7 @@ function App() {
         // mouse X1/X2 also stop firing while the user is recording a new one.
         invoke("unregister_all_hotkeys").catch(() => { });
         // 다른 자리에서 이미 쓰는 키·버튼 — 같은 키를 두 자리에 넣으면 하나가 조용히 먹통이 된다
-        const otherSlots = [["lookup", hotkey], ["toggle", toggleHotkey], ["auto", autoHotkey], ["flea", fleaHotkey]]
+        const otherSlots = [["lookup", hotkey], ["toggle", toggleHotkey], ["auto", autoHotkey], ["flea", fleaHotkey], ["mini", miniHotkey], ["peek", peekKey]]
             .filter(([slot, k]) => slot !== recordingTarget && !!k)
             .map(([, k]) => k);
         const floor = FLOOR_HOTKEYS[floorHotkey];
@@ -3966,11 +4072,16 @@ function App() {
                 setToggleHotkey(accel);
             else if (recordingTarget === "auto")
                 setAutoHotkey(accel);
+            else if (recordingTarget === "mini")
+                setMiniHotkey(accel);
+            else if (recordingTarget === "peek")
+                setPeekKey(accel);
             else
                 setFleaHotkey(accel);
             setRecordingTarget(null);
         };
         let modifierChord = null;
+        let barePeek = null;
         const onKey = (e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -3986,11 +4097,23 @@ function App() {
                 return;
             }
             modifierChord = null;
+            if (recordingTarget === "peek") {
+                const [next] = peekModRecord(barePeek, "down", e.code);
+                barePeek = next;
+                if (/^(Control|Alt)(Left|Right)$/.test(e.code)) return;
+                if (e.code === "CapsLock") { choose("CapsLock"); return; }
+            }
             const accel = eventToAccelerator(e);
             if (accel)
                 choose(accel);
         };
         const onKeyUp = (e) => {
+            if (recordingTarget === "peek") {
+                const [next, key] = peekModRecord(barePeek, "up", e.code);
+                barePeek = next;
+                if (key) { e.preventDefault(); e.stopPropagation(); choose(key); }
+                return;
+            }
             if (!modifierChord || !/^(Control|Shift|Alt|Meta)(Left|Right)$/.test(e.code))
                 return;
             e.preventDefault();
@@ -4009,10 +4132,13 @@ function App() {
             e.stopPropagation();
             choose(accel);
         };
+        const onBlur = () => setRecordingTarget(null);
+        window.addEventListener("blur", onBlur);
         window.addEventListener("keydown", onKey, true);
         window.addEventListener("keyup", onKeyUp, true);
         window.addEventListener("mousedown", onMouse, true);
         return () => {
+            window.removeEventListener("blur", onBlur);
             window.removeEventListener("keydown", onKey, true);
             window.removeEventListener("keyup", onKeyUp, true);
             window.removeEventListener("mousedown", onMouse, true);
@@ -4035,6 +4161,7 @@ function App() {
             registerAutoHotkey(autoHotkey);
             // 12-04 unregister_all 은 층 단축키도 푸는데 다시 걸지 않아, 키를 한 번 바꾸면 앱을 다시 켤 때까지 층 단축키가 먹통이었다
             registerFloorHotkeys(floorHotkey);
+            invoke("set_flea_hotkey", { accelerator: fleaHotkey }).catch(() => {});
         };
     }, [recordingTarget]);
     viewEffect(() => {
@@ -4606,7 +4733,7 @@ function App() {
                 setError(e instanceof Error && e.name === "AbortError"
                     ? T[r.lang].timeout
                     : e instanceof TypeError
-                        ? sidecarErrorText(T[r.lang], sidecarDeadRef.current, sidecarMissingRef.current, connFailRef.current, sidecarBlockedRef.current, sidecarPortBusyRef.current)
+                        ? sidecarErrorText(T[r.lang], sidecarDeadRef.current, sidecarMissingRef.current, connFailRef.current, sidecarBlockedRef.current, sidecarPortBusyRef.current, sidecarExitReasonRef.current)
                         : msg);
                 setStatus("error");
                 if (loadSoundOn())
@@ -4741,7 +4868,7 @@ function App() {
             setError(e instanceof Error && e.name === "AbortError"
                 ? t.timeoutShort
                 : e instanceof TypeError
-                    ? sidecarErrorText(t, sidecarDeadRef.current, sidecarMissingRef.current, connFailRef.current, sidecarBlockedRef.current, sidecarPortBusyRef.current)
+                    ? sidecarErrorText(t, sidecarDeadRef.current, sidecarMissingRef.current, connFailRef.current, sidecarBlockedRef.current, sidecarPortBusyRef.current, sidecarExitReasonRef.current)
                     : msg);
             setStatus("error");
             if (loadSoundOn())
@@ -5116,7 +5243,7 @@ function App() {
     const priceTier = result?.item_name
         ? itemPriceColorTier(fleaPrices.primary, result.trader_price, result.width, result.height)
         : null;
-    return (element("div", { className: overlayClasses,
+    return (element("div", { className: overlayClasses + (pipActive && peek.hidden ? " peeked" : ""),
         // 세로 창 + 지도 위(피드백 #62): 카드를 대상 목록 띠 왼쪽에 놓는 데 쓰는 값(App.css .map-top.portrait)
         style: wideMode ? { ["--wide-card-w"]: cardW, ["--side-h"]: sideH ? `${sideH}px` : undefined } : undefined },
         (fleaSaleToast || rstToast) && element("div", { className: "rst-toast", role: "status" }, fleaSaleToast || rstToast),
@@ -5173,6 +5300,7 @@ function App() {
                     initial_raid: reference === "raid",
                     initial_map: radarData?.map?.id ?? null,
                 }, onAction: handleReference }),
+            maintenance && element("div", { className: "maintenance-popup", role: "status" }, element("span", null, getRemoteAnnouncementText(region.lang, maintenance)), element("button", { type: "button", onClick: () => setMaintenance(null), title: t.dismiss }, "×")),
             element(WasmPanel, { name: "overlay-notices", data: {
                     t: panelStrings(t, ["forcedUpdate", "statsConsent", "admin", "devReply"], [
                         "announceOpenLink", "dismiss", "updateOpenPage", "relaunchAsAdmin",
@@ -5539,6 +5667,19 @@ function App() {
                         if (action.kind === "set_keys")
                             return saveScreenshotKeys(action.key, action.manual_key);
                     } }),
+                element("div", { className: "settings-row", title: t.peekKeyHint },
+                    element("label", null, t.peekKey),
+                    element("span", { className: "auto-hk" },
+                        element("button", { className: "reset-btn hotkey-rec-btn", onClick: () => setRecordingTarget((value) => value === "peek" ? null : "peek") }, recordingTarget === "peek" ? (hotkeyConflict ? t.hotkeyConflict : t.recordingHotkey) : peekKey ? formatHotkeyLabel(peekKey, t) : t.autoHotkeyNone),
+                        peekKey && element("button", { className: "reset-btn", onClick: () => setPeekKey("") }, t.autoHotkeyClear))),
+                peekKey && element("div", { className: "settings-row" }, element("label", null, t.peekMode), element("select", { value: peekMode, onChange: (e) => setPeekMode(e.target.value) }, element("option", { value: "hold" }, t.peekHold), element("option", { value: "toggle" }, t.peekToggle))),
+                peekFailed && element("div", { className: "settings-sub keep" }, t.peekFail),
+                element("div", { className: "settings-row", title: t.miniHotkeyHint },
+                    element("label", null, t.miniHotkey),
+                    element("span", { className: "auto-hk" },
+                        element("button", { className: "reset-btn hotkey-rec-btn", onClick: () => setRecordingTarget((value) => value === "mini" ? null : "mini") }, recordingTarget === "mini" ? (hotkeyConflict ? t.hotkeyConflict : t.recordingHotkey) : miniHotkey ? formatHotkeyLabel(miniHotkey, t) : t.autoHotkeyNone),
+                        miniHotkey && element("button", { className: "reset-btn", onClick: () => setMiniHotkey("") }, t.autoHotkeyClear))),
+                miniHotkeyFailed && element("div", { className: "settings-sub keep" }, t.peekFail),
                 element(MapShareSettings, { t: t, on: mapShareOn, closed: mapShareClosed === true, onToggle: (v) => {
                         reportEvent("help", v ? "mapshare:on" : "mapshare:off"); // 11-10 통계: 설정에서 바꾼 것
                         setMapShareOn(v);

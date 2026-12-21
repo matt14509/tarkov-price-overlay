@@ -43,6 +43,13 @@ struct Extract {
 struct BtrStop {
     pin: Pin,
     name: String,
+    #[serde(default)]
+    forecast: bool,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+struct SwitchPin {
+    pin: Pin,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -118,6 +125,10 @@ pub struct Terrain {
     hazards: Vec<Hazard>,
     transits: Vec<AreaPin>,
     btr: Vec<BtrStop>,
+    #[serde(default)]
+    btr_ranges: Vec<Outline>,
+    #[serde(default)]
+    switches: Vec<SwitchPin>,
     player: Option<Position>,
     threats: Vec<Threat>,
     spawns: Vec<Pin>,
@@ -307,12 +318,26 @@ pub fn MapTerrain(props: &Props<Terrain>) -> Html {
                     </g>
                 }
             })}
+            {for props.data.btr_ranges.iter().filter(|range| range.len() >= 2).map(|range| html! {
+                <polyline points={projection.polygon(range)} fill="none" stroke="#f9be67" stroke-opacity="0.28" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />
+            })}
+            {for props.data.switches.iter().enumerate().map(|(index, switch)| {
+                let center = projection.at(switch.pin.target.p);
+                html! {
+                    <g key={format!("switch{index}")} class="radar-btr" onclick={pick(&props.action, &switch.pin.target)} opacity={switch.pin.opacity.to_string()}>
+                        { center.hit_area(11.0) }
+                        <rect x={(center.x - 6.0).to_string()} y={(center.y - 6.0).to_string()} width="12" height="12" rx="2" fill="#5ac8fa" stroke="#000" />
+                        <text x={center.x.to_string()} y={(center.y + 4.0).to_string()} text-anchor="middle" font-size="11" font-weight="800" fill="#092b41">{ "⚡" }</text>
+                        <title>{ &switch.pin.target.name }</title>
+                    </g>
+                }
+            })}
             {for props.data.btr.iter().enumerate().map(|(index, stop)| {
                 let center = projection.at(stop.pin.target.p);
                 html! {
                     <g key={format!("btr{index}")} class="radar-btr" onclick={pick(&props.action, &stop.pin.target)} opacity={stop.pin.opacity.to_string()}>
                         { center.hit_area(10.0) }
-                        <rect x={(center.x - 10.0).to_string()} y={(center.y - 5.5).to_string()} width="20" height="11" rx="2.5" fill="#d9a86c" stroke="#000" stroke-width="0.9" />
+                        <rect x={(center.x - 10.0).to_string()} y={(center.y - 5.5).to_string()} width="20" height="11" rx="2.5" fill={if stop.forecast { "#fbd133" } else { "#d9a86c" }} stroke="#000" stroke-width="0.9" />
                         <text x={center.x.to_string()} y={(center.y + 2.6).to_string()} text-anchor="middle" font-size="7" font-weight="800" fill="#2a1a05">{ "BTR" }</text>
                         <text x={(center.x + 13.0).to_string()} y={(center.y + 3.5).to_string()} class="radar-maplabel radar-btrname">{ &stop.name }</text>
                     </g>

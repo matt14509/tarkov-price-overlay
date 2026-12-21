@@ -703,7 +703,8 @@ pub async fn load_announcement(version: String) -> Result<JsValue, JsValue> {
             date.get_date()
         );
         let seen = crate::storage::local_json("tarkov.announceSeen");
-        if seen["id"] != announcement["id"] || seen["date"] != today {
+        let maintenance = ["ko", "en", "ru", "zh"].iter().any(|lang| announcement[*lang].as_str().is_some_and(|message| message.trim_start().starts_with("🛠")));
+        if maintenance || seen["id"] != announcement["id"] || seen["date"] != today {
             crate::storage::local_write_json(
                 "tarkov.announceSeen",
                 &json!({"id":announcement["id"],"date":today}),
@@ -1208,7 +1209,7 @@ pub async fn map_document(
     let url = format!(
         "{engine}/radar/map?map={}&lang={}&game_mode={}",
         encode(&slug),
-        encode(if language == "zh" { "en" } else { &language }),
+        encode(&language),
         if mode == "pve" { "pve" } else { "regular" }
     );
     let document = response_json(request(&url, None).await?).await?;

@@ -295,6 +295,7 @@ struct HotkeyConfig {
     floor_down: Option<Shortcut>,
     // 12-04 자동 조회 켜고 끄기(기본 없음) — 조회·토글처럼 게임 전달(엿듣기)·마우스 버튼도 된다
     auto: Option<Shortcut>,
+    mini: Option<Shortcut>,
 }
 struct Hotkeys(Mutex<HotkeyConfig>);
 
@@ -334,6 +335,7 @@ struct MouseHotkeyConfig {
     lookup: Option<MouseHotkeyButton>,
     toggle: Option<MouseHotkeyButton>,
     auto: Option<MouseHotkeyButton>,
+    mini: Option<MouseHotkeyButton>,
 }
 struct MouseHotkeys(Arc<Mutex<MouseHotkeyConfig>>);
 
@@ -364,6 +366,7 @@ struct KeyPollConfig {
     lookup: Option<PollKey>,
     toggle: Option<PollKey>,
     auto: Option<PollKey>,
+    peek: Option<PollKey>,
     #[cfg(windows)]
     flea: Option<flea_hotkey::Binding>,
 }
@@ -689,6 +692,41 @@ fn register_auto_mouse(app: tauri::AppHandle, button: String) -> Result<(), Stri
     apply_mouse_hotkey(&app, "auto", &button)
 }
 
+#[tauri::command]
+fn register_mini_hotkey(app: tauri::AppHandle, accelerator: String) -> Result<(), String> {
+    let gs = app.global_shortcut();
+    let state = app.state::<Hotkeys>();
+    let mut cfg = state.0.lock().unwrap();
+    if let Some(old) = cfg.mini.take() { let _ = gs.unregister(old); }
+    if !accelerator.is_empty() {
+        let key = parse_accel(&accelerator)?;
+        gs.register(key).map_err(|e| e.to_string())?;
+        cfg.mini = Some(key);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn register_mini_mouse(app: tauri::AppHandle, button: String) -> Result<(), String> {
+    apply_mouse_hotkey(&app, "mini", &button)
+}
+
+#[tauri::command]
+fn set_peek_key(app: tauri::AppHandle, accelerator: String) -> Result<(), String> {
+    let special = match accelerator.as_str() {
+        "MouseMiddle" => Some(0x04), "MouseX1" => Some(0x05), "MouseX2" => Some(0x06),
+        "Ctrl" => Some(0x11), "Alt" => Some(0x12), "CapsLock" => Some(0x14), _ => None,
+    };
+    let key = if accelerator.is_empty() {
+        None
+    } else {
+        Some(special.map(|vk| PollKey { vk, shift: false, ctrl: false, alt: false })
+            .or_else(|| parse_poll_key(&accelerator)).ok_or_else(|| "Unsupported minimap key".to_owned())?)
+    };
+    app.state::<KeyPolls>().0.lock().unwrap().peek = key;
+    Ok(())
+}
+
 /// 11-29 지도 층 단축키(통계 세션 넘김 — 층 칩을 게임 중에 마우스로만 바꿨다). 빈 문자열 = 끔.
 /// 조회·토글 키와 같으면 거절한다(그 키가 먹통이 되지 않게). 실패해도 다른 단축키는 그대로.
 #[tauri::command]
@@ -721,7 +759,7 @@ fn register_floor_hotkeys(app: tauri::AppHandle, up: String, down: String) -> Re
 
 /// 이 단축키를 누르면 숨은 창을 되살리나 — 자동 조회 켜고 끄기(hotkey-auto)는 화면을 건드리지 않는다
 fn reveals_window(event_name: &str) -> bool {
-    event_name != "hotkey-auto"
+    !matches!(event_name, "hotkey-auto" | "hotkey-mini")
 }
 
 /// Set or clear the mouse-button hotkey for a slot. `button` is one of
@@ -743,6 +781,7 @@ fn apply_mouse_hotkey(
         "lookup" => cfg.lookup = parsed,
         "toggle" => cfg.toggle = parsed,
         "auto" => cfg.auto = parsed,
+        "mini" => cfg.mini = parsed,
         _ => return Err(format!("unknown slot: {slot}")),
     }
     println!("[hotkey] mouse {slot} = {button}");
@@ -808,6 +847,7 @@ fn spawn_mouse_hotkey_thread(
         let mut prev_pressed = [false; 8];
         // 엿듣기 키(passthrough) — 마우스와 같은 edge 트리거
         let mut prev_key = [false; 3];
+        let (mut previous_peek, mut peek_down, mut peek_active, mut peek_ticks) = (None, false, false, 0usize);
         #[cfg(windows)]
         let mut flea_gesture = flea_hotkey::Gesture::default();
         #[cfg(windows)]
@@ -842,6 +882,8 @@ fn spawn_mouse_hotkey_thread(
                             Some("hotkey-toggle")
                         } else if c.auto == Some(btn) {
                             Some("hotkey-auto")
+                        } else if c.mini == Some(btn) {
+                            Some("hotkey-mini")
                         } else {
                             None
                         }
@@ -913,6 +955,33 @@ fn spawn_mouse_hotkey_thread(
             } else {
                 prev_key = [false; 3];
             }
+            if previous_peek != kc.peek {
+                if peek_active { let _ = app.emit("mini-peek", "release"); }
+                peek_active = false;
+                previous_peek = kc.peek;
+                peek_down = kc.peek.is_some_and(|key| async_key(key.vk) & 0x8000 != 0);
+            }
+            if let Some(key) = kc.peek {
+                let raw = async_key(key.vk);
+                let down = raw & 0x8000 != 0;
+                let held = |vk| async_key(vk) & 0x8000 != 0;
+                let pressed = !peek_down && raw & 0x8001 != 0
+                    && (!key.shift || held(0x10)) && (!key.ctrl || held(0x11)) && (!key.alt || held(0x12))
+                    && get_foreground_kind() == "game";
+                if pressed {
+                    peek_active = true;
+                    peek_ticks = 0;
+                    let _ = app.emit("mini-peek", "press");
+                }
+                if peek_active && !down {
+                    peek_active = false;
+                    let _ = app.emit("mini-peek", "release");
+                } else if peek_active {
+                    peek_ticks += 1;
+                    if peek_ticks % 30 == 0 { let _ = app.emit("mini-peek", "held"); }
+                }
+                peek_down = down;
+            }
             #[cfg(windows)]
             if let Some(binding) = kc.flea {
                 if previous_flea_binding != kc.flea {
@@ -937,6 +1006,7 @@ fn unregister_all_hotkeys(app: tauri::AppHandle) -> Result<(), String> {
     cfg.lookup = None;
     cfg.toggle = None;
     cfg.auto = None;
+    cfg.mini = None;
     // 12-04 위의 unregister_all 이 층 단축키도 풀므로 기억도 비운다(화면이 키 정하기가 끝나면 다시 건다)
     cfg.floor_up = None;
     cfg.floor_down = None;
@@ -948,12 +1018,16 @@ fn unregister_all_hotkeys(app: tauri::AppHandle) -> Result<(), String> {
     mcfg.lookup = None;
     mcfg.toggle = None;
     mcfg.auto = None;
+    mcfg.mini = None;
     drop(mcfg);
     let kstate = app.state::<KeyPolls>();
     let mut kcfg = kstate.0.lock().unwrap();
     kcfg.lookup = None;
     kcfg.toggle = None;
     kcfg.auto = None;
+    kcfg.peek = None;
+    #[cfg(windows)]
+    { kcfg.flea = None; }
     println!("[hotkey] unregistered all (keyboard + mouse + passthrough)");
     Ok(())
 }
@@ -1156,7 +1230,32 @@ fn adopt_install_id(id: String) -> bool {
     std::fs::write(dir.join("install_id"), id).is_ok()
 }
 
-/// Stop the hooks and sidecar before exiting.
+static FORCE_EXIT_STARTED: AtomicBool = AtomicBool::new(false);
+
+fn begin_force_exit(flag: &AtomicBool) -> bool {
+    !flag.swap(true, Ordering::SeqCst)
+}
+
+fn schedule_force_exit(delay: std::time::Duration) {
+    if !begin_force_exit(&FORCE_EXIT_STARTED) {
+        return;
+    }
+    thread::spawn(move || {
+        thread::sleep(delay);
+        run_marker::end();
+        std::process::exit(0);
+    });
+}
+
+fn kill_sidecar(app: &tauri::AppHandle, reason: &str) {
+    if let Some(state) = app.try_state::<SidecarChild>() {
+        if let Some(child) = state.0.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = child.kill();
+            println!("[sidecar] killed {reason}");
+        }
+    }
+}
+
 fn prepare_quit(app: tauri::AppHandle) {
     run_marker::end();
     if let Some(state) = app.try_state::<IsQuitting>() {
@@ -1165,17 +1264,17 @@ fn prepare_quit(app: tauri::AppHandle) {
     if let Some(state) = app.try_state::<MouseHotkeyStop>() {
         state.0.store(true, Ordering::SeqCst);
     }
-    if let Some(state) = app.try_state::<SidecarChild>() {
-        if let Some(child) = state.0.lock().unwrap().take() {
-            let _ = child.kill();
-            println!("[sidecar] killed on prepare_quit");
-        }
+    if let Some(window) = app.get_webview_window("main") {
+        hide_window_hard(&window);
     }
+    hide_secondary_windows(&app);
+    kill_sidecar(&app, "on prepare_quit");
 }
 
 #[tauri::command]
 fn exit_app(app: tauri::AppHandle) {
     prepare_quit(app.clone());
+    schedule_force_exit(std::time::Duration::from_millis(1500));
     app.exit(0);
 }
 
@@ -1185,37 +1284,19 @@ fn exit_app(app: tauri::AppHandle) {
 /// elevated copy via the "runas" verb (UAC prompt) then quits this instance so
 /// the elevated one takes over the single-instance lock + the sidecar's port.
 #[tauri::command]
-fn relaunch_as_admin(app: tauri::AppHandle) -> Result<(), String> {
+async fn relaunch_as_admin(app: tauri::AppHandle) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    // Escape single quotes for the PowerShell single-quoted string literal.
     let exe_str = exe.to_string_lossy().replace('\'', "''");
-    std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            &format!("Start-Process -FilePath '{exe_str}' -Verb RunAs"),
-        ])
-        .spawn()
-        .map_err(|e| format!("elevated relaunch failed: {e}"))?;
-    // Quit this (non-elevated) instance so the elevated copy can grab the
-    // single-instance lock and re-bind the Rust sidecar port. Same teardown
-    // as tray Exit. If the user cancels the UAC prompt nothing relaunches —
-    // they can reopen from the Start Menu (acceptable for a rare cancel).
-    if let Some(state) = app.try_state::<IsQuitting>() {
-        state.0.store(true, Ordering::SeqCst);
+    let command = format!("Start-Process -FilePath '{exe_str}' -ArgumentList '--wait-pid','{}' -Verb RunAs -ErrorAction Stop", std::process::id());
+    let status = tauri::async_runtime::spawn_blocking(move || {
+        std::process::Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &command])
+            .status()
+    }).await.map_err(|e| e.to_string())?.map_err(|e| format!("elevated relaunch failed: {e}"))?;
+    if !status.success() {
+        return Err("Elevation was cancelled or failed".into());
     }
-    if let Some(state) = app.try_state::<MouseHotkeyStop>() {
-        state.0.store(true, Ordering::SeqCst);
-    }
-    if let Some(state) = app.try_state::<SidecarChild>() {
-        if let Some(child) = state.0.lock().unwrap().take() {
-            let _ = child.kill();
-            println!("[sidecar] killed for elevated relaunch");
-        }
-    }
-    app.exit(0);
+    exit_app(app);
     Ok(())
 }
 
@@ -1844,6 +1925,21 @@ fn spawn_and_watch_sidecar(app: tauri::AppHandle, attempt: u32) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject};
+        let args: Vec<_> = std::env::args().collect();
+        if let Some(pid) = args.windows(2).find(|pair| pair[0] == "--wait-pid").and_then(|pair| pair[1].parse::<u32>().ok()) {
+            unsafe {
+                let handle = OpenProcess(0x0010_0000, 0, pid);
+                if !handle.is_null() {
+                    WaitForSingleObject(handle, 15_000);
+                    CloseHandle(handle);
+                }
+            }
+        }
+    }
     let app = tauri::Builder::default()
         // MUST be the first plugin: on a second launch this fires in the
         // ALREADY-RUNNING instance (the new process then exits itself), so we
@@ -1892,13 +1988,15 @@ pub fn run() {
                             Some("hotkey-floor-down")
                         } else if cfg.auto.as_ref() == Some(shortcut) {
                             Some("hotkey-auto")
+                        } else if cfg.mini.as_ref() == Some(shortcut) {
+                            Some("hotkey-mini")
                         } else {
                             None
                         }
                     };
                     // 11-29 층 단축키는 지도(본 창·미니맵 창)에만 알린다 — 창을 띄우거나 커서를 읽지 않는다(조회와 달리 화면이 바뀌면 안 됨)
                     // 12-04 자동 조회 켜고 끄기도 같다 — 창은 그대로 두고 알리기만
-                    if let Some(ev @ ("hotkey-floor-up" | "hotkey-floor-down" | "hotkey-auto")) = kind {
+                    if let Some(ev @ ("hotkey-floor-up" | "hotkey-floor-down" | "hotkey-auto" | "hotkey-mini")) = kind {
                         println!("[hotkey] {ev}");
                         let _ = app.emit(ev, ());
                         return;
@@ -1962,6 +2060,9 @@ pub fn run() {
             register_toggle_hotkey,
             register_floor_hotkeys,
             register_auto_hotkey,
+            register_mini_hotkey,
+            register_mini_mouse,
+            set_peek_key,
             set_flea_hotkey,
             register_auto_mouse,
             sidecar_missing_state,
@@ -2061,16 +2162,7 @@ pub fn run() {
                         }
                     }
                     "exit" => {
-                        // 11-03: 바로 끝내지 않고 JS 에 먼저 알린다 — 받아 둔 업데이트가
-                        // 있으면 JS 가 설치를 띄운 뒤 exit_app 을 부른다. 웹뷰가 먹통이면
-                        // 8초 뒤 여기서 강제 종료(안전장치).
-                        let _ = app.emit("tray-exit", ());
-                        let app2 = app.clone();
-                        std::thread::spawn(move || {
-                            std::thread::sleep(std::time::Duration::from_secs(8));
-                            println!("[tray] exit fallback after 8s");
-                            exit_app(app2);
-                        });
+                        exit_app(app.clone());
                     }
                     _ => {}
                 })
@@ -2123,15 +2215,22 @@ pub fn run() {
             if let Some(state) = app_handle.try_state::<MouseHotkeyStop>() {
                 state.0.store(true, Ordering::SeqCst);
             }
-            if let Some(state) = app_handle.try_state::<SidecarChild>() {
-                if let Some(child) = state.0.lock().unwrap().take() {
-                    let _ = child.kill();
-                    println!("[sidecar] killed on app exit");
-                }
-            }
+            kill_sidecar(app_handle, "on app exit");
         }
         _ => {}
     });
+}
+
+#[cfg(all(test, windows))]
+mod exit_tests {
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn force_exit_starts_only_once() {
+        let flag = AtomicBool::new(false);
+        assert!(super::begin_force_exit(&flag));
+        assert!(!super::begin_force_exit(&flag));
+    }
 }
 
 #[cfg(all(test, windows))]

@@ -211,9 +211,13 @@ impl Catalog {
         if let Some(&index) = self.snapshot.names.get(text) {
             return Some((&self.snapshot.entries[index], "c"));
         }
+        let lower = text.to_lowercase();
+        if ["unknown item", "неизвестный предмет", "알 수 없는 아이템"].iter().any(|phrase| lower.contains(phrase)) {
+            return None;
+        }
         if length >= 3 {
-            if let Some(Some(index)) = self.canonical.get(&canonical_key(text)) {
-                return Some((&self.snapshot.entries[*index], "f"));
+            if let Some(index) = self.canonical.get(&canonical_key(text)) {
+                return index.map(|index| (&self.snapshot.entries[index], "f"));
             }
         }
         let tokenize = length >= 8 && text.split_whitespace().count() > 1;
@@ -224,7 +228,7 @@ impl Catalog {
         }
         if length >= 4 {
             let threshold = match length { 0..=5 => 0.75, 6..=8 => 0.7, _ => 0.6 };
-            if let Some((index, _)) = self.closest(text, threshold, false) {
+            if let Some((index, _)) = self.closest(text, threshold, false).filter(|(_, margin)| *margin > 0.0) {
                 return Some((&self.snapshot.entries[index], "p"));
             }
         }
@@ -237,18 +241,23 @@ impl Catalog {
         }
         if length >= 6 {
             let prefix = text.to_lowercase();
-            let match_name = self.snapshot.names.iter().filter(|(candidate, _)| candidate.to_lowercase().starts_with(&prefix) && length as f64 >= 0.3 * candidate.chars().count() as f64).min_by_key(|(candidate, _)| candidate.chars().count());
-            if let Some((_, &index)) = match_name {
-                return Some((&self.snapshot.entries[index], "k"));
+            let mut candidates = self.snapshot.names.iter().filter(|(candidate, _)| candidate.to_lowercase().starts_with(&prefix) && length as f64 >= 0.3 * candidate.chars().count() as f64).collect::<Vec<_>>();
+            candidates.sort_by_key(|(candidate, _)| candidate.chars().count());
+            if let Some((name, &index)) = candidates.first().copied() {
+                if candidates.iter().take_while(|(candidate, _)| candidate.chars().count() == name.chars().count()).all(|(_, other)| **other == index) {
+                    return Some((&self.snapshot.entries[index], "k"));
+                }
             }
         }
         None
     }
 
     fn closest(&self, text: &str, threshold: f64, tokens: bool) -> Option<(usize, f64)> {
+        let raw_text = text;
         let text: Vec<char> = text.chars().collect();
         let mut best = None;
         let mut second: f64 = 0.0;
+        let mut ties = Vec::new();
         for (name, &index) in &self.snapshot.names {
             let normalized;
             let candidate = if tokens { normalized = token_key(name); &normalized } else { name };
@@ -258,21 +267,37 @@ impl Catalog {
                 continue;
             }
             let score = 2.0 * matching_characters(&candidate, &text) as f64 / length as f64;
-            if score < threshold {
+            if score < threshold || !raw_text.contains(' ') && text.len() >= candidate.len() + 3 && score < 0.75 {
                 continue;
             }
-            if best.is_none_or(|(best_score, _, _)| score >= best_score) {
-                if let Some((previous, _, previous_index)) = best {
-                    if previous_index != index {
-                        second = second.max(previous);
-                    }
+            match best {
+                None => { best = Some((score, index)); ties.push((name, index)); }
+                Some((previous, previous_index)) if score > previous => {
+                    if previous_index != index { second = second.max(previous); }
+                    best = Some((score, index));
+                    ties.clear();
+                    ties.push((name, index));
                 }
-                best = Some((score, name, index));
-            } else if best.is_some_and(|(_, _, best_index)| best_index != index) {
-                second = second.max(score);
+                Some((previous, _)) if score == previous => { ties.push((name, index)); }
+                Some((_, previous_index)) if previous_index != index => { second = second.max(score); }
+                _ => {}
             }
         }
-        best.map(|(score, _, index)| (index, score - second))
+        let (score, index) = best?;
+        if ties.iter().all(|(_, candidate)| *candidate == index) {
+            return Some((index, score - second));
+        }
+        let input = ocr_tie_key(raw_text);
+        let numbers = digit_runs(raw_text);
+        let mut ranked: Vec<_> = ties.into_iter().map(|(name, candidate)| {
+            let key = ocr_tie_key(name);
+            let digits = digit_runs(name);
+            let rank = (matching_characters(&input, &key), std::cmp::Reverse(name.chars().count()), numbers.intersection(&digits).count());
+            (rank, candidate)
+        }).collect();
+        ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        let (rank, winner) = ranked[0];
+        ranked.iter().take_while(|(candidate, _)| *candidate == rank).all(|(_, index)| *index == winner).then_some((winner, 0.001))
     }
 }
 
@@ -289,11 +314,19 @@ fn insert_unique(index: &mut HashMap<String, Option<usize>>, key: String, value:
 }
 
 fn canonical_key(text: &str) -> String {
-    text.chars().filter(|character| !character.is_whitespace()).flat_map(char::to_lowercase).map(|character| match character {
-        '0' | 'о' => 'o', '1' | 'i' | 'і' | '|' => 'l', '5' | 'ѕ' => 's', '8' | 'в' => 'b', '6' => 'g', '2' => 'z',
+    text.chars().filter(|character| !character.is_whitespace()).map(|character| match character { 'G' => '6', 'g' => '9', other => other }).flat_map(char::to_lowercase).map(|character| match character {
+        '0' | 'о' => 'o', '1' | 'i' | 'і' | '|' => 'l', '5' | 'ѕ' => 's', '8' | 'в' => 'b', '2' => 'z',
         'а' => 'a', 'е' => 'e', 'к' => 'k', 'м' => 'm', 'н' => 'h', 'р' => 'p', 'с' => 'c', 'т' => 't', 'х' => 'x', 'у' => 'y', 'ј' => 'j',
         other => other,
     }).collect()
+}
+
+fn ocr_tie_key(text: &str) -> Vec<char> {
+    canonical_key(text).chars().filter(|ch| !matches!(ch, '.' | ',')).map(|ch| if ch == 'd' { 'o' } else { ch }).collect()
+}
+
+fn digit_runs(text: &str) -> std::collections::BTreeSet<&str> {
+    text.split(|ch: char| !ch.is_ascii_digit()).filter(|part| !part.is_empty()).collect()
 }
 
 fn token_key(text: &str) -> String {

@@ -45,9 +45,24 @@ pub fn fetch(key: CatalogKey) -> Result<Snapshot, String> {
     let client = client()?;
     let get = |kind: &str| load(client, &format!("{}/{kind}", key.mode));
     let names = |kind: &str| translations(client, key.mode, kind, key.lang);
+    let mut tasks = get("tasks").unwrap_or_default();
+    let mut task_names = names("tasks");
+    if let Some(entries) = tasks["tasks"].as_object_mut() {
+        for (id, fallback) in crate::documents::MISSING_TASKS["tasks"].as_object().into_iter().flatten() {
+            entries.entry(id.clone()).or_insert_with(|| fallback.clone());
+        }
+        for (language, translations) in [(key.lang, &mut task_names.local), ("en", &mut task_names.english)] {
+            if !translations.is_object() { *translations = json!({}); }
+            if let Some(entries) = translations.as_object_mut() {
+                for (key, value) in crate::documents::MISSING_TASKS["loc"][language].as_object().into_iter().flatten() {
+                    entries.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+        }
+    }
     let source = Source {
         items: get("items")?, names: names("items"), traders: get("traders").unwrap_or_default(), trader_names: names("traders"),
-        hideout: get("hideout").unwrap_or_default(), hideout_names: names("hideout"), tasks: get("tasks").unwrap_or_default(), task_names: names("tasks"),
+        hideout: get("hideout").unwrap_or_default(), hideout_names: names("hideout"), tasks, task_names,
         barters: get("barters").unwrap_or_default(), crafts: get("crafts").unwrap_or_default(),
     };
     project(&source, key)
@@ -203,7 +218,7 @@ fn item_entry(id: &str, item: &Value, name: String, short: Option<String>, sourc
         round["properties"]["caliber"].as_str().map(|caliber| (id, round, caliber))
     });
     let packed = if has_type("ammoBox") && item["properties"]["caliber"].is_null() { rounds.next() } else { None };
-    let caliber = item["properties"]["caliber"].as_str().or_else(|| packed.map(|(_, _, caliber)| caliber)).map(|caliber| if caliber == "Caliber9x18PMM" { "Caliber9x18PM" } else { caliber });
+    let caliber = item["properties"]["caliber"].as_str().or_else(|| packed.map(|(_, _, caliber)| caliber)).or_else(|| has_type("preset").then(|| rounds.next().map(|(_, _, caliber)| caliber)).flatten()).map(|caliber| if caliber == "Caliber9x18PMM" { "Caliber9x18PM" } else { caliber });
     let mut entry = json!({
         "id": id, "name": name, "short_name": short, "width": item["width"], "height": item["height"], "weight": item["weight"],
         "icon": item["gridImageLink"], "wiki": item["wikiLink"], "slug": item["normalizedName"], "is_key": has_type("keys"), "no_flea": has_type("noFlea"), "poster": has_type("poster"),
@@ -348,7 +363,7 @@ impl<'a> Details<'a> {
                 let quantity = number(&objective["count"]).unwrap_or(0.0);
                 for item in rows(&objective["items"]).filter_map(Value::as_str) {
                     let state = item_counts.entry(item).or_insert((0.0, 0.0, false, alternatives));
-                    if objective["type"] == "plantItem" {
+                    if matches!(objective["type"].as_str(), Some("plantItem" | "mark")) {
                         state.1 += quantity;
                     } else {
                         state.0 = state.0.max(quantity);

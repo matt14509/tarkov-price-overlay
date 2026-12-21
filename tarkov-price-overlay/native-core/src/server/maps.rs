@@ -3,7 +3,7 @@ use std::sync::{Arc, LazyLock};
 
 use serde_json::{json, Map, Value};
 
-use crate::documents::{id, loc, rows, Documents, QUEST_FALLBACKS};
+use crate::documents::{id, loc, rows, Documents, MISSING_TASKS, QUEST_FALLBACKS};
 
 pub static RULES: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/map_rules.json")).expect("map rules"));
 static EXTRACTS: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/extracts_ours.json")).expect("extract list"));
@@ -101,6 +101,11 @@ pub fn tasks(document: &Value) -> Map<String, Value> {
             }
         }
     }
+    if document["tasks"].is_object() {
+        for (id, fallback) in MISSING_TASKS["tasks"].as_object().into_iter().flatten() {
+            tasks.entry(id.clone()).or_insert_with(|| fallback.clone());
+        }
+    }
     for (id, rule) in RULES["radar"]["TASK_KEY_FIX"].as_object().into_iter().flatten() {
         if let Some(task) = tasks.get_mut(id) {
             fix_task(task, rule);
@@ -114,6 +119,19 @@ pub fn tasks(document: &Value) -> Map<String, Value> {
         }
     }
     tasks
+}
+
+pub fn quest_key_ids(tasks: &Map<String, Value>, active: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    for task in active.iter().filter_map(|task_id| tasks.get(task_id)) {
+        for key in rows(&task["objectives"]).flat_map(|o| rows(&o["requiredKeys"])).flat_map(rows)
+            .chain(rows(&task["neededKeys"]).flat_map(|group| rows(&group["keys"]))) {
+            if let Some(key_id) = id(key) {
+                keys.insert(key_id.to_owned());
+            }
+        }
+    }
+    keys
 }
 
 fn fix_task(task: &mut Value, rule: &Value) {
@@ -183,10 +201,7 @@ fn conditions(slug: &str, extract: &Value) -> BTreeSet<String> {
 fn display_extract<'a>(data: &'a MapData, key: &'a Value) -> &'a str {
     let local = loc(&data.local, &Value::Null, key);
     let english = loc(&data.english, &Value::Null, key);
-    if local.is_some_and(|name| name.chars().any(|character| matches!(character, '\u{0400}'..='\u{04ff}' | '\u{ac00}'..='\u{d7a3}'))) {
-        return local.unwrap();
-    }
-    english.or(local).or_else(|| key.as_str()).unwrap_or_default()
+    local.or(english).or_else(|| key.as_str()).unwrap_or_default()
 }
 
 pub fn exits(data: &MapData, slug: &str, origin: Point, heading: Option<f64>) -> Vec<Value> {

@@ -333,10 +333,14 @@ fn state(app: &App, query: RadarQuery) -> Value {
     let folders = install.as_deref().map(dact_native::game_paths::list_log_folders).unwrap_or_default();
     let (timeline, latest) = {
         let mut logs = app.raid_logs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        (logs.timeline(&folders[folders.len().saturating_sub(3)..], true), logs.timeline(&folders[folders.len().saturating_sub(1)..], false))
+        (logs.timeline(&folders[folders.len().saturating_sub(3)..], true), logs.timeline(&folders[folders.len().saturating_sub(1)..], true))
     };
     if !folders.is_empty() {
-        result["raid"] = json!(app.radar.lock().unwrap_or_else(std::sync::PoisonError::into_inner).game_alive.apply(latest.state(), now));
+        let state = app.radar.lock().unwrap_or_else(std::sync::PoisonError::into_inner).game_alive.apply(latest.state(), now);
+        if let Some(clock) = app.raid_logs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clock(folders.last().map(PathBuf::as_path), &state, now) {
+            result["raid_clock"] = clock;
+        }
+        result["raid"] = json!(state);
     }
     let load = timeline.loading_after(shot.as_ref().map(|shot| shot.ts), now);
     if let Some(load) = load {
@@ -429,9 +433,13 @@ fn state(app: &App, query: RadarQuery) -> Value {
         result["manual_started"] = json!(live);
     }
     result["active_quests"] = json!(active.len());
+    let tasks_doc = app.documents.mode(game_mode, "tasks");
+    let tasks = maps::tasks(&tasks_doc);
+    if tasks_doc["tasks"].is_object() {
+        result["quest_keys"] = json!(maps::quest_key_ids(&tasks, &active));
+    }
     let mut targets = maps::exits(&data, slug, origin, heading);
     if !active.is_empty() {
-        let tasks = maps::tasks(&app.documents.mode(game_mode, "tasks"));
         let names = maps::key_names(&app.documents, game_mode, lang, &tasks);
         targets.extend(maps::quest_targets(&data, slug, maps::QuestTargets { tasks: &tasks, locale: (&task_loc, &app.documents.mode(game_mode, "tasks_en")), active: &active, key_names: &names }, (origin, heading)));
     } else {
@@ -515,16 +523,24 @@ pub struct CandidatesQuery {
 
 pub async fn candidates(State(app): State<App>, Query(query): Query<CandidatesQuery>) -> Json<Value> {
     blocking(move || {
-        if query.map.is_empty() {
-            return json!({"quests": []});
-        }
         let mode = mode(&query.game_mode);
         let lang = language(&query.lang);
         let status = app.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).all_status(Mode::request(mode));
         let manual = app.progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner).manual(Mode::request(mode));
         let data = MapData::load(&app.documents, lang);
         let tasks = maps::tasks(&app.documents.mode(mode, "tasks"));
-        let active = tasks.keys().filter(|id| !status.get(*id).is_some_and(|value| matches!(value.as_str(), "completed" | "failed"))).cloned().collect();
+        let active: BTreeSet<String> = tasks.keys().filter(|id| !status.get(*id).is_some_and(|value| matches!(value.as_str(), "completed" | "failed"))).cloned().collect();
+        if query.map.is_empty() {
+            let locale = app.documents.task_locale(mode, lang);
+            let english = app.documents.task_locale(mode, "en");
+            let mut quests: Vec<_> = tasks.iter().filter(|(id, _)| active.contains(*id)).map(|(id, task)| {
+                let label = format!("{id} name");
+                let name = locale[&label].as_str().or_else(|| english[&label].as_str()).or_else(|| task["name"].as_str()).unwrap_or(id);
+                json!({"id": id, "name": name, "started": status.get(id).is_some_and(|value| value == "started"), "manual": manual.contains(id)})
+            }).collect();
+            quests.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+            return json!({"quests": quests});
+        }
         let targets = maps::quest_targets(&data, event_base(&query.map), maps::QuestTargets { tasks: &tasks, locale: (&app.documents.task_locale(mode, lang), &app.documents.mode(mode, "tasks_en")), active: &active, key_names: &BTreeMap::new() }, ([0.0; 3], None));
         let mut quests: Vec<_> = targets.into_iter().filter_map(|row| { let id = row["task"].as_str()?; Some((id.to_owned(), json!({"id": id, "name": row["name"], "started": status.get(id).is_some_and(|value| value == "started"), "manual": manual.contains(id)}))) }).collect::<BTreeMap<_, _>>().into_values().collect();
         quests.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));

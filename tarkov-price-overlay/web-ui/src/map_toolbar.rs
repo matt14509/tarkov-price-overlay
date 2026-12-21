@@ -32,6 +32,8 @@ pub struct Toolbar {
     credit: Option<String>,
     floor: Option<String>,
     raid_left: Option<f64>,
+    #[serde(default)]
+    raid_exact: bool,
     hide_bottom: Option<bool>,
     hide_side: Option<bool>,
 }
@@ -155,7 +157,7 @@ pub fn MapToolbar(props: &Props<Toolbar>) -> Html {
                 <div class="radar-mapcredit">{ credit }</div>
             }
             if let Some(seconds) = props.data.raid_left {
-                <div class="radar-raidleft" title={label(t, "radarRaidLeftHint")}>{ format!("⏱ {}{}", (seconds / 60.0).round().max(1.0), label(t, "radarMinShort")) }</div>
+                <div class={classes!("radar-raidleft", (seconds < 600.0).then_some("urgent"))} title={label(t, "radarRaidLeftHint")}>{ format!("{}{:02}:{:02}", if props.data.raid_exact { "" } else { "~" }, seconds as u64 / 60, seconds as u64 % 60) }</div>
             }
             if let Some(floor) = &props.data.floor {
                 <div class="radar-mapfloor">{ floor }</div>
@@ -200,6 +202,8 @@ struct LootAccess {
     other_floor: bool,
     required_key: Option<LootKey>,
     doors: Vec<LootDoor>,
+    #[serde(default)]
+    show_unknown: bool,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -325,7 +329,7 @@ pub fn MapSelection(props: &Props<Selection>) -> Html {
                         })}
                         </ul>
                         <div class="radar-loot-access-note">{ label(t, "radarLootDoorUnconfirmed") }</div>
-                    } else {
+                    } else if access.show_unknown {
                         <div class="radar-loot-access-note">{ label(t, "radarLootAccessUnknown") }</div>
                     }
                 </div>

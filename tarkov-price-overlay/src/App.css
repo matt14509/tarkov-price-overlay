@@ -2443,3 +2443,16 @@ html, body, #root {
 .settings-sub.auto-how { margin: 0 0 4px; padding-left: 16px; }
 .settings-sub.auto-how li { margin: 1px 0; }
 .settings-sub.auto-off { color: var(--warning); }
+
+.radar-raidleft { left: auto; right: 8px; top: 33px; color: #fff; z-index: 5; font-variant-numeric: tabular-nums; }
+.radar-raidleft.urgent { color: #ff6767; }
+.radar-mini .radar-raidleft { top: 6px; right: 6px; }
+.radar-mini-map-picker { position: absolute; z-index: 12; top: 4px; left: 4px; max-width: 65%; }
+.radar-mini-map-picker select { width: 100%; max-width: 175px; }
+
+.maintenance-popup { position: absolute; z-index: 100; inset: 4px 4px auto; color: #f7e9c0; background: #24221d; border: 1px solid #d3ab5c; padding: 11px 32px 12px 12px; border-radius: 6px; line-height: 1.4; white-space: pre-wrap; }
+.maintenance-popup button { position: absolute; right: 5px; top: 4px; color: inherit; background: transparent; border: 0; cursor: pointer; }
+.maintenance-popup::after { content: ""; display: block; height: 2px; margin-top: 8px; background: #d3ab5c; transform-origin: left; animation: maintenance-timeout 10s linear forwards; }
+@keyframes maintenance-timeout { to { transform: scaleX(0); } }
+
+.overlay.pip.peeked > .card { opacity: 0 !important; transition: none !important; pointer-events: none !important; }

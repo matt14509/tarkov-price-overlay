@@ -11,6 +11,7 @@ import { loadManualStarted, toggleManualStarted, pruneManualStarted, onManualSta
 import { ENGINE_API } from "./engine.js";
 import { stat } from "./statBus.js";
 import { loadWebUi, panelStrings, rustUi, WasmPanel } from "./WasmPanel.js";
+import { btrGuesses, btrRange, guessRoute, syncRoutes, mmss } from "./btrModel.js";
 import { battlePassDocumentsForMap } from "./battlePassDocuments.js";
 // 11-22 지도 글자 크기 배율(%) — 피드백 #65-1 '4K 모니터에서 지도 글자가 너무 작다'. 이름표·지역명·파티원 이름에만 곱한다(점·아이콘은 그대로).
 // 본 창·미니맵 창이 같은 값을 쓰도록 localStorage 에 두고, 다른 창은 storage 이벤트, 같은 창은 아래 이벤트로 바로 따라온다.
@@ -87,10 +88,9 @@ const SPAN_KEY = "tarkov.radar.mapSpan"; // 짧은 변이 몇 m 인지(확대 �
 const SPAN_DEFAULT = 300;
 const SPAN_MIN = 30;
 const SPAN_MAX = 4000;
-const FLOOR_M = 5; // 층 구역이 다르고 높이 차도 이보다 크면 다른 층으로 보고 흐리게
 const DIM = 0.45;
 export const SCAV_COLOR = extractFactionTheme("scav").badge;
-export const DEFAULT_LAYERS = { pmc: true, transits: true, quests: true, documents: false, qarrows: true, hazards: true, spawns: false, pmcSpawns: true, pmcThreat: true, cult: false, locks: false, trail: true, names: true, btr: false }; // 추가 3종(where am I 벤치마킹 10-28)은 기본 끔
+export const DEFAULT_LAYERS = { pmc: true, transits: true, quests: true, documents: false, qarrows: true, hazards: true, spawns: false, pmcSpawns: true, pmcThreat: true, cult: false, locks: false, trail: true, names: true, btr: false, switches: false }; // 추가 3종(where am I 벤치마킹 10-28)은 기본 끔
 // 11-18 루팅 계획은 1.3.3 에서 뺀다(사용자 결정) — 버튼·지도 위 경로·스폰 자동 표시·'계획에 추가'·레이드 준비의 계획 칸을 숨긴다.
 // 코드와 이 PC 에 저장된 계획은 그대로 — 다음 업데이트에서 true 로 바꾸면 돌아온다.
 const PLAN_ON = false;
@@ -289,12 +289,13 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
         data.raid?.state === "raid" &&
         data.raid_started_ts != null &&
         nowMs / 1000 - data.raid_started_ts <= PMC_THREAT_MAX_WINDOW_SEC + 5;
+    const liveClock = data.raid?.state === "raid";
     viewEffect(() => {
-        if (!hasFriends && !liveThreatWindow)
+        if (!hasFriends && !liveThreatWindow && !liveClock)
             return;
         const iv = window.setInterval(() => setTick((n) => n + 1), 1000);
         return () => window.clearInterval(iv);
-    }, [hasFriends, liveThreatWindow]);
+    }, [hasFriends, liveThreatWindow, liveClock]);
     const slug = data.map?.id ?? null;
     const documentSpawns = battlePassDocumentsForMap(slug);
     const { doc, err } = useMapDoc(slug, lang, data.quest_mode ?? data.setting_mode ?? "regular");
@@ -434,7 +435,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
             /* 저장 실패는 무시 */
         }
     };
-    const [myKeys, setMyKeys] = viewState(() => {
+    const [manualKeys, setManualKeys] = viewState(() => {
         try {
             const v = JSON.parse(localStorage.getItem(MY_KEYS_KEY) || "[]");
             return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
@@ -444,17 +445,43 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
         }
     });
     const [myKeysOnly, setMyKeysOnly] = viewState(false);
-    const toggleMyKey = (id) => setMyKeys((o) => {
-        const n = o.includes(id) ? o.filter((x) => x !== id) : [...o, id];
-        try {
-            localStorage.setItem(MY_KEYS_KEY, JSON.stringify(n));
-        }
-        catch {
-            /* 저장 실패는 무시 */
+    const keyMode = questModeKey(data.quest_mode ?? data.setting_mode ?? "regular");
+    const autoKeyStore = "tarkov.radar.questKeysByMode";
+    const offKeyStore = "tarkov.radar.myKeysOffByMode";
+    const [autoByMode, setAutoByMode] = viewState(() => loadJson(autoKeyStore, {}));
+    const [offByMode, setOffByMode] = viewState(() => loadJson(offKeyStore, {}));
+    const questKeys = data.quest_keys ?? autoByMode[keyMode] ?? [];
+    const offKeys = offByMode[keyMode] ?? [];
+    const myKeys = [...new Set([...manualKeys, ...questKeys.filter((id) => !offKeys.includes(id))])];
+    const persistKeys = (key, value) => {
+        try { localStorage.setItem(key, JSON.stringify(value)); } catch { }
+        return value;
+    };
+    viewEffect(() => {
+        if (!Array.isArray(data.quest_keys)) return;
+        setAutoByMode((old) => persistKeys(autoKeyStore, { ...old, [keyMode]: data.quest_keys }));
+        setOffByMode((old) => persistKeys(offKeyStore, { ...old, [keyMode]: (old[keyMode] ?? []).filter((id) => data.quest_keys.includes(id)) }));
+    }, [keyMode, JSON.stringify(data.quest_keys)]);
+    viewEffect(() => {
+        const syncKeys = (event) => {
+            if (event.key === MY_KEYS_KEY) setManualKeys(loadJson(MY_KEYS_KEY, []));
+            if (event.key === autoKeyStore) setAutoByMode(loadJson(autoKeyStore, {}));
+            if (event.key === offKeyStore) setOffByMode(loadJson(offKeyStore, {}));
+        };
+        window.addEventListener("storage", syncKeys);
+        return () => window.removeEventListener("storage", syncKeys);
+    }, []);
+    const toggleMyKey = (id) => {
+        if (myKeys.includes(id)) {
+            if (manualKeys.includes(id)) setManualKeys((old) => persistKeys(MY_KEYS_KEY, old.filter((key) => key !== id)));
+            if (questKeys.includes(id)) setOffByMode((old) => persistKeys(offKeyStore, { ...old, [keyMode]: [...new Set([...(old[keyMode] ?? []), id])] }));
+        } else if (questKeys.includes(id)) {
+            setOffByMode((old) => persistKeys(offKeyStore, { ...old, [keyMode]: (old[keyMode] ?? []).filter((key) => key !== id) }));
+        } else {
+            setManualKeys((old) => persistKeys(MY_KEYS_KEY, [...old, id]));
         }
         stat("mky");
-        return n;
-    });
+    };
     const [planId, setPlanIdState] = viewState(() => localStorage.getItem(PLAN_SEL_KEY) || null);
     const setPlanId = (id) => {
         if (id !== planId)
@@ -645,7 +672,21 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
         return computePmcThreats({ me, pmcSpawns, ownAnchor: ownSpawnAnchor, elapsedSec: threatElapsed });
     }, [showPmcThreat, me?.x, me?.z, ownSpawnAnchor?.x, ownSpawnAnchor?.z, pmcSpawns, threatElapsed]);
     // 남은 레이드 시간(초) 어림: PMC 는 처음부터 들어가므로 '맵 로딩 시각 + 맵 레이드 길이'. 스캐브는 중간 투입이라 알 수 없다(null → 직접 입력)
-    const raidLeft = rustUi().raid_remaining(data.raid_side ?? "", data.raid_ts, doc?.raid_min, Date.now() / 1000) ?? null;
+    const clock = data.raid?.state === "raid" ? data.raid_clock : null;
+    const exactLeft = clock?.end != null ? Math.round(clock.end - nowMs / 1000) : null;
+    const raidLeft = data.raid?.state !== "raid" ? null : clock
+        ? (exactLeft > 0 && exactLeft <= (clock.total ?? 10800) ? exactLeft : null)
+        : (rustUi().raid_remaining(data.raid_side ?? "", data.raid_started_ts, doc?.raid_min, nowMs / 1000) ?? null);
+    const btrModel = layers.btr && data.map_source === "log" ? doc?.btr_model : null;
+    const btrElapsed = raidLeft != null && btrModel ? (clock?.total ?? btrModel.minutes * 60) - raidLeft : null;
+    const btrStart = clock?.end != null ? clock.end - (clock.total ?? btrModel?.minutes * 60) : null;
+    const btrSync = btrModel && btrStart != null ? syncRoutes(btrModel, (clock.btr_dep ?? []).map((ts) => ts - btrStart)) : null;
+    const btrPredictions = btrModel && btrElapsed != null && btrElapsed >= 0 ? btrGuesses(btrModel, btrElapsed, 12, btrSync) : [];
+    const btrRanges = btrModel && btrElapsed != null && btrElapsed >= 0 ? btrModel.routes.flatMap((route, i) => {
+        if (btrSync?.[i] === false) return [];
+        const guess = guessRoute(btrModel, route, btrElapsed, btrSync?.[i]);
+        return guess ? [btrRange(btrModel, route, btrElapsed, guess.err, btrSync?.[i])] : [];
+    }) : [];
     viewEffect(() => {
         setPlanDone(new Set());
     }, [raidKey]);
@@ -857,10 +898,10 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
         setSel({ name: point.name, p: point.p });
     }, [point, box.w, box.h, doc?.img]); // Run once per selected reference point.
     const myFloor = me && floorLayers.length ? autoFloor(floorLayers, me.x, me.y, me.z) : null;
-    const op = (x, y, z) => floorLayers.length && me && autoFloor(floorLayers, x, y, z) !== myFloor && Math.abs(y - myY) > FLOOR_M ? DIM : 1;
+    const viewFloor = floor === "auto" ? myFloor : floor === "base" ? null : floor;
+    const op = (x, y, z) => floorLayers.length && autoFloor(floorLayers, x, y, z) !== viewFloor ? DIM : 1;
     // 11-06 사용자: '퀘스트가 몇 층이든 같은 자리에 똑같이 보여 헷갈린다' → 퀘스트는 **보고 있는 층**(자동 = 내 층, 칩으로 고르면 그 층)
     // 기준: 그 층 것은 또렷이, 다른 층 것은 많이 흐리게 + 층 이름 표시, 누르면 그 층으로 바꾼다. 층 구역이 없는 맵은 그대로.
-    const viewFloor = floor === "auto" ? myFloor : floor === "base" ? null : floor;
     const qFloorOf = (q) => (floorLayers.length ? autoFloor(floorLayers, q.x, q.y ?? myY, q.z) : null);
     const qOtherFloor = (q) => floorLayers.length > 0 && qFloorOf(q) !== viewFloor;
     const questTargets = showQuestContent
@@ -907,6 +948,8 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     // 로그에 완료·실패가 오면 엔진이 manual_resolved 로 알려 지운다.
     const [pickOpen, setPickOpen] = viewState(false);
     const [pickList, setPickList] = viewState(null);
+    const [pickAll, setPickAll] = viewState(false);
+    const [pickSearch, setPickSearch] = viewState("");
     const [manualAll, setManualAll] = viewState(loadManualStarted);
     const qmKey = questModeKey(data.quest_mode ?? data.setting_mode);
     // 체크 표시는 이 PC 에 저장된 목록 기준(점검: 엔진 값으로 그려 엔진이 다시 떠 목록이 빈 동안 빈칸으로 보이는데 누르면 해제됐다)
@@ -918,8 +961,8 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     }, [JSON.stringify(data.manual_resolved ?? null)]);
     const pickSeq = viewRef(0);
     const loadPick = async () => {
-        const slug = data.map?.id;
-        if (!slug)
+        const slug = pickAll ? "" : data.map?.id;
+        if (slug == null)
             return;
         const seq = ++pickSeq.current; // 마지막 요청의 답만 쓴다(빠르게 눌렀거나 맵이 바뀐 뒤 늦게 온 옛 답이 덮지 않게)
         setPickList("loading");
@@ -936,7 +979,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     viewEffect(() => {
         if (showQuestContent && pickOpen)
             void loadPick();
-    }, [showQuestContent, pickOpen, data.map?.id, qmKey, manualAll]);
+    }, [showQuestContent, pickOpen, data.map?.id, qmKey, manualAll, pickAll]);
     // 탈출구 진영별 표시: scav 는 showScav, 나머지(pmc·shared)는 pmc 레이어
     const showExtract = (faction) => isExtractVisible(faction, layers.pmc, showScav);
     // 11-06 내 탈출구: 탈출구 목록(O)을 연 채 찍은 스크린샷에서 사이드카가 읽은 이번 레이드 탈출구(영어 원문). '내 탈출구만' 칩이
@@ -1041,9 +1084,10 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
         if (onToggleSide && !mini)
             boxes.push({ x1: box.w - 18, y1: box.h / 2 - 26, x2: box.w, y2: box.h / 2 + 26 });
         // 화면 틀 왼쪽 위에 얹힌 표시(남은 시간·층 이름)도 막는다 — 구석의 이름표·지역명이 그 밑에 깔리지 않게. 미니맵은 지도가 작아 막지 않는다(도구 자리와 같은 취급)
-        if (!mini && (raidLeft != null || (doc.img && showImg && floorNow)))
+        if (!mini && (doc.img && showImg && floorNow))
             boxes.push({ x1: 0, y1: 0, x2: 90, y2: 30 });
         // 지도 안 왼쪽 위의 맵 전역 표시(아이콘 + 글) 자리
+        if (raidLeft != null) boxes.push({ x1: box.w - 73, y1: mini ? 0 : 30, x2: box.w, y2: mini ? 26 : 58 });
         if (anyAt)
             anyZones.forEach((x, i) => { const p = anyAt(i); boxes.push({ x1: p.x - 12, y1: p.y - 11, x2: p.x + 16 + bossLabel(x.z, t, 3).length * 7, y2: p.y + 11 }); });
         if (me) {
@@ -1123,7 +1167,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
             doc.locks.forEach((x, i) => { if (x.key === highlightKey)
                 cands.push({ key: `kl${i}`, text: `🔑 ${t.radarKeyDoor}`, p: x.p, off: 12, pr: -1 }); });
         if (layers.transits)
-            doc.transits.forEach((x, i) => cands.push({ key: `tr${i}`, text: x.name, p: x.p, off: 5, pr: 3 }));
+            doc.transits.forEach((x, i) => cands.push({ key: `tr${i}`, text: x.name, p: x.p, off: 5, pr: 1 }));
         // 위험 구역(지뢰·저격수)은 이름표를 안 단다 — 시내처럼 지뢰 구역이 수십 개면 '지뢰' 글자가 지도를 덮는다(점을 누르면 이름이 나온다)
         // 보스 이름표는 구역마다 한 번(main 무리) — 무리마다 달면 삼림 '제재소 · 슈트르만 60%'가 다섯 번 반복됐다(11-24)
         if (layers.spawns)
@@ -1204,7 +1248,8 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
         chip(showScav, "scav", t.radarLayerScav, () => onToggleScav(!showScav)),
         chip(myExitsOnly, "mine", t.radarMyExits.replace("{n}", String(mine?.size ?? 0)), toggleMyExits, !!mine),
         chip(layers.transits, "transit", t.radarLayerTransits, () => onToggleLayer("transits")),
-        chip(layers.btr, "btr", t.radarLayerBtr, () => onToggleLayer("btr"), (doc?.btr?.length ?? 0) > 0),
+        chip(layers.btr, "btr", t.radarLayerBtr, () => onToggleLayer("btr"), !!doc?.btr_model || (doc?.btr?.length ?? 0) > 0),
+        chip(layers.switches, "switches", t.radarLayerSwitches, () => onToggleLayer("switches"), (doc?.switches?.length ?? 0) > 0),
         chip(layers.quests, "quest", t.radarLayerQuests, () => onToggleLayer("quests"), showQuestContent),
         chip(layers.qarrows, "qarrow", t.radarLayerQuestArrows, () => onToggleLayer("qarrows"), showQuestContent),
         chip(layers.locks, "lock", t.radarLayerLocks, () => onToggleLayer("locks")),
@@ -1269,7 +1314,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     const layerControls = ({ id, name, on, hint }) => ({ id, name, on, hint });
     const selectMapPoint = (target) => pick({
         name: target.name, p: target.p, en: target.en ?? undefined, sw: target.sw ?? undefined, keyId: target.keyId ?? undefined, labelIdx: target.labelIdx ?? undefined,
-        lootKind: target.lootKind ?? undefined,
+        lootKind: target.lootKind ?? undefined, lootRich: target.lootRich ?? undefined,
     });
     const pin = (target, labelKey) => ({ target, opacity: op(...target.p), label: labelKey ? labels.get(labelKey) : undefined });
     const bossPins = (zones, cult) => zones.flatMap((zone, index) => {
@@ -1315,11 +1360,12 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
             key: sel.keyId ? { id: sel.keyId, owned: myKeys.includes(sel.keyId) } : null,
             addStop: planOpen && !sel.document,
             referenceQuest: onReference && sel.questId && questTargets.some((q) => !q.story && q.task === sel.questId) ? sel.questId : null,
-            lootAccess: sel.lootKind ? {
+            lootAccess: sel.lootKind && (selectedLootFloor || sel.lootRich || lootKey || lootDoors.length > 0) ? {
                 floor: selectedLootFloor ? lootFloorTitle(selectedLootFloor) : null,
                 other_floor: selectedLootFloor != null && selectedLootFloor !== (floorNow ?? "base"),
                 required_key: lootKey ? { id: lootKey.id, name: t[lootKey.label], link: Boolean(onReference) } : null,
                 doors: lootDoors.map(({ lock, metres }) => ({ name: lock.kn ?? null, distance: Math.round(metres) })),
+                show_unknown: Boolean(sel.lootRich),
             } : null,
         }, onAction: (event) => {
             switch (event.kind) {
@@ -1374,7 +1420,16 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
                             return p ? [{ pin: pin({ name: hazard.name, p }, `hz${index}`), kind: hazard.type, outline: hazard.outline, holes: hazard.holes, unmarked: Boolean(hazard.nomark) }] : [];
                         }) : [],
                         transits: layers.transits ? doc.transits.map((transit, index) => ({ pin: pin({ name: transit.name, p: transit.p }, `tr${index}`), outline: transit.outline })) : [],
-                        btr: layers.btr ? (doc.btr ?? []).map((stop) => ({ pin: pin({ name: `BTR · ${stop.name}`, p: stop.p }), name: stop.name })) : [],
+                        btr: layers.btr ? [
+                            ...(doc.btr ?? []).map((stop) => ({ pin: pin({ name: `BTR · ${stop.name}`, p: stop.p }), name: stop.name })),
+                            ...btrPredictions.map((guess) => {
+                                const stop = btrModel.stops[guess.at ?? guess.to]?.name;
+                                const name = `${t.radarBtrForecast} ${guess.routes.join("/")} · ${t[`radarBtr_${guess.state}`]} ${mmss(guess.next)} ±${mmss(guess.err)}${stop ? " · " + stop : ""}`;
+                                return { pin: pin({ name, p: [guess.x, myY, guess.z] }), name, forecast: true };
+                            })
+                        ] : [],
+                        btrRanges,
+                        switches: layers.switches ? (doc.switches ?? []).map((sw) => ({ pin: pin({ name: sw.name || t.radarLayerSwitches, p: sw.p, sw: sw.exits?.map((exit) => ({ ...exit, kind: "exit" })) }), exits: sw.exits ?? [] })) : [],
                         player: me ? [me.x, me.y, me.z] : null,
                         threats: pmcThreats.map((threat) => ({
                             p: threat.p, opacity: op(...threat.p), reached: threat.reached, radius: threat.reachM > 15 ? Math.min(threat.reachM, threat.distM + 35) * v.s : 0,
@@ -1405,20 +1460,27 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
                         const baseName = (kind && doc.loot_names?.[kind]) || (kind === "ground-cache" ? t.radarLootGroundCache : kind === "buried-barrel-cache" ? t.radarLootBarrelCache : lootName(row[3], t));
                         const name = hits?.length ? `${baseName} · ${t.radarLootFindHere}: ${hits.slice(0, 4).map((hit) => `${hit.name} (${formatLootHitPct(hit.pct)})`).join(", ")}` : baseName;
                         const richKind = isRichLootContainer(row) ? kind : null;
-                        const richFloor = richKind ? lootFloorAt(p) : null;
-                        const otherFloor = richFloor != null && richFloor !== (floorNow ?? "base");
+                        const lootKind = kind || row[3] || null;
+                        const containerFloor = lootFloorAt(p);
+                        const otherFloor = containerFloor != null && containerFloor !== (floorNow ?? "base");
+                        const title = containerFloor
+                            ? `${name} · ${lootFloorTitle(containerFloor)}${richKind && RICH_LOOT_KEYS[richKind] ? ` · ${t.radarLootKeyNeeded}` : ""}`
+                            : richKind
+                                ? `${name} · ${t.radarLootFloorUnknown}${RICH_LOOT_KEYS[richKind] ? ` · ${t.radarLootKeyNeeded}` : ""}`
+                                : name;
                         return {
-                            center, target: { name, p, lootKind: richKind },
+                            center, target: { name, p, lootKind, lootRich: Boolean(richKind) },
                             tag: kind || row[3], icon: LOOT_ICON_PATH[lootIconOf(row[4], row[3])], color: lootRowColor(row, LOOT_COLOR),
-                            opacity: richKind ? (otherFloor ? 0.48 : 1) : op(...p),
+                            opacity: otherFloor ? (richKind || hits?.length ? 0.45 : 0.28) : 1,
                             rich: !hits?.length && Boolean(lootG.rich) && Boolean(richKind),
-                            title: richKind ? `${name} · ${richFloor ? lootFloorTitle(richFloor) : t.radarLootFloorUnknown}${RICH_LOOT_KEYS[richKind] ? ` · ${t.radarLootKeyNeeded}` : ""}` : null,
-                            floor_badge: otherFloor ? lootFloorBadge(richFloor) : null,
+                            title,
+                            floor_badge: otherFloor ? lootFloorBadge(containerFloor) : null,
                         };
                     };
                     const otherFloors = [];
                     const regular = [];
-                    const highlighted = [];
+                    const highlightedOther = [];
+                    const highlightedSame = [];
                     for (const row of lootInDrawOrder(doc.loot ?? [])) {
                         const hits = row[4] ? kindHits[row[4]] : undefined;
                         if (!hits?.length && !(LOOT_ON && lootRowVisible(row, lootG)))
@@ -1427,8 +1489,12 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
                         if (!visible(center, size || 6))
                             continue;
                         const marker = container(row, hits, center);
-                        (hits?.length ? highlighted : marker.floor_badge ? otherFloors : regular).push(marker);
+                        if (hits?.length)
+                            (marker.floor_badge ? highlightedOther : highlightedSame).push(marker);
+                        else
+                            (marker.floor_badge ? otherFloors : regular).push(marker);
                     }
+                    const highlighted = [...highlightedOther, ...highlightedSame];
                     const loose = LOOT_ON && lootG.loose ? filterRichLoose(doc.loose, richLooseMin).flatMap((row) => {
                         const center = toScreen(row[0], row[2]);
                         if (!visible(center, size || 7))
@@ -1453,8 +1519,8 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
                 element(WasmPanel, { svg: true, name: "map-features", data: {
                         viewport, textScale: ts, switchExit: sel?.sw?.length ? sel.p : null,
                         switches: sel?.sw?.map((step) => ({
-                            pin: pin({ name: `${swKind(step.kind, t)} → ${sel.name}`, p: step.p, sw: sel.sw }),
-                            text: swKind(step.kind, t),
+                            pin: pin({ name: `${step.kind === "exit" ? t.radarLayerPmc : swKind(step.kind, t)} → ${sel.name}`, p: step.p, sw: sel.sw }),
+                            text: step.kind === "exit" ? t.radarLayerPmc : swKind(step.kind, t),
                         })) ?? [],
                         locks: layers.locks ? doc.locks.flatMap((lock) => {
                             const owned = Boolean(lock.key && myKeys.includes(lock.key));
@@ -1565,7 +1631,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
                         sideHint: t.radarSideHint,
                     } : null,
                     credit: showImg ? doc?.img?.credit : null, floor: doc?.img && showImg && floorNow ? floorName(floorNow) : null,
-                    raidLeft: mini ? null : raidLeft, hideBottom: !mini && onToggleBottom ? Boolean(hideBottom) : null,
+                    raidLeft, raidExact: Boolean(clock), hideBottom: !mini && onToggleBottom ? Boolean(hideBottom) : null,
                     hideSide: !mini && onToggleSide ? Boolean(hideSide) : null,
                 }, onAction: (action) => {
                     if (typeof action !== "string") {
@@ -1695,7 +1761,9 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
                 pickOpen ? "▴" : "▾"),
             pickOpen && (element("div", { className: "radar-pick-list" },
                 element("div", { className: "radar-note" }, t.radarManualHint),
-                pickList === "loading" || pickList == null ? (element("div", { className: "radar-note" }, "\u2026")) : pickList.length === 0 ? (element("div", { className: "radar-note" }, t.radarManualNone)) : (pickList.map((q) => (element("label", { key: q.id, className: "radar-pick-row" },
+                element("label", { className: "radar-pick-row" }, element("input", { type: "checkbox", checked: pickAll, onChange: (e) => setPickAll(e.target.checked) }), t.radarManualAll),
+                element("input", { type: "search", placeholder: t.radarManualSearch, value: pickSearch, onChange: (e) => setPickSearch(e.target.value), style: { width: "100%" } }),
+                pickList === "loading" || pickList == null ? (element("div", { className: "radar-note" }, "\u2026")) : pickList.length === 0 ? (element("div", { className: "radar-note" }, t.radarManualNone)) : (pickList.filter((q) => q.name.toLocaleLowerCase().includes(pickSearch.trim().toLocaleLowerCase())).map((q) => (element("label", { key: q.id, className: "radar-pick-row" },
                     element("input", { type: "checkbox", checked: q.started || mineHere.has(q.id), disabled: q.started && !mineHere.has(q.id), onChange: () => toggleManualStarted(qmKey, q.id) }),
                     element("span", null, q.name),
                     q.started && !mineHere.has(q.id) && element("span", { className: "radar-note" },
