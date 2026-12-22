@@ -109,6 +109,7 @@ struct State {
     sequence: u64,
     window_ms: f64,
     timer: Option<Timeout>,
+    daily_timer: Option<Timeout>,
     flushing: bool,
     last_game_build: f64,
 }
@@ -125,6 +126,7 @@ impl State {
             sequence: 0,
             window_ms: WINDOW,
             timer: None,
+            daily_timer: None,
             flushing: false,
             last_game_build: 0.0,
         };
@@ -165,10 +167,24 @@ impl State {
     }
     fn persist_daily(&self) {
         if self.main {
-            if let Ok(value) = serde_json::to_value(&self.daily) {
-                storage::local_write_json(DAILY, &value);
+            if let Ok(value) = serde_json::to_string(&self.daily) {
+                storage::local_set(DAILY, &value);
             }
         }
+    }
+
+    fn schedule_daily_save(&mut self) {
+        if !self.main || self.daily_timer.is_some() {
+            return;
+        }
+        // A single lookup updates several counters and timing samples in one
+        // browser turn. Serialize and store the accumulated data just once.
+        self.daily_timer = Some(Timeout::new(0, || {
+            with_state(|state| {
+                state.daily_timer = None;
+                state.persist_daily();
+            });
+        }));
     }
     fn report(&mut self, event_type: &str, detail: Option<&str>, ts: Option<f64>) {
         if !self.main || storage::local_get(CONSENT).as_deref() == Some("false") {
@@ -207,7 +223,7 @@ impl State {
         }
         self.rollover();
         *self.daily.c.entry(key.to_owned()).or_default() += n;
-        self.persist_daily();
+        self.schedule_daily_save();
     }
     fn sample(&mut self, key: Option<&str>, value: f64) {
         if !self.main || !value.is_finite() || value < 0.0 {
@@ -221,8 +237,8 @@ impl State {
         };
         if samples.len() < MAX_SAMPLES {
             samples.push(js_round(value));
+            self.schedule_daily_save();
         }
-        self.persist_daily();
     }
 }
 
@@ -426,7 +442,7 @@ pub fn telemetry_stages(timing: JsValue) -> Result<(), JsValue> {
                 }
             }
         }
-        state.persist_daily();
+        state.schedule_daily_save();
     });
     schedule();
     Ok(())
@@ -434,9 +450,16 @@ pub fn telemetry_stages(timing: JsValue) -> Result<(), JsValue> {
 
 #[wasm_bindgen]
 pub fn telemetry_lookup(result: JsValue) -> Result<(), JsValue> {
-    let result: Value = read(result)?;
+    #[derive(Deserialize)]
+    struct LookupMeta {
+        match_kind: Option<String>,
+        price_age_sec: Option<f64>,
+        price_source: Option<String>,
+        catalog_ready: Option<bool>,
+    }
+    let result: LookupMeta = read(result)?;
     with_state(|state| {
-        let kind = match result["match_kind"].as_str() {
+        let kind = match result.match_kind.as_deref() {
             Some("c") => Some("mqc"),
             Some("f") => Some("mqf"),
             Some("p") => Some("mqp"),
@@ -446,16 +469,15 @@ pub fn telemetry_lookup(result: JsValue) -> Result<(), JsValue> {
         if let Some(kind) = kind {
             state.count(kind, 1.0);
         }
-        if result["price_age_sec"]
-            .as_f64()
+        if result.price_age_sec
             .is_some_and(|age| age >= 10_800.0)
         {
             state.count("pst", 1.0);
         }
-        if result["price_source"] == "disk" {
+        if result.price_source.as_deref() == Some("disk") {
             state.count("pdk", 1.0);
         }
-        if result["catalog_ready"] == false {
+        if result.catalog_ready == Some(false) {
             state.count("nct", 1.0);
         }
     });
@@ -541,7 +563,11 @@ pub fn telemetry_first_outcome(ok: bool) {
 
 #[wasm_bindgen]
 pub fn telemetry_persist() {
-    with_state(|state| state.persist_queue());
+    with_state(|state| {
+        state.daily_timer = None;
+        state.persist_daily();
+        state.persist_queue();
+    });
 }
 
 #[derive(Default)]

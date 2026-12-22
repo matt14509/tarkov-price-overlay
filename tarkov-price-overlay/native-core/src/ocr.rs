@@ -64,11 +64,12 @@ impl OcrEngine {
             return Ok(Vec::new());
         }
         let boxes = self.detect(image, scale)?;
+        self.recognize_boxes(image, boxes.into_iter().filter(|bounds| keep([bounds.left, bounds.top, bounds.right, bounds.bottom])))
+    }
+
+    fn recognize_boxes(&mut self, image: &RgbImage, boxes: impl IntoIterator<Item = Bounds>) -> Result<Vec<TextRegion>, String> {
         let mut results = Vec::new();
         for bounds in boxes {
-            if !keep([bounds.left, bounds.top, bounds.right, bounds.bottom]) {
-                continue;
-            }
             let crop = imageops::crop_imm(image, bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top).to_image();
             let (text, confidence) = self.read_line(&crop)?;
             if !text.trim().is_empty() && confidence >= 0.35 {
@@ -79,9 +80,22 @@ impl OcrEngine {
     }
 
     pub fn read_tooltip(&mut self, image: &RgbImage, scale: f32) -> Result<Vec<TextRegion>, String> {
-        let results = self.read(image, scale)?;
-        let (kept, rejected): (Vec<_>, Vec<_>) = results.into_iter().partition(|region| tooltip_background(image, region.bounds));
-        Ok(if kept.is_empty() { rejected } else { kept })
+        if image.width() == 0 || image.height() == 0 {
+            return Ok(Vec::new());
+        }
+        let boxes = self.detect(image, scale)?;
+        // The old path recognized all text and then discarded text outside the
+        // tooltip background. Classify the boxes first, keeping the fallback
+        // for images where no likely tooltip text can actually be recognized.
+        let (likely, other): (Vec<_>, Vec<_>) = boxes.into_iter().partition(|bounds| {
+            tooltip_background(image, [[bounds.left, bounds.top], [bounds.right, bounds.top], [bounds.right, bounds.bottom], [bounds.left, bounds.bottom]])
+        });
+        let results = self.recognize_boxes(image, likely)?;
+        if results.is_empty() {
+            self.recognize_boxes(image, other)
+        } else {
+            Ok(results)
+        }
     }
 
     pub fn read_exfil(&mut self, image: &RgbImage) -> Result<Vec<TextRegion>, String> {
@@ -346,5 +360,19 @@ mod tests {
         let (text, confidence) = decode_text(&[0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], 3, &alphabet);
         assert_eq!(text, "ААx");
         assert_eq!(confidence, 1.0);
+    }
+
+    #[test]
+    #[ignore = "requires the models and runtime prepared by scripts/prepare-native.ps1"]
+    fn tooltip_prefilter_preserves_the_previously_selected_text() {
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut engine = OcrEngine::open(&directory.join("models")).unwrap();
+        for name in ["tip_ground_label.png", "tip_tooltip.png", "tip_inventory_none.png"] {
+            let image = image::open(directory.join("tests/fixtures").join(name)).unwrap().into_rgb8();
+            let (kept, rejected): (Vec<_>, Vec<_>) = engine.read(&image, 1.5).unwrap().into_iter().partition(|region| tooltip_background(&image, region.bounds));
+            let expected = if kept.is_empty() { rejected } else { kept };
+            let actual = engine.read_tooltip(&image, 1.5).unwrap();
+            assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap(), "{name}");
+        }
     }
 }

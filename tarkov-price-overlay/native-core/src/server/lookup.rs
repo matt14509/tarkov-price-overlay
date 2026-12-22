@@ -59,6 +59,9 @@ struct CaptureLookup<'a> {
     corrections: &'a HashMap<String, String>,
 }
 
+#[cfg(windows)]
+type ConfirmedTooltip = (&'static str, Vec<u8>);
+
 pub struct Lookup {
     ocr: Mutex<Option<OcrEngine>>,
     sequence: AtomicU64,
@@ -93,55 +96,69 @@ impl Lookup {
     }
 
     #[cfg(windows)]
-    fn wait_for_tooltip(&self, attempts: &[(&str, Rect)], sequence: Option<u64>) -> &'static str {
+    fn wait_for_tooltip(&self, attempts: &[(&'static str, Rect)], sequence: Option<u64>, early_scan: impl FnOnce() -> bool) -> (&'static str, Option<ConfirmedTooltip>) {
         use std::time::{Duration, Instant};
         if std::env::var("TPO_TOOLTIP_WAIT").as_deref() == Ok("0") {
-            return "skip";
+            return ("skip", None);
         }
-        let tooltip_now = || -> std::io::Result<bool> {
-            for (_, rectangle) in attempts.iter().filter(|(attempt, _)| matches!(*attempt, "primary" | "mirror")) {
-                if rectangle.image(false)?.find_panel(true).is_some() {
-                    return Ok(true);
+        let start = Instant::now();
+        let off = self.tooltip_off();
+        let probe = off && self.calibration.lock().unwrap_or_else(std::sync::PoisonError::into_inner).should_probe();
+        let tooltip_now = || -> std::io::Result<Option<ConfirmedTooltip>> {
+            for (attempt, rectangle) in attempts.iter().filter(|(attempt, _)| matches!(*attempt, "primary" | "mirror")) {
+                let pixels = rectangle.pixels()?;
+                let image = Image::from_bgr(&pixels, rectangle.width as usize, rectangle.height as usize, 4, false);
+                if image.find_panel(true).is_some() {
+                    return Ok(Some((*attempt, pixels)));
                 }
             }
-            Ok(false)
+            Ok(None)
         };
-        if self.tooltip_off() {
-            let probe = self.calibration.lock().unwrap_or_else(std::sync::PoisonError::into_inner).should_probe();
-            if probe && tooltip_now().unwrap_or(false) {
-                self.calibration.lock().unwrap_or_else(std::sync::PoisonError::into_inner).record_probe(&self.calibration_path, true);
-            }
-            std::thread::sleep(Duration::from_millis(300));
-            return "off";
-        }
-        let wait = || -> std::io::Result<&'static str> {
-            if tooltip_now()? {
-                return Ok("present");
+        let wait = || -> std::io::Result<(&'static str, Option<ConfirmedTooltip>)> {
+            if let Some(confirmed) = tooltip_now()? {
+                if probe {
+                    self.calibration.lock().unwrap_or_else(std::sync::PoisonError::into_inner).record_probe(&self.calibration_path, true);
+                }
+                return Ok(("present", Some(confirmed)));
             }
             for (_, rectangle) in attempts.iter().filter(|(attempt, _)| *attempt == "ground") {
                 let mut image = rectangle.image(true)?;
                 if image.find_panel(false).is_some() || image.has_nospace_banner() {
-                    return Ok("label");
+                    return Ok(("label", None));
                 }
             }
             for (_, rectangle) in attempts.iter().filter(|(attempt, _)| *attempt == "center") {
                 if rectangle.image(true)?.has_nospace_banner() {
-                    return Ok("label");
+                    return Ok(("label", None));
                 }
             }
+            if self.superseded(sequence) {
+                return Ok(("superseded", None));
+            }
             let deadline = Instant::now() + Duration::from_millis(600);
+            // A tooltip can be fully visible outside the configured capture boxes.
+            // Try the existing scan before waiting for a tooltip that is already there.
+            if early_scan() {
+                return Ok(("scan_present", None));
+            }
+            if off {
+                // Calibration disables repeated polling, but the initial detection
+                // still lets a visible tooltip complete without the fixed delay.
+                std::thread::sleep(Duration::from_millis(300).saturating_sub(start.elapsed()));
+                return Ok(("off", None));
+            }
             while Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(50));
                 if self.superseded(sequence) {
-                    return Ok("superseded");
+                    return Ok(("superseded", None));
                 }
-                if tooltip_now()? {
-                    return Ok("waited_ok");
+                if let Some(confirmed) = tooltip_now()? {
+                    return Ok(("waited_ok", Some(confirmed)));
                 }
             }
-            Ok("waited_none")
+            Ok(("waited_none", None))
         };
-        wait().unwrap_or("skip")
+        wait().unwrap_or(("skip", None))
     }
 
     pub fn get(&self, req: CaptureRequest, catalogs: &Catalogs, assets: &Path) -> Result<Value, String> {
@@ -175,15 +192,20 @@ impl Lookup {
     #[cfg(windows)]
     fn read_attempt<'a>(&self, bounds: Rect, attempt: &str, context: &CaptureLookup<'a>, detect: bool) -> Result<(String, Option<ItemMatch<'a>>), String> {
         let pixels = bounds.pixels().map_err(|error| error.to_string())?;
+        self.read_pixels(&pixels, bounds.width, bounds.height, attempt, context, detect)
+    }
+
+    #[cfg(windows)]
+    fn read_pixels<'a>(&self, pixels: &[u8], width: i32, height: i32, attempt: &str, context: &CaptureLookup<'a>, detect: bool) -> Result<(String, Option<ItemMatch<'a>>), String> {
         if detect || attempt == "center" {
-            let mut image = Image::from_bgr(&pixels, bounds.width as usize, bounds.height as usize, 4, matches!(attempt, "ground" | "center"));
+            let mut image = Image::from_bgr(pixels, width as usize, height as usize, 4, matches!(attempt, "ground" | "center"));
             let panel = image.find_panel(attempt != "ground").is_some();
             let banner = image.has_nospace_banner();
             if attempt == "center" && !banner || detect && !panel && !banner {
                 return Ok((String::new(), None));
             }
         }
-        let rgb = rgb_from_screen(&pixels, bounds.width as u32, bounds.height as u32, 4);
+        let rgb = rgb_from_screen(pixels, width as u32, height as u32, 4);
         let regions = {
             let mut ocr = self.ocr.lock().map_err(|error| error.to_string())?;
             if ocr.is_none() {
@@ -195,7 +217,9 @@ impl Lookup {
         let has_item = regions.iter().any(|region| !price_or_status(&region.text));
         let mut phrases: Vec<_> = regions.iter().filter(|region| !has_item || !price_or_status(&region.text)).map(|region| region.text.as_str()).collect();
         let raw = phrases.join(" ");
-        phrases.insert(0, &raw);
+        if phrases.len() != 1 {
+            phrases.insert(0, &raw);
+        }
         let matched = phrases.into_iter().filter_map(|phrase| {
             let unwrapped = unwrap_nospace(phrase);
             if attempt == "center" && unwrapped.is_none() {
@@ -223,12 +247,19 @@ impl Lookup {
                 break;
             }
             let (x, y, w, h) = panel.bounds();
-            let bounds = Rect { x: wide.x + x as i32, y: wide.y + y as i32, width: w as i32, height: h as i32 };
-            if let Ok((text, Some(item))) = self.read_attempt(bounds, "scan", context, false) {
-                info["dx"] = json!(bounds.x - cursor.0);
-                info["dy"] = json!(bounds.y - cursor.1);
-                info["w"] = json!(bounds.width);
-                info["h"] = json!(bounds.height);
+            // Read the same captured panel that passed the shape check. A
+            // second screen capture can sample a moved or vanished tooltip.
+            let stride = wide.width as usize * 4;
+            let mut panel_pixels = Vec::with_capacity(w as usize * h as usize * 4);
+            for row in y..y + h {
+                let offset = row as usize * stride + x as usize * 4;
+                panel_pixels.extend_from_slice(&pixels[offset..offset + w as usize * 4]);
+            }
+            if let Ok((text, Some(item))) = self.read_pixels(&panel_pixels, w as i32, h as i32, "scan", context, false) {
+                info["dx"] = json!(wide.x + x as i32 - cursor.0);
+                info["dy"] = json!(wide.y + y as i32 - cursor.1);
+                info["w"] = json!(w);
+                info["h"] = json!(h);
                 return (text, Some(item), info);
             }
         }
@@ -264,15 +295,36 @@ impl Lookup {
             }
         }
         let mut attempts: Vec<_> = attempts.into_iter().map(|(attempt, rect)| (attempt, rect.clamp(monitor))).filter(|(_, rect)| rect.width > 0 && rect.height > 0).collect();
-        let before = std::time::Instant::now();
-        let tip_state = self.wait_for_tooltip(&attempts, req.client_seq);
-        let wait_ms = before.elapsed().as_millis();
         let scale = if monitor.is_some_and(|[_, top, _, bottom]| bottom - top >= 2000) { 1.0 } else { 1.5 };
         let context = CaptureLookup { catalog, assets, scale, corrections: &req.corrections };
         let mut best = String::new();
         let mut matched = None;
         let mut used = None;
         let mut scan = Value::Null;
+        let mut scan_ms = 0;
+        let before = std::time::Instant::now();
+        let (tip_state, confirmed) = self.wait_for_tooltip(&attempts, req.client_seq, || {
+            if req.auto {
+                return false;
+            }
+            let Some((cursor, monitor)) = cursor_at.zip(monitor) else {
+                return false;
+            };
+            let start = std::time::Instant::now();
+            let (raw, item, info) = self.scan(cursor, monitor, &context, req);
+            scan_ms += start.elapsed().as_millis();
+            scan = info;
+            if item.is_some() {
+                best = raw;
+                matched = item;
+                used = Some("scan");
+            }
+            item.is_some()
+        });
+        let wait_ms = before.elapsed().as_millis().saturating_sub(scan_ms);
+        if let Some(index) = attempts.iter().position(|(attempt, _)| confirmed.as_ref().is_some_and(|(name, _)| name == attempt)) {
+            attempts.swap(0, index);
+        }
         let mut count = 0;
         let mut elapsed = 0u128;
         let shared_lite = req.auto || req.shared && matches!(tip_state, "waited_none" | "off");
@@ -283,11 +335,17 @@ impl Lookup {
             if self.superseded(req.client_seq) {
                 return Ok(response(&best, None, Some(catalog), Some("superseded"), Some("superseded")));
             }
+            if matched.is_some() {
+                break;
+            }
             if attempt == "center" {
                 continue;
             }
             let start = std::time::Instant::now();
-            let result = self.read_attempt(bounds, attempt, &context, req.auto);
+            let result = match &confirmed {
+                Some((name, pixels)) if *name == attempt => self.read_pixels(pixels, bounds.width, bounds.height, attempt, &context, false),
+                _ => self.read_attempt(bounds, attempt, &context, req.auto),
+            };
             elapsed += start.elapsed().as_millis();
             count += 1;
             let Ok((raw, item)) = result else {
@@ -304,7 +362,9 @@ impl Lookup {
         }
         if (matched.is_none() || matches!(used, Some("primary" | "mirror")) && matches!(tip_state, "waited_none" | "off")) && !self.superseded(req.client_seq) {
             if let Some((cursor, monitor)) = cursor_at.zip(monitor) {
+                let start = std::time::Instant::now();
                 let (raw, item, info) = self.scan(cursor, monitor, &context, req);
+                scan_ms += start.elapsed().as_millis();
                 scan = info;
                 if item.is_some() {
                     if matched.is_some() {
@@ -318,7 +378,11 @@ impl Lookup {
         }
         if matched.is_none() && !shared_lite && !self.superseded(req.client_seq) {
             if let Some(center) = center {
-                if let Ok((raw, Some(item))) = self.read_attempt(center, "center", &context, false) {
+                let start = std::time::Instant::now();
+                let result = self.read_attempt(center, "center", &context, false);
+                elapsed += start.elapsed().as_millis();
+                count += 1;
+                if let Ok((raw, Some(item))) = result {
                     best = raw;
                     matched = Some(item);
                     used = Some("center");
@@ -326,7 +390,11 @@ impl Lookup {
             }
             if matched.is_none() && best.is_empty() {
                 let wide = Rect { x: x.saturating_sub((f64::from(req.width) * 0.3) as i32), y: y.saturating_sub(req.height / 2), width: (f64::from(req.width) * 1.6) as i32, height: req.height.saturating_mul(2) }.clamp(monitor);
-                if let Ok((raw, item)) = self.read_attempt(wide, "wide", &context, false) {
+                let start = std::time::Instant::now();
+                let result = self.read_attempt(wide, "wide", &context, false);
+                elapsed += start.elapsed().as_millis();
+                count += 1;
+                if let Ok((raw, item)) = result {
                     if !raw.is_empty() || item.is_some() {
                         best = raw;
                         matched = item;
@@ -339,7 +407,7 @@ impl Lookup {
         let mut result = response(&best, matched, Some(catalog), used, Some(tip_state));
         result["scan"] = scan;
         result["mon"] = json!(monitor.map(|[left, top, right, bottom]| [right - left, bottom - top]));
-        result["timing"] = json!({"w": wait_ms, "c": 0, "o": elapsed, "m": 0, "a": count});
+        result["timing"] = json!({"w": wait_ms, "c": 0, "o": elapsed, "m": 0, "a": count, "s": scan_ms});
         Ok(result)
     }
 }
@@ -366,4 +434,27 @@ fn response(text: &str, matched: Option<(&Value, &str)>, catalog: Option<&Catalo
         response[key] = entry[key].as_array().map_or_else(|| json!([]), |array| json!(array));
     }
     response
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_match_skips_tooltip_wait_even_with_calibration_off() {
+        let directory = tempfile::tempdir().unwrap();
+        let lookup = Lookup::new(directory.path());
+        for off in [false, true] {
+            lookup.calibration.lock().unwrap().off = off;
+            assert_eq!(lookup.wait_for_tooltip(&[], None, || true), ("scan_present", None));
+        }
+    }
+
+    #[test]
+    fn superseded_lookup_does_not_scan() {
+        let directory = tempfile::tempdir().unwrap();
+        let lookup = Lookup::new(directory.path());
+        lookup.sequence.store(2, Ordering::Relaxed);
+        assert_eq!(lookup.wait_for_tooltip(&[], Some(1), || panic!("superseded lookup should not scan")), ("superseded", None));
+    }
 }

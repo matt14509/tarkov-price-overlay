@@ -4465,6 +4465,7 @@ function App() {
     viewEffect(() => {
         log("Frontend: subscribing to hotkey-lookup");
         const unlistenPromise = listen("hotkey-lookup", async (event) => {
+            const pressedAt = performance.now();
             const r = loadRegion();
             // 1.3.1 자동 조회 — 읽었을 때만 카드, 못 읽거나 오류면 아무것도 안 바꾼다(카드·지도·실패음·도움 상자·숨김 타이머 전부)
             const auto = !!event.payload.auto;
@@ -4547,7 +4548,7 @@ function App() {
                     log("Frontend: stale lookup result discarded (newer press in flight)");
                     return;
                 }
-                log(`Frontend: result item_name=${data.item_name} raw="${data.raw_text}"`);
+                log(`Frontend: result item_name=${data.item_name} raw="${data.raw_text}" response_ms=${Math.round(performance.now() - pressedAt)} request_ms=${Math.round(performance.now() - t0)} tooltip=${data.tooltip_wait} attempt=${data.attempt} timing=${JSON.stringify(data.timing)}`);
                 if (auto && data.item_name == null) {
                     quiet = true;
                     // 12-02 자동 조회는 조회 이벤트를 보내지 않고 하루 요약으로만(alm 못 읽음) — 조회 이벤트가 저장 줄 수의 대부분이라

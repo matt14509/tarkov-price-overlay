@@ -350,6 +350,7 @@ async fn lookup(State(state): State<App>, headers: HeaderMap, Json(req): Json<Ca
         let mode = req.quest_mode();
         let lang = req.language().to_owned();
         let mut response = state.lookup.get(req, &state.catalogs, &state.assets)?;
+        let enrich_start = std::time::Instant::now();
         quests::enrich(&mut response, mode, &state);
         guide::enrich(&state.state_directory, &mut response, &lang);
         let install = state.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).effective_install();
@@ -359,6 +360,9 @@ async fn lookup(State(state): State<App>, headers: HeaderMap, Json(req): Json<Ca
         response["game_updated_hours"] = json!(story::game_update_hours(&folders, chrono::Utc::now().timestamp()));
         if let Some(counts) = state.take_site_counts(&headers) {
             response["site"] = counts;
+        }
+        if response["timing"].is_object() {
+            response["timing"]["e"] = json!(enrich_start.elapsed().as_millis());
         }
         Ok::<_, String>(response)
     }).await {

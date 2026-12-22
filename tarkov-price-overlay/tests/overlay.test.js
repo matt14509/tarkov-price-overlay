@@ -120,6 +120,30 @@ test("overlay startup, settings, OCR result, history, radar and minimap use Rust
         ui.telemetry_set_enabled(false);
         ui.telemetry_report("consent_disabled");
         assert.ok(!JSON.parse(localStorage.getItem("tarkov.stats.queue")).some((event) => event.event_type === "consent_disabled"));
+        ui.telemetry_persist();
+        const before = JSON.parse(localStorage.getItem("tarkov.stats.daily"));
+        const setItem = Storage.prototype.setItem;
+        let dailyWrites = 0;
+        Storage.prototype.setItem = function (key, value) {
+            if (key === "tarkov.stats.daily") dailyWrites++;
+            return setItem.call(this, key, value);
+        };
+        try {
+            ui.telemetry_lookup({ match_kind: "c", price_source: "disk", price_age_sec: 1, catalog_ready: true });
+            ui.telemetry_count("regression_count", 2);
+            ui.telemetry_latency(123);
+            assert.equal(dailyWrites, 0);
+            await wait();
+            assert.equal(dailyWrites, 1);
+            const daily = JSON.parse(localStorage.getItem("tarkov.stats.daily"));
+            assert.equal(daily.c.mqc, (before.c.mqc ?? 0) + 1);
+            assert.equal(daily.c.pdk, (before.c.pdk ?? 0) + 1);
+            assert.equal(daily.c.regression_count, 2);
+            assert.equal(daily.lat.at(-1), 123);
+            ui.telemetry_count("regression_count", 1);
+            ui.telemetry_persist();
+            assert.equal(JSON.parse(localStorage.getItem("tarkov.stats.daily")).c.regression_count, 3);
+        } finally { Storage.prototype.setItem = setItem; }
         await wait(50);
         assert.equal(errors.length, 0, errors.map(String).join("\n"));
     } finally {
