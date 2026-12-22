@@ -128,6 +128,9 @@ async fn lighthouse_fallback_quest_has_three_localized_map_targets() {
         ("regular/tasks", json!({"tasks": {}})),
         ("regular/tasks_en", json!({})),
         ("regular/tasks_ru", json!({})),
+        ("regular/items", json!({"items": {}})),
+        ("regular/items_en", json!({})),
+        ("regular/items_ru", json!({})),
     ] {
         write_doc(directory.path(), path, value);
     }
@@ -139,6 +142,68 @@ async fn lighthouse_fallback_quest_has_three_localized_map_targets() {
     assert_eq!(targets.len(), 3);
     assert!(targets.iter().all(|target| target["task"] == quest && target["name"] == "Честный отзыв" && target["y"].is_null()));
     assert!(targets.iter().any(|target| target["obj"] == "honest-review-un-checkpoint" && target["objective"].as_str().unwrap().contains("ООН")));
+}
+
+#[tokio::test]
+async fn scope_the_clearing_uses_fallbacks_for_empty_upstream_zones() {
+    let directory = tempfile::tempdir().unwrap();
+    let lighthouse = "5704e4dad2720bb55b8b4567";
+    let woods = "5704e3c2d2720bac5b8b4567";
+    let quest = "6a763f35ce9a947b4d0918b6";
+    let objectives = ["6a763f75f576e81b8e6b8f67", "6a763f7f1ededcaf200ca692", "6a763f8ad239ab959b01b406"];
+    let name = "6a763f35ce9a947b4d0918b6 name";
+    let mut tasks = json!({"tasks": {quest: {
+        "id": quest, "name": name, "normalizedName": "scope-the-clearing", "map": lighthouse,
+        "objectives": objectives.iter().map(|id| json!({"id": id, "description": id, "type": "plantItem", "maps": [lighthouse], "zones": []})).collect::<Vec<_>>()
+    }}});
+    let english = json!({
+        name: "Scope the Clearing",
+        objectives[0]: "Plant the first Wi-Fi Camera at the smuggler train platform on Lighthouse",
+        objectives[1]: "Plant the second Wi-Fi Camera at the smuggler train platform on Lighthouse",
+        objectives[2]: "Plant the third Wi-Fi Camera at the Woods transit on Lighthouse"
+    });
+    let mut russian = english.clone();
+    russian[name] = json!("Сечь поляну");
+    for (path, value) in [
+        ("regular/maps", json!({"maps": {lighthouse: {"normalizedName": "lighthouse"}, woods: {"normalizedName": "woods"}}})),
+        ("regular/maps_en", json!({})), ("regular/maps_ru", json!({})),
+        ("regular/tasks", tasks.clone()), ("regular/tasks_en", english), ("regular/tasks_ru", russian),
+        ("regular/items", json!({"items": {}})), ("regular/items_en", json!({})), ("regular/items_ru", json!({})),
+    ] {
+        write_doc(directory.path(), path, value);
+    }
+    let app = fixture_app(directory.path());
+    let desktop = Some("http://tauri.localhost");
+    request(&app, "POST", "/quests/manual-started", desktop, json!({"by_mode": {"pvp": [quest]}})).await;
+    let radar = request(&app, "GET", "/radar?map=lighthouse&lang=ru", desktop, Value::Null).await.1;
+    let targets = radar["targets"].as_array().unwrap();
+    assert_eq!(targets.len(), 3);
+    for (id, x, z) in [(objectives[0], 16.0, -863.5), (objectives[1], 15.2, -904.5), (objectives[2], 105.1, -949.6)] {
+        let target = targets.iter().find(|target| target["obj"] == id).unwrap();
+        assert_eq!(target["task"], quest);
+        assert_eq!(target["name"], "Сечь поляну");
+        assert!(target["objective"].as_str().unwrap().contains("камеру"));
+        assert_eq!(target["x"], x);
+        assert_eq!(target["z"], z);
+        assert!(target["y"].is_null());
+    }
+    let candidates = request(&app, "GET", "/quests/candidates?map=lighthouse&lang=ru", desktop, Value::Null).await.1;
+    assert!(candidates["quests"].as_array().unwrap().iter().any(|row| row["id"] == quest));
+    let radar = request(&app, "GET", "/radar?map=woods&lang=ru", desktop, Value::Null).await.1;
+    assert!(!radar["targets"].as_array().unwrap().iter().any(|row| row["task"] == quest));
+
+    // A later official coordinate must take precedence, including its height.
+    tasks["tasks"][quest]["objectives"][0]["zones"] = json!([{"map": lighthouse, "position": {"x": 15.0, "y": 12.5, "z": -860.0}}]);
+    write_doc(directory.path(), "regular/tasks", tasks);
+    let app = fixture_app(directory.path());
+    request(&app, "POST", "/quests/manual-started", desktop, json!({"by_mode": {"pvp": [quest]}})).await;
+    let radar = request(&app, "GET", "/radar?map=lighthouse&lang=ru", desktop, Value::Null).await.1;
+    let targets = radar["targets"].as_array().unwrap();
+    assert_eq!(targets.len(), 3);
+    let target = targets.iter().find(|target| target["obj"] == objectives[0]).unwrap();
+    assert_eq!(target["x"], 15.0);
+    assert_eq!(target["y"], 12.5);
+    assert_eq!(target["z"], -860.0);
 }
 
 fn write_catalog(directory: &Path) {

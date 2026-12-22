@@ -332,6 +332,14 @@ pub fn quest_targets(data: &MapData, slug: &str, quests: QuestTargets<'_>, playe
             let candidates = candidates(objective, &ids, player.0);
             let count = candidates.len();
             points.extend(candidates.into_iter().enumerate().map(|(index, position)| (position, (count > 1).then_some(count), index > 0)));
+            let mut position2d = task["position2d"] == true;
+            if points.is_empty() {
+                // Supplement empty upstream objectives without replacing their
+                // IDs or any coordinates supplied by later catalog updates.
+                let fallback = &QUEST_FALLBACKS["objectiveZones2d"][tid][objective["id"].as_str().unwrap_or_default()];
+                points.extend(rows(fallback).filter(|zone| id(&zone["map"]).is_some_and(|map| ids.contains(map))).flat_map(zone_points).map(|position| (position, None, false)));
+                position2d |= !points.is_empty();
+            }
             let mut kept = Vec::new();
             for (position, count, alt) in points {
                 if kept.iter().any(|previous: &Point| distance(position, *previous) < 3.0 && (position[1] - previous[1]).abs() < 2.0) {
@@ -339,7 +347,7 @@ pub fn quest_targets(data: &MapData, slug: &str, quests: QuestTargets<'_>, playe
                 }
                 kept.push(position);
                 let mut row = target("quest", name, position, player.0, player.1);
-                if task["position2d"] == true {
+                if position2d {
                     row["y"] = Value::Null;
                     row["dy"] = Value::Null;
                 }

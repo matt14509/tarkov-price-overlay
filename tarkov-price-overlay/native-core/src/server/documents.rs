@@ -152,7 +152,12 @@ fn with_quest_locale_fallbacks(path: &str, mut document: Value) -> Value {
         }
         for language in [lang, "en"] {
             for (key, value) in locales[language].as_object().into_iter().flatten() {
-                names.entry(key.clone()).or_insert_with(|| value.clone());
+                let translation = names.entry(key.clone()).or_insert_with(|| value.clone());
+                // Tarkov.dev sometimes ships English objective text in other
+                // locales. Use the local fallback until a translation arrives.
+                if language == lang && lang != "en" && locales["en"].get(key).is_some_and(|english| english == translation) {
+                    *translation = value.clone();
+                }
             }
         }
     }
