@@ -1,6 +1,29 @@
 import { assert, readFile, test } from "./harness.js";
 import { rustUi } from "../src/WasmPanel.js";
 
+test("Honest Review migrates old manual quest IDs without duplicating progress", () => {
+    const ui = rustUi();
+    const startedKey = "tarkov.manualQuestStarted";
+    const doneKey = "tarkov.manualQuestDone";
+    const official = "6a764077161e4b45b101566e";
+    const temporary = "ffffffff0000000000000416";
+    try {
+        localStorage.setItem(startedKey, JSON.stringify({ pvp: [temporary, "honest-review", official, "other"], pve: [temporary] }));
+        localStorage.setItem(doneKey, JSON.stringify({ season: [temporary, official] }));
+        assert.deepEqual(ui.load_manual_started(), { pvp: [official, "other"], pve: [official] });
+        assert.deepEqual(JSON.parse(localStorage.getItem(startedKey)), { pvp: [official, "other"], pve: [official] });
+        assert.deepEqual(ui.load_manual_done(), { season: [official] });
+        assert.deepEqual(JSON.parse(localStorage.getItem(doneKey)), { season: [official] });
+        assert.equal(ui.toggle_manual_started("pvp", temporary), false);
+        assert.deepEqual(ui.load_manual_started().pvp, ["other"]);
+        ui.prune_manual_started({ pve: [official] });
+        assert.deepEqual(ui.load_manual_started().pve, []);
+    } finally {
+        localStorage.removeItem(startedKey);
+        localStorage.removeItem(doneKey);
+    }
+});
+
 test("Rust auto lookup waits for the cursor and retries a missed tooltip once", () => {
     const gate = new (rustUi().AutoLookupGate)(0);
     try {

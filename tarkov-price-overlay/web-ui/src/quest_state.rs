@@ -29,22 +29,47 @@ fn object(value: Value) -> Map<String, Value> {
     value.as_object().cloned().unwrap_or_default()
 }
 
-fn manual_started() -> Map<String, Value> {
-    let mut all = object(storage::local_json(STARTED));
+fn canonical_quest_id(id: &str) -> &str {
+    match id {
+        "honest-review" | "ffffffff0000000000000416" => "6a764077161e4b45b101566e",
+        _ => id,
+    }
+}
+
+fn normalize_manual_ids(all: &mut Map<String, Value>) -> bool {
+    let mut changed = false;
     for mode in ["pvp", "pve", "season"] {
         if let Some(ids) = all.get_mut(mode).and_then(Value::as_array_mut) {
-            if ids.iter().any(|id| id == "honest-review") {
-                for id in ids.iter_mut() {
-                    if *id == "honest-review" {
-                        *id = json!("6a764077161e4b45b101566e");
+            let mut migrated = false;
+            for id in ids.iter_mut() {
+                if let Some(old) = id.as_str() {
+                    let canonical = canonical_quest_id(old);
+                    if canonical != old {
+                        *id = json!(canonical);
+                        migrated = true;
                     }
                 }
+            }
+            if migrated {
                 let mut seen = HashSet::new();
                 ids.retain(|id| seen.insert(id.to_string()));
+                changed = true;
             }
         }
     }
+    changed
+}
+
+fn manual_quests(key: &str) -> Map<String, Value> {
+    let mut all = object(storage::local_json(key));
+    if normalize_manual_ids(&mut all) {
+        storage::local_write_json(key, &Value::Object(all.clone()));
+    }
     all
+}
+
+fn manual_started() -> Map<String, Value> {
+    manual_quests(STARTED)
 }
 
 fn save_started(value: Map<String, Value>) {
@@ -61,7 +86,13 @@ pub fn load_manual_started() -> Result<JsValue, JsValue> {
     write(&manual_started())
 }
 
+#[wasm_bindgen]
+pub fn load_manual_done() -> Result<JsValue, JsValue> {
+    write(&manual_quests(DONE))
+}
+
 fn toggle_ids(all: &mut Map<String, Value>, mode: &str, id: &str) -> bool {
+    let id = canonical_quest_id(id);
     let mut ids = all
         .get(mode)
         .and_then(Value::as_array)
@@ -171,6 +202,7 @@ pub fn sync_manual_started(engine_url: Function) -> Promise {
 #[wasm_bindgen]
 pub fn toggle_manual_done(all: JsValue, mode: &str, id: &str) -> Result<JsValue, JsValue> {
     let mut all = object(read(all)?);
+    normalize_manual_ids(&mut all);
     let done = toggle_ids(&mut all, mode, id);
     storage::local_write_json(DONE, &Value::Object(all.clone()));
     write(&json!({"all": all, "done": done}))
@@ -179,6 +211,7 @@ pub fn toggle_manual_done(all: JsValue, mode: &str, id: &str) -> Result<JsValue,
 #[wasm_bindgen]
 pub fn clear_manual_done(all: JsValue, mode: Option<String>) -> Result<JsValue, JsValue> {
     let mut all = object(read(all)?);
+    normalize_manual_ids(&mut all);
     if let Some(mode) = mode {
         all.insert(mode, json!([]));
     } else {

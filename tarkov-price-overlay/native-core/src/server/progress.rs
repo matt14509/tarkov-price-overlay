@@ -5,7 +5,7 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use dact_native::game_paths::{read_json, save_json};
-use dact_native::quest_tracker::{faction, Mode};
+use dact_native::quest_tracker::{canonical_quest_id, faction, Mode};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -51,7 +51,7 @@ impl Settings {
 
     pub fn set_manual(&mut self, data: &Value) {
         self.manual = MODES.into_iter().map(|mode| {
-            let ids: BTreeSet<_> = data[mode.key()].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|id| quest_id(id)).map(str::to_owned).collect();
+            let ids: BTreeSet<_> = data[mode.key()].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|id| quest_id(id)).map(canonical_quest_id).map(str::to_owned).collect();
             (mode, ids.into_iter().take(400).collect())
         }).collect();
     }

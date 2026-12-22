@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, LazyLock};
 
+use dact_native::quest_tracker::canonical_quest_id;
 use serde_json::{json, Map, Value};
 
 use crate::documents::{id, loc, rows, Documents, MISSING_TASKS, QUEST_FALLBACKS};
@@ -106,6 +107,9 @@ pub fn tasks(document: &Value) -> Map<String, Value> {
             tasks.entry(id.clone()).or_insert_with(|| fallback.clone());
         }
     }
+    // The historical placeholders must not shadow the task's real game ID
+    // or make identical quest names ambiguous during screenshot OCR import.
+    tasks.retain(|id, _| canonical_quest_id(id) == id);
     for (id, rule) in RULES["radar"]["TASK_KEY_FIX"].as_object().into_iter().flatten() {
         if let Some(task) = tasks.get_mut(id) {
             fix_task(task, rule);
@@ -329,17 +333,19 @@ pub fn quest_targets(data: &MapData, slug: &str, quests: QuestTargets<'_>, playe
                     }
                 }
             }
-            let candidates = candidates(objective, &ids, player.0);
-            let count = candidates.len();
-            points.extend(candidates.into_iter().enumerate().map(|(index, position)| (position, (count > 1).then_some(count), index > 0)));
+            let mut possible = candidates(objective, &ids, player.0);
             let mut position2d = task["position2d"] == true;
-            if points.is_empty() {
+            if points.is_empty() && possible.is_empty() {
                 // Supplement empty upstream objectives without replacing their
                 // IDs or any coordinates supplied by later catalog updates.
-                let fallback = &QUEST_FALLBACKS["objectiveZones2d"][tid][objective["id"].as_str().unwrap_or_default()];
+                let oid = objective["id"].as_str().unwrap_or_default();
+                let fallback = &QUEST_FALLBACKS["objectiveZones2d"][tid][oid];
                 points.extend(rows(fallback).filter(|zone| id(&zone["map"]).is_some_and(|map| ids.contains(map))).flat_map(zone_points).map(|position| (position, None, false)));
-                position2d |= !points.is_empty();
+                possible = candidates(&QUEST_FALLBACKS["objectiveLocations2d"][tid][oid], &ids, player.0);
+                position2d |= !points.is_empty() || !possible.is_empty();
             }
+            let count = possible.len();
+            points.extend(possible.into_iter().enumerate().map(|(index, position)| (position, (count > 1).then_some(count), index > 0)));
             let mut kept = Vec::new();
             for (position, count, alt) in points {
                 if kept.iter().any(|previous: &Point| distance(position, *previous) < 3.0 && (position[1] - previous[1]).abs() < 2.0) {

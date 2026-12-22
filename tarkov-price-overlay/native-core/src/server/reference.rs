@@ -10,7 +10,7 @@ use serde_json::{json, Map, Value};
 use crate::documents::{id, language, loc, mode, rows, Documents};
 use crate::maps::{self, MapData};
 use crate::{error, App, HttpResult};
-use dact_native::quest_tracker::Mode;
+use dact_native::quest_tracker::{canonical_quest_id, Mode};
 
 static ALIASES: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/item_alias.json")).expect("item aliases"));
 
@@ -132,6 +132,7 @@ impl Catalog {
     }
 
     fn entry(&self, documents: &Documents, kind: &str, iid: &str, progress: &BTreeMap<String, String>) -> Option<Value> {
+        let iid = if kind == "quest" { canonical_quest_id(iid) } else { iid };
         let mut entry = if kind == "quest" { self.task(iid)? } else { self.item(iid)? };
         entry["mode"] = json!(self.mode);
         if kind == "quest" {

@@ -1,7 +1,44 @@
 {
   "source": "https://eftlibrary.com/live-map/lighthouse",
   "idSource": "https://www.tarkovraidcompass.com/api/tasks",
+  "verificationSources": {
+    "honest-review": ["https://raidsignal.com/tasks/honest-review", "https://tarkov.help/en/quest/honest-review"],
+    "ease-the-move": ["https://tarkovtactical.ru/quests/ease-the-move", "https://tarkov.aquapado.com/guide/en/quest/ease-the-move/"]
+  },
+  "objectiveLocations2d": {
+    "6a764462e432ba0a190a7fe9": {
+      "6a7644d7cd5859d2bae67b94": {
+        "possibleLocations": [{"map": "5704e4dad2720bb55b8b4567", "positions": [
+          {"x": -36.89, "z": -385.0},
+          {"x": -150.74, "z": -386.62},
+          {"x": -322.13, "z": -221.44}
+        ]}]
+      },
+      "6a7644e7e4bd2d87892d3cfb": {
+        "possibleLocations": [{"map": "5704e4dad2720bb55b8b4567", "positions": [
+          {"x": -415.21, "z": -278.4},
+          {"x": -443.0, "z": -329.84}
+        ]}]
+      },
+      "6a7644f49281c8eb4d773659": {
+        "possibleLocations": [{"map": "5704e4dad2720bb55b8b4567", "positions": [
+          {"x": 179.09, "z": -488.98}
+        ]}]
+      }
+    }
+  },
   "objectiveZones2d": {
+    "6a764077161e4b45b101566e": {
+      "6a7640eeb85e5647f3dac115": [
+        {"map": "5704e4dad2720bb55b8b4567", "position": {"x": -196.68, "z": -248.9}}
+      ],
+      "6a76410f25ea8c8932a05eed": [
+        {"map": "5704e4dad2720bb55b8b4567", "position": {"x": 9.81, "z": 112.57}}
+      ],
+      "6a764120b9eb5ecab9aec9de": [
+        {"map": "5704e4dad2720bb55b8b4567", "position": {"x": -169.8, "z": -746.9}}
+      ]
+    },
     "6a763f35ce9a947b4d0918b6": {
       "6a763f75f576e81b8e6b8f67": [
         {"map": "5704e4dad2720bb55b8b4567", "position": {"x": 15.97, "z": -863.46}}
@@ -18,40 +55,60 @@
     "6a764077161e4b45b101566e": {
       "id": "6a764077161e4b45b101566e",
       "normalizedName": "honest-review",
-      "name": "Honest Review",
+      "name": "6a764077161e4b45b101566e name",
+      "trader": "656f0f98d80a697f855d34b1",
       "map": "5704e4dad2720bb55b8b4567",
-      "wiki": "https://escapefromtarkov.fandom.com/wiki/Honest_Review",
-      "position2d": true,
+      "wikiLink": "https://escapefromtarkov.fandom.com/wiki/Honest_Review",
+      "experience": 15000,
+      "minPlayerLevel": 0,
+      "factionName": "Any",
       "objectives": [
         {
-          "id": "honest-review-village-crossroads",
+          "id": "6a7640eeb85e5647f3dac115",
           "type": "visit",
-          "description": "honest-review-village-crossroads",
-          "zones": [
-            {"map": "5704e4dad2720bb55b8b4567", "position": {"x": -196.68, "z": -248.9}}
-          ]
+          "description": "6a7640eeb85e5647f3dac115",
+          "maps": ["5704e4dad2720bb55b8b4567"],
+          "count": 1
         },
         {
-          "id": "honest-review-un-checkpoint",
+          "id": "6a76410f25ea8c8932a05eed",
           "type": "visit",
-          "description": "honest-review-un-checkpoint",
-          "zones": [
-            {"map": "5704e4dad2720bb55b8b4567", "position": {"x": 9.81, "z": 112.57}}
-          ]
+          "description": "6a76410f25ea8c8932a05eed",
+          "maps": ["5704e4dad2720bb55b8b4567"],
+          "count": 1
         },
         {
-          "id": "honest-review-water-treatment",
+          "id": "6a764120b9eb5ecab9aec9de",
           "type": "visit",
-          "description": "honest-review-water-treatment",
-          "zones": [
-            {"map": "5704e4dad2720bb55b8b4567", "position": {"x": -169.8, "z": -746.9}}
-          ]
+          "description": "6a764120b9eb5ecab9aec9de",
+          "maps": ["5704e4dad2720bb55b8b4567"],
+          "count": 1
+        },
+        {
+          "id": "ffffffff0000041600000004",
+          "type": "other",
+          "description": "ffffffff0000041600000004 description",
+          "count": 1
+        },
+        {
+          "id": "6a859783f08a23e0f6b74c8d",
+          "type": "other",
+          "description": "6a859783f08a23e0f6b74c8d",
+          "count": 1
         }
       ]
     }
   },
   "locales": {
     "en": {
+      "6a7644d7cd5859d2bae67b94": "Locate and mark the first Rogue stash at the abandoned island village with an MS2000 Marker on Lighthouse",
+      "6a7644e7e4bd2d87892d3cfb": "Locate and mark the second Rogue stash at the abandoned island village with an MS2000 Marker on Lighthouse",
+      "6a7644f49281c8eb4d773659": "Locate and mark the Rogue stash at the grotto with an MS2000 Marker on Lighthouse",
+      "6a764077161e4b45b101566e name": "Honest Review",
+      "6a7640eeb85e5647f3dac115": "Scout the intersection at the village on Lighthouse",
+      "6a76410f25ea8c8932a05eed": "Scout the UN checkpoint at the main road on Lighthouse",
+      "6a764120b9eb5ecab9aec9de": "Scout the parking between the two main buildings at the water treatment plant on Lighthouse",
+      "6a859783f08a23e0f6b74c8d": "Share your feedback with the BTR Driver",
       "6a763f75f576e81b8e6b8f67": "Plant the first Wi-Fi Camera at the smuggler train platform on Lighthouse",
       "6a763f7f1ededcaf200ca692": "Plant the second Wi-Fi Camera at the smuggler train platform on Lighthouse",
       "6a763f8ad239ab959b01b406": "Plant the third Wi-Fi Camera at the Woods transit on Lighthouse",
@@ -60,6 +117,14 @@
       "honest-review-water-treatment": "Scout the parking area at water treatment building 2"
     },
     "ru": {
+      "6a7644d7cd5859d2bae67b94": "Найти и пометить маркером MS2000 первый схрон отступников в заброшенной деревне на острове",
+      "6a7644e7e4bd2d87892d3cfb": "Найти и пометить маркером MS2000 второй схрон отступников в заброшенной деревне на острове",
+      "6a7644f49281c8eb4d773659": "Найти и пометить маркером MS2000 схрон отступников в гроте",
+      "6a764077161e4b45b101566e name": "Честный отзыв",
+      "6a7640eeb85e5647f3dac115": "Осмотреть перекрёсток в деревне",
+      "6a76410f25ea8c8932a05eed": "Осмотреть блокпост ООН на главной дороге",
+      "6a764120b9eb5ecab9aec9de": "Осмотреть парковку у здания № 2 очистных сооружений",
+      "6a859783f08a23e0f6b74c8d": "Дать мехводу БТР обратную связь",
       "6a763f75f576e81b8e6b8f67": "Установить первую Wi-Fi камеру у перрона контрабандистов на Маяке",
       "6a763f7f1ededcaf200ca692": "Установить вторую Wi-Fi камеру у перрона контрабандистов на Маяке",
       "6a763f8ad239ab959b01b406": "Установить третью Wi-Fi камеру у перехода в Лес на Маяке",
@@ -69,6 +134,14 @@
       "honest-review-water-treatment": "Осмотреть парковку у здания № 2 очистных сооружений"
     },
     "ko": {
+      "6a7644d7cd5859d2bae67b94": "등대의 버려진 섬 마을에서 첫 번째 로그 은닉처를 찾아 MS2000 마커 설치하기",
+      "6a7644e7e4bd2d87892d3cfb": "등대의 버려진 섬 마을에서 두 번째 로그 은닉처를 찾아 MS2000 마커 설치하기",
+      "6a7644f49281c8eb4d773659": "등대 동굴의 로그 은닉처에 MS2000 마커 설치하기",
+      "6a764077161e4b45b101566e name": "솔직한 리뷰",
+      "6a7640eeb85e5647f3dac115": "마을 교차로 정찰",
+      "6a76410f25ea8c8932a05eed": "주요 도로의 UN 검문소 정찰",
+      "6a764120b9eb5ecab9aec9de": "정수장 2번 건물 주차장 정찰",
+      "6a859783f08a23e0f6b74c8d": "BTR 조종수에게 피드백 해주기",
       "6a763f75f576e81b8e6b8f67": "등대의 밀수꾼 열차 승강장에 첫 번째 Wi-Fi 카메라 설치하기",
       "6a763f7f1ededcaf200ca692": "등대의 밀수꾼 열차 승강장에 두 번째 Wi-Fi 카메라 설치하기",
       "6a763f8ad239ab959b01b406": "등대의 삼림 이동 지점에 세 번째 Wi-Fi 카메라 설치하기",
@@ -77,6 +150,14 @@
       "honest-review-water-treatment": "정수장 2번 건물 주차장 정찰"
     },
     "zh": {
+      "6a7644d7cd5859d2bae67b94": "在灯塔废弃岛村找到并用 MS2000 标记第一处 Rogue 藏匿点",
+      "6a7644e7e4bd2d87892d3cfb": "在灯塔废弃岛村找到并用 MS2000 标记第二处 Rogue 藏匿点",
+      "6a7644f49281c8eb4d773659": "在灯塔洞穴找到并用 MS2000 标记 Rogue 藏匿点",
+      "6a764077161e4b45b101566e name": "真实评价",
+      "6a7640eeb85e5647f3dac115": "侦察村庄路口",
+      "6a76410f25ea8c8932a05eed": "侦察主路上的联合国检查站",
+      "6a764120b9eb5ecab9aec9de": "侦察污水处理厂二号楼停车场",
+      "6a859783f08a23e0f6b74c8d": "和 BTR 司机交流你的看法",
       "6a763f75f576e81b8e6b8f67": "在灯塔走私者列车站台安装第一台 Wi-Fi 摄像机",
       "6a763f7f1ededcaf200ca692": "在灯塔走私者列车站台安装第二台 Wi-Fi 摄像机",
       "6a763f8ad239ab959b01b406": "在灯塔前往森林的转移点安装第三台 Wi-Fi 摄像机",

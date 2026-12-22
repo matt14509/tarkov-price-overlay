@@ -72,7 +72,6 @@ const ADMIN_FIRST_AFTER_GM_MIN = 2;
 // Hideout levels: {[stationId]: currentLevel}. Persisted across sessions.
 const HIDEOUT_LEVELS_KEY = "tarkov.hideoutLevels";
 // 카드에서 직접 '달성' 표시한 퀘스트 id — 서버(모드)별 (피드백 #49-②).
-const MANUAL_QUEST_DONE_KEY = "tarkov.manualQuestDone";
 // 이미 안내한 프레스티지 시각(모드별) — 같은 프레스티지로 두 번 묻지 않도록.
 // 11-27 이미 처리한 퀘스트 초기화(와이프·새 시즌) 감지 시각(모드별) — 엔진 reset_by_mode
 function computeLootTier(rubPerSlot, hasQuestOrHideout, hasKappa, rare) {
@@ -1172,14 +1171,7 @@ function App() {
             /* 저장 실패는 이번 실행에만 반영 */
         }
     };
-    const [manualQuestDone, setManualQuestDone] = viewState(() => {
-        try {
-            return JSON.parse(localStorage.getItem(MANUAL_QUEST_DONE_KEY) ?? "{}");
-        }
-        catch {
-            return {};
-        }
-    });
+    const [manualQuestDone, setManualQuestDone] = viewState(() => rustUi().load_manual_done());
     const [hideoutStations, setHideoutStations] = viewState([]);
     // Ammo matrix data is fetched once per language on mount/lang-change.
     // Null while loading; {calibers: {}} after a failed fetch (we still treat

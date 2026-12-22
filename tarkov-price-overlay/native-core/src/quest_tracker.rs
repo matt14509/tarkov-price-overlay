@@ -20,6 +20,14 @@ const RESTART_SLACK: i64 = 300;
 const RESTART_MIN: usize = 3;
 const HONEST_REVIEW_ID: &str = "6a764077161e4b45b101566e";
 const LEGACY_HONEST_REVIEW_ID: &str = "honest-review";
+const TEMP_HONEST_REVIEW_ID: &str = "ffffffff0000000000000416";
+
+pub fn canonical_quest_id(id: &str) -> &str {
+    match id {
+        LEGACY_HONEST_REVIEW_ID | TEMP_HONEST_REVIEW_ID => HONEST_REVIEW_ID,
+        _ => id,
+    }
+}
 
 static MODE_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)Session mode:\s*([^\s|]+)").unwrap());
 static MODE_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?:\.\d+)?\|[^\r\n]*?Session mode:\s*([^\s|]+)").unwrap());
@@ -234,9 +242,11 @@ impl Tracker {
         let mut saved = Saved::load(&path);
         let mut dirty = false;
         for statuses in saved.status_by_mode.values_mut() {
-            if let Some(imported) = statuses.remove(LEGACY_HONEST_REVIEW_ID) {
-                statuses.entry(HONEST_REVIEW_ID.to_owned()).or_insert(imported);
-                dirty = true;
+            for alias in [LEGACY_HONEST_REVIEW_ID, TEMP_HONEST_REVIEW_ID] {
+                if let Some(imported) = statuses.remove(alias) {
+                    statuses.entry(HONEST_REVIEW_ID.to_owned()).or_insert(imported);
+                    dirty = true;
+                }
             }
         }
         Self {
@@ -286,7 +296,7 @@ impl Tracker {
         let mut updated = current.clone();
         for id in ids {
             // A dated event from the log always takes precedence over an imported status.
-            updated.entry(id).or_insert_with(|| Entry { status: "started".to_owned(), ts: 0 });
+            updated.entry(canonical_quest_id(&id).to_owned()).or_insert_with(|| Entry { status: "started".to_owned(), ts: 0 });
         }
         let added = updated.len() - current.len();
         if added > 0 {
@@ -303,7 +313,7 @@ impl Tracker {
         if !self.enabled() {
             return None;
         }
-        self.saved.status_by_mode.get(&mode)?.get(id).map(|entry| entry.status.as_str())
+        self.saved.status_by_mode.get(&mode)?.get(canonical_quest_id(id)).map(|entry| entry.status.as_str())
     }
 
     pub fn status(&mut self) -> Value {
@@ -628,16 +638,21 @@ mod tests {
                 "pvp": { (LEGACY_HONEST_REVIEW_ID): {"status": "started", "ts": 0} },
                 "pve": {
                     (LEGACY_HONEST_REVIEW_ID): {"status": "started", "ts": 0},
+                    (TEMP_HONEST_REVIEW_ID): {"status": "started", "ts": 0},
                     (HONEST_REVIEW_ID): {"status": "completed", "ts": now}
-                }
+                },
+                "season": { (TEMP_HONEST_REVIEW_ID): {"status": "started", "ts": 0} }
             }
         })).unwrap();
 
         let mut tracker = Tracker::new(directory.path());
         assert_eq!(tracker.quest_status(Mode::Pvp, HONEST_REVIEW_ID), Some("started"));
         assert_eq!(tracker.quest_status(Mode::Pve, HONEST_REVIEW_ID), Some("completed"));
+        assert_eq!(tracker.quest_status(Mode::Season, HONEST_REVIEW_ID), Some("started"));
+        assert_eq!(tracker.import_started(Mode::Pve, [TEMP_HONEST_REVIEW_ID.to_owned()]).unwrap(), 0);
         tracker.scan().unwrap();
         assert!(game_paths::read_json(&state).unwrap()["status_by_mode"]["pvp"][LEGACY_HONEST_REVIEW_ID].is_null());
+        assert!(game_paths::read_json(&state).unwrap()["status_by_mode"]["season"][TEMP_HONEST_REVIEW_ID].is_null());
 
         fs::write(folder.join("push-notifications_000.log"), event(HONEST_REVIEW_ID, 12, now)).unwrap();
         tracker.scan().unwrap();
