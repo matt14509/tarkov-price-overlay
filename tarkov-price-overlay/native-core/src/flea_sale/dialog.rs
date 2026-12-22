@@ -57,11 +57,11 @@ pub(super) fn submit_label(ocr: &mut OcrEngine, crop: &RgbImage) -> Result<bool,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{MINIMUM_LINK, MINIMUM_WIDE, QUANTITY, RUB_INPUT};
+    use crate::{QUANTITY, RUB_INPUT};
 
     #[test]
     fn uses_the_fixed_offer_controls_at_the_game_resolution() {
-        for (area, point) in [(MINIMUM_LINK, (1544, 302)), (RUB_INPUT, (1198, 735)), (SUBMIT, (1255, 1358))] {
+        for (area, point) in [(RUB_INPUT, (1198, 735)), (SUBMIT, (1255, 1358))] {
             assert_eq!(center(area.at(2560, 1440)), point);
             for width in [1280, 1600, 1920, 3840] {
                 let (x, y) = center(area.at(width, width * 9 / 16));
@@ -106,10 +106,10 @@ mod tests {
         let before = RgbImage::new(1280, 720);
         let mut after = before.clone();
         after.put_pixel(0, 0, image::Rgb([255, 0, 0]));
-        assert!(same_fields(&before, &after, &[MINIMUM_WIDE, QUANTITY]));
+        assert!(same_fields(&before, &after, &[QUANTITY, QUANTITY]));
         let (x, y, w, _) = QUANTITY.at(before.width(), before.height());
         after.put_pixel(x + w - 1, y, image::Rgb([0, 255, 0]));
-        assert!(!same_fields(&before, &after, &[MINIMUM_WIDE, QUANTITY]));
+        assert!(!same_fields(&before, &after, &[QUANTITY, QUANTITY]));
         assert!(!same_fields(&before, &after, &[Area(2560, 0, 8, 8)]));
     }
 }

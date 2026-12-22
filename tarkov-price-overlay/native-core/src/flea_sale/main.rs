@@ -2,6 +2,7 @@
 mod windows;
 mod context;
 mod dialog;
+mod market;
 mod price_field;
 
 use std::path::{Path, PathBuf};
@@ -37,10 +38,6 @@ const QUANTITY_WIDE: Area = Area(1470, 560, 111, 48);
 const UNIT_LABEL: Area = Area(921, 678, 165, 23);
 const PRICE_FOR_ALL: Area = Area(932, 1088, 18, 18);
 const SELECTION_FIELDS: [Area; 5] = [ITEM, QUANTITY, QUANTITY_WIDE, UNIT_LABEL, PRICE_FOR_ALL];
-const MINIMUM: Area = Area(1418, 288, 159, 27);
-const MINIMUM_PADDED: Area = Area(1395, 288, 182, 27);
-const MINIMUM_WIDE: Area = Area(1340, 288, 237, 27);
-const MINIMUM_LINK: Area = Area(1538, 294, 12, 16);
 const RUB_INPUT: Area = Area(942, 714, 512, 43);
 const PRICE_TEXT: Area = Area(945, 720, 506, 32);
 const RUB_ICON: Area = Area(1456, 716, 39, 37);
@@ -72,21 +69,6 @@ fn digits(text: &str) -> Option<u32> {
         return None;
     }
     parts.concat().parse().ok()
-}
-
-fn minimum_rubles(text: &str) -> Option<u32> {
-    let text = text.trim();
-    let currency = text.chars().last()?;
-    if !ruble_symbol(currency.encode_utf8(&mut [0; 4])) {
-        return None;
-    }
-    let value = text[..text.len() - currency.len_utf8()].trim();
-    let prefix_end = value.find(|c: char| c.is_ascii_digit())?;
-    if !matches!(normalized(value[..prefix_end].trim_end_matches([' ', '.'])).as_str(), "мин" | "min") {
-        return None;
-    }
-    let amount = digits(&value[prefix_end..])?;
-    (amount > 0).then_some(amount)
 }
 
 fn price_for(minimum: u32) -> Result<u32, String> {
@@ -176,21 +158,6 @@ fn read_selected_item(ocr: &mut OcrEngine, image: &RgbImage) -> Result<SelectedI
     Ok(SelectedItem { name, quantity })
 }
 
-fn read_minimum(ocr: &mut OcrEngine, image: &RgbImage) -> Result<Option<u32>, String> {
-    for area in [MINIMUM, MINIMUM_PADDED, MINIMUM_WIDE] {
-        if let Some(minimum) = minimum_rubles(&short_line(ocr, image, area)?) {
-            return Ok(Some(minimum));
-        }
-    }
-    Ok(None)
-}
-
-fn read_offer(ocr: &mut OcrEngine, image: &RgbImage) -> Result<Offer, String> {
-    let item = read_selected_item(ocr, image)?;
-    let minimum = read_minimum(ocr, image)?.ok_or("Не удалось распознать строку «МИН.» с ценой в рублях.")?;
-    Ok(Offer { item, minimum })
-}
-
 fn read_requirements(ocr: &mut OcrEngine, image: &RgbImage) -> Result<(), String> {
     let mut rubles = false;
     for (area, threshold) in [(RUB_ICON_TIGHT, 0.58), (RUB_GLYPH, 0.62), (RUB_ICON, 0.58)] {
@@ -251,6 +218,20 @@ fn run() -> Result<(), String> {
         println!("{item} · пункт выставления лота ({x}, {y}) · область {width}×{height} · {} мс", started.elapsed().as_millis());
         return Ok(());
     }
+    if mode.as_deref().is_some_and(|arg| arg == "--inspect-market") {
+        let file = arguments.next().ok_or("Укажите снимок таблицы барахолки.")?;
+        let item = arguments.next().ok_or("Укажите полное имя предмета.")?;
+        let frame = image::open(file).map_err(|error| error.to_string())?.into_rgb8();
+        if !supported_dimensions(frame.width(), frame.height()) {
+            return Err(FRAME_SIZE_ERROR.into());
+        }
+        let mut ocr = OcrEngine::open(&assets()?)?;
+        let condition = arguments.next().map(|value| market::parse_condition(&value.to_string_lossy()).ok_or("Нужна прочность в формате 50/100.")).transpose()?;
+        let price = market::live_minimum_with_condition(&mut ocr, &frame, &item.to_string_lossy(), condition)?
+            .ok_or("Действующее предложение в рублях не подтверждено.")?;
+        println!("Действующее предложение {price} ₽ · цена выставления {} ₽", price_for(price)?);
+        return Ok(());
+    }
     if mode.as_deref().is_some_and(|arg| arg == "--inspect") {
         let file = arguments.next().ok_or("Укажите PNG с открытым окном выставления лота.")?;
         let image = image::open(file).map_err(|error| error.to_string())?.into_rgb8();
@@ -261,12 +242,13 @@ fn run() -> Result<(), String> {
             return Err(dialog::NOT_FOUND.into());
         }
         let mut ocr = OcrEngine::open(&assets()?)?;
-        let offer = read_offer(&mut ocr, &image)?;
+        let item = read_selected_item(&mut ocr, &image)?;
         read_requirements(&mut ocr, &image)?;
         if !dialog::submit_visible(&mut ocr, &image)? {
             return Err("Кнопка «Разместить лот» не распознана.".into());
         }
-        println!("Минимум {} ₽ · {}", offer.minimum, offer.item.summary(price_for(offer.minimum)?));
+        let condition = market::selected_condition(&mut ocr, &image, item.quantity)?;
+        println!("Выбран предмет {} · количество {} · прочность {condition:?}. Для цены используйте --inspect-market.", item.name, item.quantity);
         return Ok(());
     }
     let quote = mode.as_deref().is_some_and(|arg| arg == "--quote");
@@ -281,28 +263,36 @@ fn run() -> Result<(), String> {
     Err("Автовыставление доступно в Windows.".into())
 }
 
+pub(crate) fn append_log(message: &str) {
+    let Some(base) = std::env::var_os("LOCALAPPDATA") else {
+        return;
+    };
+    let dir = PathBuf::from(base).join("TarkovPriceOverlay");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = dir.join("flea-sale.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        use std::io::Write;
+        let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+        let _ = writeln!(file, "[{stamp}] {message}");
+    }
+}
+
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("{error}");
-        std::process::exit(1);
+    match run() {
+        Ok(()) => append_log("OK"),
+        Err(error) => {
+            append_log(&format!("ERR: {error}"));
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn accepts_only_a_positive_ruble_minimum_with_valid_digit_groups() {
-        assert_eq!(minimum_rubles("МИН. 29 000 ₽"), Some(29_000));
-        assert_eq!(minimum_rubles("МИН.29000Р"), Some(29_000));
-        assert_eq!(minimum_rubles("MIN. 1 ₽"), Some(1));
-        for invalid in ["СРЕДН. 29000 ₽", "МИН. 29 000 $", "МИН. 29 000 €", "МИН. 29 00 ₽", "МИН. 0 ₽", "МИН. 29000", "МИН. 2g000 ₽"] {
-            assert_eq!(minimum_rubles(invalid), None, "{invalid}");
-        }
-        assert_eq!(digits("29 000"), Some(29_000));
-        assert_eq!(digits("Введите сумму"), None);
-    }
 
     #[test]
     fn reads_only_explicit_positive_item_counts() {
