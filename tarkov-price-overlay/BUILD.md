@@ -9,6 +9,18 @@ Windows 포터블 ZIP을 만드는 절차.
 
 ## Windows build
 
+Run the local build script from the repository root:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+Close the overlay before running the script. It finds an existing Rust toolchain or installs Rust locally under the ignored `tarkov-price-overlay/build/rust-tools` directory if needed. Visual Studio C++ Build Tools must be installed.
+
+Use `-Pull` to fast-forward the current branch before building, `-SkipBundle` to skip the ZIP, or `-CheckOnly` to check the running processes and Rust tools without building or pulling.
+
+The underlying build script can also be run from the application directory:
+
 ```powershell
 pwsh -File scripts/build.ps1
 ```
