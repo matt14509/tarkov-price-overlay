@@ -92,6 +92,28 @@ fn mid_y(region: &TextRegion) -> u32 {
     (region.bounds[0][1] + region.bounds[2][1]) / 2
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuAction {
+    CreateLot,
+    SearchItem,
+}
+
+impl MenuAction {
+    fn matches(self, text: &str) -> bool {
+        match self {
+            Self::CreateLot => is_offer_command(text),
+            Self::SearchItem => menu_text(text).trim_end_matches(['.', '…']) == "поискпопредмету",
+        }
+    }
+
+    pub fn missing(self) -> &'static str {
+        match self {
+            Self::CreateLot => MENU_MISSING,
+            Self::SearchItem => "В контекстном меню не найден пункт «Поиск по предмету».",
+        }
+    }
+}
+
 fn is_offer_command(text: &str) -> bool {
     let text = menu_text(text);
     let Some(suffix) = text.strip_prefix("создатьлот") else {
@@ -102,12 +124,12 @@ fn is_offer_command(text: &str) -> bool {
     })
 }
 
-fn command_boxes(regions: &[TextRegion]) -> Vec<(u32, u32, u32, u32)> {
+fn command_boxes(regions: &[TextRegion], action: MenuAction) -> Vec<(u32, u32, u32, u32)> {
     let mut matches = Vec::new();
     for region in regions.iter().filter(|region| region.confidence >= 0.8) {
         let [left, top] = region.bounds[0];
         let [right, bottom] = region.bounds[2];
-        if is_offer_command(&region.text) {
+        if action.matches(&region.text) {
             matches.push((left, top, right, bottom));
             continue;
         }
@@ -130,9 +152,10 @@ fn command_boxes(regions: &[TextRegion]) -> Vec<(u32, u32, u32, u32)> {
             edge = other.bounds[2][0];
             lowest = lowest.max(other.bounds[2][1]);
             highest = highest.min(other.bounds[0][1]);
-        }
-        if is_offer_command(&text) {
-            matches.push((left, highest, edge, lowest));
+            if action.matches(&text) {
+                matches.push((left, highest, edge, lowest));
+                break;
+            }
         }
     }
     matches
@@ -142,7 +165,7 @@ pub fn offer_command(ocr: &mut OcrEngine, before: &RgbImage, opened: &RgbImage, 
     for bounds in menu_regions(opened.dimensions(), point) {
         let before = crop(before, bounds);
         let opened = crop(opened, bounds);
-        if let Some(point) = read_menu(ocr, &before, &opened, bounds)? {
+        if let Some(point) = read_menu(ocr, &before, &opened, bounds, MenuAction::CreateLot)? {
             return Ok((point, bounds));
         }
     }
@@ -158,12 +181,12 @@ fn visibly_changed(before: &RgbImage, opened: &RgbImage) -> bool {
         .filter(|(old, new)| pixel_changed(old, new)).take(12).count() == 12
 }
 
-pub fn read_menu(ocr: &mut OcrEngine, before: &RgbImage, opened: &RgbImage, (left, top, _, _): Crop) -> Result<Option<(u32, u32)>, String> {
+pub fn read_menu(ocr: &mut OcrEngine, before: &RgbImage, opened: &RgbImage, (left, top, _, _): Crop, action: MenuAction) -> Result<Option<(u32, u32)>, String> {
     if !visibly_changed(before, opened) {
         return Ok(None);
     }
     let regions = ocr.read(opened, 1.5)?;
-    let mut matches: Vec<_> = command_boxes(&regions).into_iter().filter_map(|(x1, y1, x2, y2)| {
+    let mut matches: Vec<_> = command_boxes(&regions, action).into_iter().filter_map(|(x1, y1, x2, y2)| {
         let changed = (y1..y2).flat_map(|y| (x1..x2).map(move |x| (x, y))).filter(|&(x, y)| {
             pixel_changed(before.get_pixel(x, y), opened.get_pixel(x, y))
         }).count() as u32;
@@ -213,8 +236,16 @@ mod tests {
             region("лот 0/4", 105, 28, 110),
             region("Добавить в избранное", 10, 54, 220),
             region("Не размещать лот", 10, 80, 190),
+            region("Поиск по", 10, 108, 90),
+            region("предмету", 108, 108, 100),
+            region("Связанный поиск", 10, 136, 180),
+            region("Поиск необходимых предметов", 10, 164, 240),
         ];
-        assert_eq!(command_boxes(&regions), vec![(10, 28, 215, 46)]);
+        assert_eq!(command_boxes(&regions, MenuAction::CreateLot), vec![(10, 28, 215, 46)]);
+        assert_eq!(command_boxes(&regions, MenuAction::SearchItem), vec![(10, 108, 208, 126)]);
+        assert!(MenuAction::SearchItem.matches("Поиск по предмету"));
+        assert!(!MenuAction::SearchItem.matches("Связанный поиск"));
+        assert!(!MenuAction::SearchItem.matches("Поиск необходимых предметов"));
         assert!(is_offer_command("СОЗДАТЬ ЛОТ 0/4"));
         assert!(!is_offer_command("СОЗДАТЬ ЛОТ 4/4"));
         assert!(!is_offer_command("СОЗДАТЬ ЛОТ"));

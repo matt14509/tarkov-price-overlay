@@ -400,6 +400,8 @@ const HOTKEY_KEY = "tarkov.hotkey";
 const TOGGLE_HOTKEY_KEY = "tarkov.toggleHotkey";
 const FLEA_HOTKEY_KEY = "tarkov.fleaHotkey";
 const DEFAULT_FLEA_HOTKEY = "Alt+Shift";
+const FLEA_PRICE_GAP_KEY = "tarkov.fleaPriceGap";
+const DEFAULT_FLEA_PRICE_GAP = 20;
 // "조회 키를 게임에도 전달": RegisterHotKey 대신 키 상태만 엿들어 게임 스크린샷 키와 같은 키를 쓸 수 있게
 const HOTKEY_PASSTHROUGH_KEY = "tarkov.hotkeyPassthrough";
 const SOUND_KEY = "tarkov.soundOn";
@@ -921,6 +923,11 @@ function App() {
     const [toggleHotkey, setToggleHotkey] = viewState(loadToggleHotkey);
     const [fleaHotkey, setFleaHotkey] = viewState(() => localStorage.getItem(FLEA_HOTKEY_KEY) || DEFAULT_FLEA_HOTKEY);
     const [fleaHotkeyFailed, setFleaHotkeyFailed] = viewState(false);
+    const [fleaPriceGap, setFleaPriceGap] = viewState(() => {
+        const stored = localStorage.getItem(FLEA_PRICE_GAP_KEY);
+        const value = stored === null || stored.trim() === "" ? DEFAULT_FLEA_PRICE_GAP : Number(stored);
+        return Number.isInteger(value) && value >= 0 && value <= 100 ? value : DEFAULT_FLEA_PRICE_GAP;
+    });
     const [soundOn, setSoundOn] = viewState(loadSoundOn);
     const [recordingTarget, setRecordingTarget] = viewState(null);
     const recordingHotkey = recordingTarget !== null;
@@ -1300,6 +1307,40 @@ function App() {
     // ── 파티 방(친구 위치 공유, 11-05) — 스크린샷을 찍을 때마다 내 위치를 방으로(party.js, ops/party-worker) ──
     const sendShotRef = viewRef(() => { });
     const party = useParty({ onCount: (k) => dailyAdd(k), onHello: () => sendShotRef.current(true) });
+    const [myPartyQuests, setMyPartyQuests] = viewState(null);
+    const [partyRecommendations, setPartyRecommendations] = viewState([]);
+    const sharedQuestMode = radarData?.quest_mode ?? region.gameMode;
+    viewEffect(() => {
+        if (!party.code || party.status !== "on") {
+            setMyPartyQuests(null);
+            party.setMyQuests(null);
+            return;
+        }
+        let active = true;
+        const refresh = () => rustUi().system_json(ENGINE_API, "party_mine", { game_mode: sharedQuestMode }).then((list) => {
+            if (active && Array.isArray(list?.s)) {
+                setMyPartyQuests((old) => JSON.stringify(old) === JSON.stringify(list) ? old : list);
+                party.setMyQuests(list);
+            }
+        }).catch(() => {});
+        void refresh();
+        const timer = setInterval(refresh, 15000);
+        return () => { active = false; clearInterval(timer); };
+    }, [party.code, party.status, sharedQuestMode, radarData?.active_quests]);
+    const friendQuestsSignature = JSON.stringify(party.friendQuests ?? {});
+    viewEffect(() => {
+        let active = true;
+        const members = Object.entries(party.friendQuests ?? {}).filter(([, list]) => list.m === myPartyQuests?.m).map(([mid, list]) => ({ mid, s: list.s }));
+        if (!party.code || party.status !== "on" || !myPartyQuests || !members.length) {
+            setPartyRecommendations([]);
+            return;
+        }
+        rustUi().system_json(ENGINE_API, "party_recommend", { game_mode: sharedQuestMode, lang: dataLang(region.lang), members }).then((data) => {
+            if (active) setPartyRecommendations(data?.maps ?? []);
+        }).catch(() => { if (active) setPartyRecommendations([]); });
+        return () => { active = false; };
+    }, [party.code, party.status, sharedQuestMode, myPartyQuests, friendQuestsSignature, region.lang]);
+
     const partyRef = viewRef(party);
     partyRef.current = party;
     const partySentRef = viewRef(null); // 이미 보낸 스크린샷 id(같은 위치 두 번 안 보냄)
@@ -1339,6 +1380,57 @@ function App() {
             dead = true;
         };
     }, [status, result?.item_id, radarEnabled]);
+    const [keySpawns, setKeySpawns] = viewState(null);
+    const [keySpawnsOn, setKeySpawnsOn] = viewState(() => localStorage.getItem("tarkov.keySpawns.on") !== "false");
+    const [keyPins, setKeyPins] = viewState(() => {
+        try {
+            const saved = JSON.parse(localStorage.getItem("tarkov.keySpawns.pinned") || "[]");
+            return Array.isArray(saved) ? saved.filter((pin) => typeof pin?.id === "string" && typeof pin.name === "string").slice(0, 8) : [];
+        } catch { return []; }
+    });
+    const [pinnedSpawns, setPinnedSpawns] = viewState([]);
+    const keyMapId = radarData?.map?.id ?? null;
+    const saveKeyPins = (pins) => {
+        setKeyPins(pins);
+        localStorage.setItem("tarkov.keySpawns.pinned", JSON.stringify(pins));
+    };
+    const keySpawnsRequest = (id, map) => rustUi().system_json(ENGINE_API, "keyspawns", { item_id: id, map: map ?? "", lang: dataLang(region.lang), game_mode: region.gameMode });
+    viewEffect(() => {
+        const id = status === "success" ? result?.item_id : null;
+        let active = true;
+        setKeySpawns(null);
+        if (id && radarEnabled) keySpawnsRequest(id, keyMapId).then((data) => {
+            if (active && data?.item_id === id && (data.reason === null || data.reason === "no_coords")) setKeySpawns(data);
+        }).catch(() => {});
+        return () => { active = false; };
+    }, [status, result?.item_id, radarEnabled, keyMapId, region.lang, region.gameMode]);
+    viewEffect(() => {
+        let active = true;
+        setPinnedSpawns([]);
+        const colors = ["#4dd0e1", "#f06292", "#c5e1a5", "#ffb74d", "#b39ddb", "#fff176", "#ff8a65", "#90caf9"];
+        if (keyMapId && radarEnabled && keyPins.length) Promise.all(keyPins.map((pin, index) =>
+            keySpawnsRequest(pin.id, keyMapId).then((data) => data?.map?.id === keyMapId && data.spawns?.length ? {
+                ...pin, map: keyMapId, color: colors[index], short: data.short || pin.short || pin.name, spawns: data.spawns,
+            } : null).catch(() => null)
+        )).then((groups) => { if (active) setPinnedSpawns(groups.filter(Boolean)); });
+        return () => { active = false; };
+    }, [keyMapId, keyPins, radarEnabled, region.lang, region.gameMode]);
+    const keySpawnGroups = [
+        ...pinnedSpawns.filter((group) => keyPins.some((pin) => pin.id === group.id)),
+        ...(keySpawnsOn && keySpawns?.map && keySpawns.spawns?.length && !keyPins.some((pin) => pin.id === keySpawns.item_id) ? [{
+            id: keySpawns.item_id, name: result?.item_name || keySpawns.short, short: keySpawns.short || result?.short_name || result?.item_name,
+            color: "#4dd0e1", map: keySpawns.map.id, spawns: keySpawns.spawns,
+        }] : []),
+    ];
+    const showKeyMap = (map) => {
+        radarMapRef.current = map;
+        setKeySpawnsOn(true);
+        localStorage.setItem("tarkov.keySpawns.on", "true");
+        if (wideModeRef.current) void loadRadar();
+        else void openRadar(false, false);
+    };
+    const removeKeyPin = (id) => saveKeyPins(keyPins.filter((pin) => pin.id !== id));
+
     // 지도가 보는 스크린샷 폴더(사이드카가 기억; 자동 탐색 또는 사용자 지정)
     const [radarFolder, setRadarFolder] = viewState(null);
     const [radarFolderMsg, setRadarFolderMsg] = viewState("");
@@ -2904,7 +2996,7 @@ function App() {
     mapModeRef.current = mapMode;
     const companionQuests = viewMemo(() => companionOn && party.showQuests ? partyQuestsForMap(party.questShares, companionMap, mapMode) : undefined, [companionOn, party.showQuests, party.questShares, companionMap, mapMode]);
     const miniPayloadRef = viewRef(null);
-    miniPayloadRef.current = { data: radarData, lang: region.lang, showScav: radarShowScav, snap: miniSnap, fontSize: region.fontSize, opacity: region.opacity, bgOpacity: region.bgOpacity, partyQuests: companionQuests, peek: peek.hidden };
+    miniPayloadRef.current = { data: radarData, lang: region.lang, showScav: radarShowScav, snap: miniSnap, fontSize: region.fontSize, opacity: region.opacity, bgOpacity: region.bgOpacity, partyQuests: companionQuests, keySpawnGroups, peek: peek.hidden };
     const sendMini = () => {
         if (miniPayloadRef.current)
             emitTo(MINI_LABEL, "mini-data", miniPayloadRef.current).catch(() => { });
@@ -2988,7 +3080,7 @@ function App() {
     viewEffect(() => {
         if (companionOn)
             sendMini();
-    }, [companionOn, radarData, region.lang, radarShowScav, miniSnap, region.fontSize, region.opacity, region.bgOpacity, companionQuests, peek.hidden]);
+    }, [companionOn, radarData, region.lang, radarShowScav, miniSnap, region.fontSize, region.opacity, region.bgOpacity, companionQuests, JSON.stringify(keySpawnGroups), peek.hidden]);
     viewEffect(() => {
         if (!IS_MAIN_WINDOW)
             return;
@@ -4028,6 +4120,10 @@ function App() {
         });
         return () => { active = false; };
     }, [fleaHotkey]);
+    viewEffect(() => {
+        localStorage.setItem(FLEA_PRICE_GAP_KEY, String(fleaPriceGap));
+        invoke("set_flea_price_gap", { percent: fleaPriceGap }).catch((e) => log(`Frontend: flea price gap FAILED: ${e}`));
+    }, [fleaPriceGap]);
     viewEffect(() => {
         if (recordingTarget === null) {
             // Recording ended (success or Esc) — clear any stale conflict marker.
@@ -5628,6 +5724,13 @@ function App() {
                     element("label", { htmlFor: "flea-hotkey" }, t.fleaHotkey),
                     element("button", { id: "flea-hotkey", type: "button", className: "reset-btn hotkey-rec-btn", onClick: () => setRecordingTarget((target) => target === "flea" ? null : "flea"), title: t.fleaHotkeyHint }, recordingTarget === "flea" ? (hotkeyConflict ? t.hotkeyConflict : t.recordingHotkey) : fleaHotkey)),
                 element("div", { className: "settings-sub" }, fleaHotkeyFailed ? t.fleaHotkeyFailed : t.fleaHotkeyHint),
+                element("div", { className: "settings-row" },
+                    element("label", { htmlFor: "flea-price-gap" }, t.fleaPriceGap),
+                    element("input", { id: "flea-price-gap", type: "number", min: 0, max: 100, step: 1, value: fleaPriceGap, onChange: (e) => {
+                            const value = e.target.valueAsNumber;
+                            if (Number.isInteger(value)) setFleaPriceGap(Math.max(0, Math.min(100, value)));
+                        } })),
+                element("div", { className: "settings-sub" }, t.fleaPriceGapHint),
                 fleaSaleStatus && element("div", { className: "settings-sub" }, fleaSaleStatus),
                 element("div", { className: "settings-row", title: t.floorHotkeyHint },
                     element("label", { htmlFor: "floor-hotkey" }, t.floorHotkey),
@@ -5974,7 +6077,7 @@ function App() {
                         }
                     } });
             })(),
-            !showSettings && radarActive && (element(RadarPanel, { party: party, data: viewedRadar, loading: radarLoading, t: t, lang: region.lang, showScav: radarShowScav, onToggleScav: (v) => {
+            !showSettings && radarActive && (element(RadarPanel, { party: party, partyRecommendations, data: viewedRadar, loading: radarLoading, t: t, lang: region.lang, showScav: radarShowScav, onToggleScav: (v) => {
                     setRadarShowScav(v);
                     localStorage.setItem(RADAR_SCAV_KEY, String(v));
                 }, onPickMap: (id) => {
@@ -5989,7 +6092,7 @@ function App() {
                     }
                     catch { }
                     void loadRadar();
-                }, onClose: () => { setReferenceMap(null); setRadarActive(false); }, size: radarSize, mini: miniOn, onMini: pickRadarMini, miniSize: miniSize, onMiniSize: pickMiniSize, mapAlpha: mapAlpha, onMapAlpha: pickMapAlpha, textScale: mapTextScale, onTextScale: pickMapTextScale, dragRegion: !pinned, highlightKey: keyLocks ? result?.item_id ?? null : null, referencePoint: referencePoint, onReference: openMapReference, onSize: (px) => {
+                }, onClose: () => { setReferenceMap(null); setRadarActive(false); }, size: radarSize, mini: miniOn, onMini: pickRadarMini, miniSize: miniSize, onMiniSize: pickMiniSize, mapAlpha: mapAlpha, onMapAlpha: pickMapAlpha, textScale: mapTextScale, onTextScale: pickMapTextScale, dragRegion: !pinned, highlightKey: keyLocks ? result?.item_id ?? null : null, keySpawnGroups, keyPins, onUnpinKey: removeKeyPin, referencePoint: referencePoint, onReference: openMapReference, onSize: (px) => {
                     setRadarSize(px);
                     try {
                         localStorage.setItem(RADAR_SIZE_KEY, String(px));
@@ -6170,6 +6273,20 @@ function App() {
                         } }, t.scanMovedUndo),
                     " ",
                     element("button", { className: "link-btn", onClick: () => setScanMoved(null) }, t.dismiss))),
+                keySpawns && element("div", { className: "key-locks key-spawns" },
+                    element("span", null, keySpawns.reason === "no_coords" ? t.keySpawnsNone : t.keySpawnsTitle),
+                    keySpawns.reason !== "no_coords" && element(fragment, null,
+                        ...(keySpawns.map && keySpawns.spawns.length ? [element("button", { key: keySpawns.map.id, className: "link-btn", onClick: () => showKeyMap(keySpawns.map.id) }, `${keySpawns.map.name} · ${keySpawns.spawns.length}`)] : []),
+                        ...keySpawns.others.map((map) => element("button", { key: map.id, className: "link-btn", onClick: () => showKeyMap(map.id) }, `${map.name} · ${map.n}`)),
+                        element("button", { type: "button", className: "link-btn", onClick: () => {
+                                const pinned = keyPins.some((pin) => pin.id === keySpawns.item_id);
+                                if (pinned) removeKeyPin(keySpawns.item_id);
+                                else saveKeyPins([...keyPins, { id: keySpawns.item_id, name: result?.item_name || keySpawns.short, short: keySpawns.short }].slice(-8));
+                            } }, keyPins.some((pin) => pin.id === keySpawns.item_id) ? t.keySpawnUnpin : t.keySpawnPin),
+                        element("label", { className: "radar-chk" }, element("input", { type: "checkbox", checked: keySpawnsOn, onChange: (e) => {
+                                setKeySpawnsOn(e.target.checked);
+                                localStorage.setItem("tarkov.keySpawns.on", String(e.target.checked));
+                            } }), t.keySpawnShow))),
                 keyLocks && keyLocks.map && (element("div", { className: "key-locks" },
                     element("span", null,
                         element(Icon, { name: "map" }),
@@ -6733,7 +6850,7 @@ function App() {
                 ["--card-bg-alpha"]: String(region.bgOpacity / 100),
                 ["--side-h"]: sideH ? `${sideH}px` : undefined,
             } },
-            element(RadarPanel, { party: party, data: viewedRadar, loading: radarLoading, mapAlpha: mapAlpha, onMapAlpha: pickMapAlpha, textScale: mapTextScale, onTextScale: pickMapTextScale, t: t, lang: region.lang, showScav: radarShowScav, onToggleScav: (v) => {
+            element(RadarPanel, { party: party, partyRecommendations, data: viewedRadar, loading: radarLoading, mapAlpha: mapAlpha, onMapAlpha: pickMapAlpha, textScale: mapTextScale, onTextScale: pickMapTextScale, t: t, lang: region.lang, showScav: radarShowScav, onToggleScav: (v) => {
                     setRadarShowScav(v);
                     localStorage.setItem(RADAR_SCAV_KEY, String(v));
                 }, onPickMap: (id) => {
@@ -6748,6 +6865,6 @@ function App() {
                     }
                     catch { }
                     void loadRadar();
-                }, onClose: toggleWide, size: paneSize, highlightKey: keyLocks ? result?.item_id ?? null : null, referencePoint: referencePoint, onReference: openMapReference, onSize: () => { }, fill: true, autoShot: autoShot, onToggleAutoShot: toggleAutoShot })))));
+                }, onClose: toggleWide, size: paneSize, highlightKey: keyLocks ? result?.item_id ?? null : null, keySpawnGroups, keyPins, onUnpinKey: removeKeyPin, referencePoint: referencePoint, onReference: openMapReference, onSize: () => { }, fill: true, autoShot: autoShot, onToggleAutoShot: toggleAutoShot })))));
 }
 export default App;

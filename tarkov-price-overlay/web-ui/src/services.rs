@@ -226,6 +226,13 @@ pub async fn system_json(
             ),
             None,
         ),
+        "keyspawns" => {
+            let mut path = format!("/radar/keyspawns?item_id={}&lang={}&game_mode={}", encode(string("item_id")), encode(string("lang")), encode(string("game_mode")));
+            if !string("map").is_empty() { path.push_str(&format!("&map={}", encode(string("map")))); }
+            (path, None)
+        },
+        "party_mine" => (format!("/radar/partyquests/mine?game_mode={}", encode(string("game_mode"))), None),
+        "party_recommend" => ("/radar/partyquests".into(), Some(args.clone())),
         "hideout_stations" => (
             format!("/hideout/stations?lang={}", encode(string("lang"))),
             None,

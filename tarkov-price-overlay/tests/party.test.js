@@ -40,6 +40,14 @@ test("the Rust party client preserves room, members, aliases and position sharin
         assert.equal(ws.sent[0].t, "pos");
         assert.equal(ws.sent[0].x, 12.34);
         assert.deepEqual(counts, ["pj", "pr", "ps"]);
+        const questId = "0123456789abcdef01234567";
+        session.set_share_quests(true);
+        session.set_my_quests({ m: "regular", s: [questId, questId, "invalid"] });
+        assert.deepEqual(ws.sent.find((frame) => frame.t === "q"), { t: "q", m: "regular", s: [questId] });
+        ws.receive({ t: "q", mid: "friend", m: "regular", s: [questId] });
+        assert.deepEqual(snapshot.friendQuests.friend, { m: "regular", s: [questId] });
+        ws.receive({ t: "leave", mid: "friend" });
+        assert.deepEqual(snapshot.friendQuests, {});
         session.set_share(false);
         assert.equal(session.send_pos("customs", 1, 2, 0, 1000), false);
         session.set_remote_off(true);
@@ -51,6 +59,6 @@ test("the Rust party client preserves room, members, aliases and position sharin
     } finally {
         session?.free();
         window.WebSocket = originalSocket;
-        for (const key of ["name", "share", "mid", "joinedAt", "code", "alias"]) localStorage.removeItem(`tarkov.party.${key}`);
+        for (const key of ["name", "share", "shareQ", "mid", "joinedAt", "code", "alias"]) localStorage.removeItem(`tarkov.party.${key}`);
     }
 });

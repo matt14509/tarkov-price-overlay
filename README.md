@@ -1,7 +1,7 @@
-# Tarkov Price Overlay (Custom Fork based on v1.3.8)
+# Tarkov Price Overlay 1.4.2 (Custom Rust Fork)
 
 > **Modified Fork Notice (MIT License):**  
-> This repository is an unofficial, modified fork of [pado8/tarkov-price-overlay](https://github.com/pado8/tarkov-price-overlay) (`v1.3.8`).  
+> This repository is an unofficial, modified fork of [pado8/tarkov-price-overlay](https://github.com/pado8/tarkov-price-overlay) (originally `v1.3.8`, with `v1.4.2` features ported to Rust).
 > It adds extended radar loot filters, valuable loose-loot spawns, item loot-source search, player-level flea check, quest-focus arrows, card readability tweaks, auto-screenshot trigger, and Russian `"НЕТ МЕСТА (...)"` tooltip OCR support.  
 > Full changelog (RU): see [`CHANGES.txt`](./CHANGES.txt).
 

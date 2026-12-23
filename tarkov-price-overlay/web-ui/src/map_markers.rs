@@ -48,6 +48,16 @@ struct PartyQuest {
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
+struct KeySpawn {
+    x: f64,
+    y: f64,
+    color: String,
+    label: String,
+    other: bool,
+    target: Pick,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
 struct ReferenceMarker {
     x: f64,
     y: f64,
@@ -83,6 +93,8 @@ pub struct Markers {
     quests: Vec<Quest>,
     #[serde(default, rename = "partyQuests")]
     party_quests: Vec<PartyQuest>,
+    #[serde(default, rename = "keySpawns")]
+    key_spawns: Vec<KeySpawn>,
     friends: Vec<Friend>,
     player: Option<Player>,
     reference: Option<ReferenceMarker>,
@@ -129,6 +141,14 @@ pub fn MapMarkers(props: &Props<Markers>) -> Html {
                     <circle r="8" fill="transparent" />
                     <path d="M-4.5-6 H1 L4.5-2.5 V6 H-4.5 Z" class="radar-document-sheet" />
                     <path d="M1-6 V-2.5 H4.5 M-2 0 H2 M-2 2.5 H2" class="radar-document-lines" />
+                </g>
+            })}
+            {for props.data.key_spawns.iter().enumerate().map(|(index, spawn)| html! {
+                <g key={format!("key-spawn-{index}")} class="radar-key-spawn" transform={format!("translate({} {})", spawn.x, spawn.y)} opacity={if spawn.other { "0.35" } else { "1" }} onclick={pick(&spawn.target)}>
+                    <title>{ &spawn.target.name }</title>
+                    <circle r="8" fill="#152b32" stroke={spawn.color.clone()} stroke-width="2" />
+                    <path d="M-3-2a2.5 2.5 0 1 0 4 2l5 5m-1-2 2-2" stroke={spawn.color.clone()} fill="none" stroke-width="1.5" stroke-linecap="round" />
+                    <text y="-10" text-anchor="middle" font-size="10" fill={spawn.color.clone()} stroke="#111" stroke-width="2" paint-order="stroke">{ &spawn.label }</text>
                 </g>
             })}
             {for props.data.quests.iter().enumerate().map(|(index, quest)| html! {

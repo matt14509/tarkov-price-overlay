@@ -19,7 +19,7 @@ export function defaultPartyName() {
     return rustUi().party_default_name();
 }
 
-const initial = { code: null, name: "", share: true, status: "off", pauseWhy: null, me: null, friends: [] };
+const initial = { code: null, name: "", share: true, status: "off", pauseWhy: null, me: null, friends: [], shareQuests: true, friendQuests: {} };
 
 // Rust owns the connection, heartbeat, retries, identity, aliases and position
 // updates. This view subscribes to snapshots and manages the local quest display.
@@ -66,6 +66,8 @@ export function useParty({ onCount, onHello } = {}) {
     const applyName = viewCallback(() => session.current?.apply_name(), []);
     const setAlias = viewCallback((mid, alias) => session.current?.set_alias(mid, alias), []);
     const setShare = viewCallback((share) => session.current?.set_share(share), []);
+    const setMyQuests = viewCallback((list) => session.current?.set_my_quests(list ?? null), []);
+    const setShareQuests = viewCallback((share) => session.current?.set_share_quests(share), []);
     const sendPos = viewCallback((map, x, z, yaw, at) => session.current?.send_pos(map, x, z, yaw, at) ?? false, []);
 
     const { code, friends } = snapshot;
@@ -78,6 +80,6 @@ export function useParty({ onCount, onHello } = {}) {
     const removeQuests = (id) => setQuestShares((entries) => entries.filter((entry) => entry.id !== id));
     const shownQuestShares = viewMemo(() => rustUi().party_display_quests(questShares, code, friends), [questShares, code, friends]);
 
-    return { ...snapshot, setName, applyName, setShare, resume, setAlias, create, join, leave, sendPos,
+    return { ...snapshot, setName, applyName, setShare, resume, setAlias, create, join, leave, sendPos, setMyQuests, setShareQuests,
         questShares: shownQuestShares, importQuests, removeQuests, showQuests, setShowQuests };
 }

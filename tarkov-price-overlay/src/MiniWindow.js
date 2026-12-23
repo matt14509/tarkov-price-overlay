@@ -75,7 +75,7 @@ export function MiniWindow() {
                 ["--card-op"]: String(p.opacity / 100),
                 ["--card-bg-alpha"]: String(p.bgOpacity / 100),
             } },
-            element(RadarPanel, { data: p.data, companionQuests: p.partyQuests, loading: false, t: t, lang: p.lang, showScav: p.showScav, onToggleScav: () => { }, onPickMap: (map) => emitTo("main", "mini-pick-map", map), onClose: () => { }, story: "", onPickStory: () => { }, size: miniSize, onSize: () => { }, mini: true, miniSize: miniSize, onMiniSize: (px) => {
+            element(RadarPanel, { data: p.data, companionQuests: p.partyQuests, keySpawnGroups: p.keySpawnGroups, loading: false, t: t, lang: p.lang, showScav: p.showScav, onToggleScav: () => { }, onPickMap: (map) => emitTo("main", "mini-pick-map", map), onClose: () => { }, story: "", onPickStory: () => { }, size: miniSize, onSize: () => { }, mini: true, miniSize: miniSize, onMiniSize: (px) => {
                     setMiniSize(px);
                     try {
                         localStorage.setItem(RADAR_MINI_SIZE_KEY, String(px));

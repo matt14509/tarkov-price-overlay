@@ -117,6 +117,54 @@ async fn radar_reference_and_map_routes_use_the_same_saved_documents() {
 }
 
 #[tokio::test]
+async fn key_spawns_use_loose_items_and_ignore_key_piles() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = fixture_app(directory.path());
+    let mut items = serde_json::Map::new();
+    for i in 0..20 { items.insert(format!("key{i}"), json!({"types": ["keys"], "shortName": "key_short"})); }
+    items.insert("gun".into(), json!({"types": ["gun"]}));
+    let pile: Vec<_> = (0..20).map(|i| format!("key{i}")).collect();
+    let spot = |x: f64, y: f64, z: f64, ids: Value| json!({"position": {"x": x, "y": y, "z": z}, "items": ids});
+    for (path, value) in [
+        ("regular/items", json!({"items": items})),
+        ("regular/items_en", json!({"key_short": "Key"})),
+        ("regular/maps", json!({"maps": {"a": {"normalizedName": "streets-of-tarkov", "name": "streets", "lootLoose": [spot(-40.86,5.04,41.91,json!(["key0"])), spot(-40.85,5.03,41.92,json!(["key0"])), spot(50.,1.,50.,json!(pile))]}, "b": {"normalizedName": "customs", "name": "customs", "lootLoose": [spot(1.,2.,3.,json!(["key0"]))]}}})),
+        ("regular/maps_en", json!({"streets": "Streets", "customs": "Customs"})),
+        ("regular/maps_ru", json!({"streets": "Улицы", "customs": "Таможня"})),
+    ] { write_doc(directory.path(), path, value); }
+    let desktop = Some("http://tauri.localhost");
+    let result = request(&app, "GET", "/radar/keyspawns?item_id=key0&map=streets-of-tarkov&lang=ru", desktop, Value::Null).await.1;
+    assert_eq!(result["total"], 2);
+    assert_eq!(result["map"]["name"], "Улицы");
+    assert_eq!(result["spawns"][0]["floor"], "Second_Floor");
+    assert_eq!(result["spawns"].as_array().unwrap().len(), 1);
+    assert_eq!(result["others"][0]["id"], "customs");
+    assert_eq!(request(&app, "GET", "/radar/keyspawns?item_id=key1&map=customs", desktop, Value::Null).await.1["reason"], "no_coords");
+    assert_eq!(request(&app, "GET", "/radar/keyspawns?item_id=gun&map=customs", desktop, Value::Null).await.1["reason"], "not_key");
+}
+
+#[tokio::test]
+async fn party_quests_share_active_map_tasks_and_recommend_shared_maps() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = fixture_app(directory.path());
+    let id = "0123456789abcdef01234567";
+    for (path, value) in [
+        ("regular/maps", json!({"maps": {"map-id": {"normalizedName": "customs", "name": "map_name"}}})),
+        ("regular/maps_en", json!({"map_name": "Customs"})),
+        ("regular/maps_ru", json!({"map_name": "Таможня"})),
+        ("regular/tasks", json!({"tasks": {id: {"id": id, "name": "task_name", "map": "map-id", "objectives": [{"id": "obj", "description": "obj_desc", "maps": ["map-id"], "zones": [{"map": "map-id", "position": {"x": 1, "y": 0, "z": 2}}]}]}}})),
+        ("regular/tasks_en", json!({"task_name": "Quest A", "obj_desc": "Visit the room"})),
+        ("regular/tasks_ru", json!({"task_name": "Задание", "obj_desc": "Посетите комнату"})),
+    ] { write_doc(directory.path(), path, value); }
+    let desktop = Some("http://tauri.localhost");
+    assert_eq!(request(&app, "POST", "/quests/manual-started", desktop, json!({"by_mode": {"pvp": [id]}})).await.0, StatusCode::OK);
+    let mine = request(&app, "GET", "/radar/partyquests/mine?game_mode=regular", desktop, Value::Null).await.1;
+    assert_eq!(mine, json!({"m": "regular", "s": [id]}));
+    let result = request(&app, "POST", "/radar/partyquests", desktop, json!({"game_mode": "regular", "lang": "ru", "members": [{"mid": "friend", "s": [id]}]})).await.1;
+    assert_eq!(result["maps"][0], json!({"id": "customs", "name": "Таможня", "shared": 1, "full": 1, "people": 2, "quests": ["Задание"]}));
+}
+
+#[tokio::test]
 async fn lighthouse_fallback_quest_has_three_localized_map_targets() {
     let directory = tempfile::tempdir().unwrap();
     let app = fixture_app(directory.path());

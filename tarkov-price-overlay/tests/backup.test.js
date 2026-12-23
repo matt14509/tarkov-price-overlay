@@ -8,7 +8,7 @@ class MemStore {
 }
 
 test("the allow-list keeps user data and leaves out ids, stats, sessions, one-time notices and window positions", () => {
-  for (const k of ["tarkov.hideoutLevels", "tarkov.manualQuestDone", "tarkov.history", "tarkov.hotkey", "tarkov.captureRegion", "tarkov.radar.myKeys"]) {
+  for (const k of ["tarkov.hideoutLevels", "tarkov.manualQuestDone", "tarkov.history", "tarkov.hotkey", "tarkov.fleaPriceGap", "tarkov.captureRegion", "tarkov.radar.myKeys"]) {
     assert.ok(BACKUP_KEYS.includes(k), k);
   }
   for (const k of ["tarkov.installId", "tarkov.stats.queue", "tarkov.stats.daily", "tarkov.party.code", "tarkov.party.url", "tarkov.party.mid",

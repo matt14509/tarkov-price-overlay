@@ -1,4 +1,4 @@
-use image::{imageops, GenericImageView, RgbImage};
+use image::{imageops, RgbImage};
 
 use dact_native::ocr::TextRegion;
 
@@ -6,15 +6,15 @@ use super::{context, digits, field, ruble_symbol, Area, OcrEngine};
 
 const CELL: u32 = 63;
 
-pub const BROWSE: Area = Area(45, 85, 190, 55);
-pub const SEARCH: Area = Area(62, 140, 720, 43);
 pub const ADD: Area = Area(1520, 79, 250, 52);
 pub const ADD_LABEL: Area = Area(1460, 79, 310, 52);
 pub const TITLE_FLEA: Area = Area(1290, 16, 250, 56);
+const TRADERS_TAB: Area = Area(1180, 1385, 173, 55);
 pub const CHAR_TAB: Area = Area(989, 1385, 178, 55);
 pub const FLEA_TAB: Area = Area(1353, 1385, 207, 55);
 pub const SORT: Area = Area(1837, 143, 90, 43);
 const STASH: Area = Area(49, 283, 840, 1092);
+const CHARACTER_STASH: Area = Area(1688, 106, 840, 1160);
 pub const SCROLLBAR: Area = Area(889, 283, 12, 1134);
 
 fn area(x: u32, y: u32, w: u32, h: u32) -> Area {
@@ -58,10 +58,46 @@ pub fn sort_direction(frame: &RgbImage) -> Sort {
     }
 }
 
-pub fn browse_selected(frame: &RgbImage) -> bool {
-    let crop = BROWSE.crop(frame);
-    let bright = crop.pixels().filter(|pixel| luma(pixel) > 120).count();
-    bright * 2 > (crop.width() * crop.height()) as usize
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceTab {
+    Character,
+    Traders,
+    Flea,
+}
+
+impl SourceTab {
+    pub fn area(self) -> Area {
+        match self {
+            Self::Character => CHAR_TAB,
+            Self::Traders => TRADERS_TAB,
+            Self::Flea => FLEA_TAB,
+        }
+    }
+
+    pub fn visible(self, ocr: &mut OcrEngine, frame: &RgbImage) -> Result<bool, String> {
+        let label = context::menu_text(&field(ocr, frame, self.area())?);
+        Ok(label.contains(match self {
+            Self::Character => "персонаж",
+            Self::Traders => "торговцы",
+            Self::Flea => "барахол",
+        }))
+    }
+}
+
+pub fn active_tab(frame: &RgbImage) -> Option<SourceTab> {
+    [SourceTab::Character, SourceTab::Traders, SourceTab::Flea].into_iter().find(|tab| {
+        let Area(x, _, w, _) = tab.area();
+        let crop = Area(x, 1401, w, 32).crop(frame);
+        let bright = crop.pixels().filter(|pixel| luma(pixel) > 120).count();
+        bright * 2 > (crop.width() * crop.height()) as usize
+    })
+}
+
+pub fn character_stash_point(frame: &RgbImage, point: (u32, u32)) -> Option<(u32, u32)> {
+    let (x, y, w, h) = STASH.at(frame.width(), frame.height());
+    let (cx, cy, cw, ch) = CHARACTER_STASH.at(frame.width(), frame.height());
+    let (dx, dy) = (point.0.checked_sub(x)?, point.1.checked_sub(y)?);
+    (dx < w && dy < h && dx < cw && dy < ch).then_some((cx + dx, cy + dy))
 }
 
 pub fn browse_visible(ocr: &mut OcrEngine, frame: &RgbImage) -> Result<bool, String> {
@@ -79,28 +115,8 @@ pub fn browse_visible(ocr: &mut OcrEngine, frame: &RgbImage) -> Result<bool, Str
     Ok(title_text.contains("барахол"))
 }
 
-pub fn flea_tab_visible(ocr: &mut OcrEngine, frame: &RgbImage) -> Result<bool, String> {
-    let lines = text_lines(ocr.read(&FLEA_TAB.crop(frame), 2.0)?);
-    let combined = lines.into_iter().map(|(t, _)| t).collect::<Vec<_>>().join(" ");
-    Ok(context::menu_text(&combined).contains("барахол"))
-}
-
-pub fn char_tab_visible(ocr: &mut OcrEngine, frame: &RgbImage) -> Result<bool, String> {
-    let lines = text_lines(ocr.read(&CHAR_TAB.crop(frame), 2.0)?);
-    let combined = lines.into_iter().map(|(t, _)| t).collect::<Vec<_>>().join(" ");
-    Ok(context::menu_text(&combined).contains("персонаж"))
-}
-
 fn correct_item_name(s: &str) -> String {
     s.replace("Crickent", "Cricket").replace("crickent", "cricket")
-}
-
-pub fn search_query(name: &str) -> String {
-    let name = correct_item_name(name);
-    if name.ends_with("Cricket") {
-        return name.trim_end_matches("ket").to_owned();
-    }
-    name.chars().take(34).collect::<String>().trim_end().to_owned()
 }
 
 fn item_key(s: &str) -> String {
@@ -133,58 +149,6 @@ fn text_lines(mut regions: Vec<TextRegion>) -> Vec<(String, (u32, u32))> {
         let title = row.into_iter().map(|r| r.text).collect::<Vec<_>>().join(" ");
         (title, point)
     }).collect()
-}
-
-pub fn item_filter_close(ocr: &mut OcrEngine, frame: &RgbImage) -> Result<Option<(u32, u32)>, String> {
-    let strip = area(610, 46, 530, 55);
-    let (left, top, width, height) = strip.at(frame.width(), frame.height());
-    let crop = imageops::resize(&strip.crop(frame), 530, 55, imageops::FilterType::Triangle);
-    let mut regions = ocr.read(&crop, 2.5)?;
-    regions.retain(|r| r.confidence >= 0.55 && r.bounds[0][1] >= 17);
-    regions.sort_by_key(|r| r.bounds[0][0]);
-    let mut label_end = None;
-    for (index, region) in regions.iter().enumerate() {
-        let label = item_key(&region.text);
-        if !label.contains("поиск") {
-            continue;
-        }
-        let mut combined = label;
-        for next in &regions[index..regions.len().min(index + 4)] {
-            if next.bounds != region.bounds {
-                combined.push_str(&item_key(&next.text));
-            }
-            if combined.contains("поискпопредмету") {
-                label_end = Some(next.bounds[2][0]);
-                break;
-            }
-        }
-        if label_end.is_some() { break; }
-    }
-    let Some(end) = label_end else { return Ok(None) };
-    // The close button sits above the right edge of the chip, not on its text line.
-    for x in end.saturating_sub(3)..crop.width().saturating_sub(12) {
-        for y in 8..25 {
-            let patch = imageops::crop_imm(&crop, x, y, 12, 12);
-            let bright = patch.pixels().filter(|(_, _, p)| luma(&p) > 150).count();
-            let dark = patch.pixels().filter(|(_, _, p)| luma(&p) < 110).count();
-            if bright >= 93 && dark >= 9 {
-                return Ok(Some((left + (x + 6) * width / 530, top + (y + 6) * height / 55)));
-            }
-        }
-    }
-    Err("Не удалось найти крестик старого фильтра поиска по предмету.".into())
-}
-
-pub fn search_text_matches(ocr: &mut OcrEngine, frame: &RgbImage, query: &str) -> Result<bool, String> {
-    let crop = SEARCH.crop(frame);
-    for scale in [2.0, 3.0] {
-        let text = text_lines(ocr.read(&crop, scale)?).into_iter().map(|(text, _)| text).collect::<Vec<_>>().join(" ");
-        let field_key = |s: &str| context::menu_text(s).chars().filter(|c| c.is_alphanumeric()).collect::<String>();
-        if field_key(&text) == field_key(query) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -243,6 +207,32 @@ fn row_name(ocr: &mut OcrEngine, frame: &RgbImage, y: u32) -> Result<String, Str
         names.push(title);
     }
     Ok(names.join(" "))
+}
+
+pub fn table_name(ocr: &mut OcrEngine, frame: &RgbImage) -> Result<Option<String>, String> {
+    if !browse_visible(ocr, frame)? {
+        return Ok(None);
+    }
+    let name = row_name(ocr, frame, 144)?;
+    Ok((!name.is_empty()).then_some(name))
+}
+
+#[cfg(test)]
+pub fn table_matches(ocr: &mut OcrEngine, frame: &RgbImage, item: &str) -> Result<bool, String> {
+    Ok(table_name(ocr, frame)?.is_some_and(|name| same_name(&name, item)))
+}
+
+pub fn table_prices_visible(ocr: &mut OcrEngine, frame: &RgbImage, name: &str) -> Result<bool, String> {
+    for row in 0..4 {
+        let y = 144 + row * 72;
+        if !same_name(&row_name(ocr, frame, y)?, name) {
+            break;
+        }
+        if matches!(row_price(ocr, frame, y)?, RowPrice::Rubles(_)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn rubles(text: &str) -> Option<u32> {
@@ -314,10 +304,27 @@ fn read_unit_text(ocr: &mut OcrEngine, frame: &RgbImage, area_box: Area) -> Resu
 
 #[cfg(test)]
 pub fn live_minimum(ocr: &mut OcrEngine, frame: &RgbImage, item: &str) -> Result<Option<u32>, String> {
-    live_minimum_with_condition(ocr, frame, item, None)
+    Ok(live_prices(ocr, frame, item, None)?.map(|prices| prices.first))
 }
 
-pub fn live_minimum_with_condition(ocr: &mut OcrEngine, frame: &RgbImage, item: &str, condition: Option<Condition>) -> Result<Option<u32>, String> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MarketPrices {
+    pub first: u32,
+    pub second: Option<u32>,
+}
+
+impl MarketPrices {
+    pub fn listing_price(self, gap_percent: u8) -> Result<u32, String> {
+        if let Some(second) = self.second {
+            if second >= self.first && u64::from(second - self.first) * 100 > u64::from(second) * u64::from(gap_percent) {
+                return Ok(second);
+            }
+        }
+        super::price_for(self.first)
+    }
+}
+
+pub fn live_prices(ocr: &mut OcrEngine, frame: &RgbImage, item: &str, condition: Option<Condition>) -> Result<Option<MarketPrices>, String> {
     if !browse_visible(ocr, frame)? || sort_direction(frame) != Sort::Ascending {
         return Ok(None);
     }
@@ -329,6 +336,7 @@ pub fn live_minimum_with_condition(ocr: &mut OcrEngine, frame: &RgbImage, item: 
             break;
         }
         if !same_name(&name, item) {
+            if minimum.is_some() { break; }
             return Ok(None);
         }
         let button = area(1690, y + 12, 160, 47);
@@ -356,60 +364,18 @@ pub fn live_minimum_with_condition(ocr: &mut OcrEngine, frame: &RgbImage, item: 
         if listed_condition != condition {
             continue;
         }
-        if minimum.is_some() {
-            return Ok(minimum);
-        }
         match row_price(ocr, frame, y)? {
-            RowPrice::Rubles(price) if condition.is_some() => return Ok(Some(price)),
-            RowPrice::Rubles(price) => minimum = Some(price),
+            RowPrice::Rubles(price) => {
+                if let Some(first) = minimum {
+                    return Ok((price >= first).then_some(MarketPrices { first, second: Some(price) }));
+                }
+                minimum = Some(price);
+            }
             RowPrice::Foreign => continue,
             RowPrice::Unknown => return Ok(None),
         }
     }
-    Ok(minimum)
-}
-
-fn matches_candidate(candidate: &str, item: &str) -> bool {
-    let candidate = candidate.trim();
-    if candidate.is_empty() {
-        return false;
-    }
-    let full = item_key(item);
-    let prefix = item_key(candidate);
-    let truncated = candidate.ends_with('…') || candidate.ends_with("..");
-    same_name(candidate, item) || (truncated && prefix.chars().count() >= 12 && full.starts_with(&prefix))
-}
-
-pub fn matches_sidebar_line(title: &str, item: &str) -> bool {
-    let mut line = title.trim();
-    if let Some((name, count)) = line.rsplit_once('(') {
-        let count = count.trim_end_matches(')').trim();
-        if !count.is_empty() && count.chars().all(|c| c.is_ascii_digit()) {
-            line = name.trim();
-        }
-    }
-    if matches_candidate(line, item) {
-        return true;
-    }
-    if let Some((head, rest)) = line.split_once(char::is_whitespace) {
-        if head.chars().count() <= 2 && matches_candidate(rest.trim_start(), item) {
-            return true;
-        }
-    }
-    false
-}
-
-pub fn search_result(ocr: &mut OcrEngine, frame: &RgbImage, item: &str) -> Result<Option<(u32, u32)>, String> {
-    let sidebar = area(35, 140, 565, 860);
-    let (left, top, _, _) = sidebar.at(frame.width(), frame.height());
-    let lines = text_lines(ocr.read(&sidebar.crop(frame), 1.5)?);
-    let mut matches = Vec::new();
-    for (title, (x, y)) in lines {
-        if matches_sidebar_line(&title, item) {
-            matches.push((left + x, top + y));
-        }
-    }
-    Ok(if matches.len() == 1 { matches.first().copied() } else { None })
+    Ok(minimum.map(|first| MarketPrices { first, second: None }))
 }
 
 fn checked_marker(cell: &RgbImage, x: u32, y: u32) -> Option<f32> {
@@ -566,6 +532,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn uses_second_price_only_when_cheapest_is_far_below_it() {
+        let offer = MarketPrices { first: 12_000, second: Some(16_666) };
+        assert_eq!(offer.listing_price(20), Ok(16_666));
+        assert_eq!(offer.listing_price(30), Ok(11_999));
+        assert_eq!(MarketPrices { first: 8_000, second: Some(10_000) }.listing_price(20), Ok(7_999));
+        assert_eq!(MarketPrices { first: 8_000, second: Some(10_000) }.listing_price(19), Ok(10_000));
+        assert_eq!(MarketPrices { first: 10_000, second: Some(10_000) }.listing_price(0), Ok(9_999));
+        assert_eq!(MarketPrices { first: 12_000, second: None }.listing_price(20), Ok(11_999));
+        assert_eq!(offer.listing_price(100), Ok(11_999));
+    }
+
+    #[test]
     fn condition_fractions_keep_actual_and_maximum_values() {
         assert_eq!(parse_condition("Всего 1 38/38"), Some(Condition { current: 3800, maximum: 3800 }));
         assert_eq!(parse_condition("65,25 / 85.5"), Some(Condition { current: 6525, maximum: 8550 }));
@@ -592,9 +570,9 @@ mod tests {
         let different_hp = imageops::crop_imm(&frame, 973, 244, 82, 22).to_image();
         imageops::replace(&mut same_item, &different_hp, 973, 172);
         let knife = "Нож Барс А-2607 Дамаск";
-        assert_eq!(live_minimum_with_condition(&mut ocr, &same_item, knife, parse_condition("65/65")).unwrap(), Some(3899));
-        assert_eq!(live_minimum_with_condition(&mut ocr, &same_item, knife, parse_condition("38/38")).unwrap(), Some(3900));
-        assert!(live_minimum_with_condition(&mut ocr, &same_item, knife, None).is_err());
+        assert_eq!(live_prices(&mut ocr, &same_item, knife, parse_condition("65/65")).unwrap(), Some(MarketPrices { first: 3899, second: None }));
+        assert_eq!(live_prices(&mut ocr, &same_item, knife, parse_condition("38/38")).unwrap(), Some(MarketPrices { first: 3900, second: Some(3999) }));
+        assert!(live_prices(&mut ocr, &same_item, knife, None).is_err());
         let modal = image::open(modal).unwrap().into_rgb8();
         let label = imageops::crop_imm(&modal, 615, 586, 63, 18).to_image();
         assert_eq!(read_condition(&mut ocr, &label).unwrap(), parse_condition("400/400"));
@@ -609,18 +587,38 @@ mod tests {
     }
 
     #[test]
-    fn user_filter_and_search_fixtures() {
+    fn actual_wd40_gap_if_available() {
+        let (Some(base), Some(gap)) = (std::env::var_os("ITEM_FILTER_SHOT"), std::env::var_os("ITEM_GAP_SHOT")) else { return };
+        let mut frame = image::open(base).unwrap().into_rgb8();
+        let gap = image::open(gap).unwrap().into_rgb8();
+        // User's table screenshot is cropped from the 2560×1440 game window.
+        assert_eq!(frame.dimensions(), (2560, 1440));
+        assert_eq!(gap.dimensions(), (1801, 1093));
+        imageops::replace(&mut frame, &gap, 748, 110);
+        let mut ocr = OcrEngine::open(&super::super::assets().unwrap()).unwrap();
+        let prices = live_prices(&mut ocr, &frame, "WD-40 (100мл)", None).unwrap().unwrap();
+        assert_eq!(prices, MarketPrices { first: 12_000, second: Some(16_666) });
+        assert_eq!(prices.listing_price(20), Ok(16_666));
+        assert_eq!(prices.listing_price(30), Ok(11_999));
+    }
+
+    #[test]
+    fn real_item_filter_prices_if_available() {
         let (Some(filter), Some(search)) = (std::env::var_os("ITEM_FILTER_SHOT"), std::env::var_os("SEARCH_BUG_SHOT")) else { return };
         let filtered = image::open(filter).unwrap().into_rgb8();
         let unfiltered = image::open(search).unwrap().into_rgb8();
         let mut ocr = OcrEngine::open(&super::super::assets().unwrap()).unwrap();
-        assert!(!browse_selected(&filtered));
-        assert!(browse_selected(&unfiltered));
-        let point = item_filter_close(&mut ocr, &filtered).unwrap().unwrap();
-        assert!(point.0.abs_diff(1073) < 10 && point.1.abs_diff(89) < 10, "{point:?}");
-        assert_eq!(item_filter_close(&mut ocr, &unfiltered).unwrap(), None);
-        assert!(!search_text_matches(&mut ocr, &unfiltered, "Липкая лента \"КЕКТЕЙП\"").unwrap());
-        assert!(search_text_matches(&mut ocr, &unfiltered, "ипкая лента \"КЕКТЕЙП").unwrap());
+        assert_eq!(active_tab(&filtered), Some(SourceTab::Flea));
+        if let Some(path) = std::env::var_os("FLEA_HOVER_SHOT") {
+            let character = image::open(path).unwrap().into_rgb8();
+            assert_eq!(active_tab(&character), Some(SourceTab::Character));
+        }
+        if let Some(path) = std::env::var_os("FLEA_TRADER_SHOT") {
+            let trader = image::open(path).unwrap().into_rgb8();
+            assert_eq!(active_tab(&trader), Some(SourceTab::Traders));
+        }
+        assert!(table_matches(&mut ocr, &filtered, "Спрей от насекомых PAID AntiRoach").unwrap());
+        assert!(!table_matches(&mut ocr, &filtered, "Зажигалка Cricket").unwrap());
         assert_eq!(live_minimum(&mut ocr, &filtered, "Спрей от насекомых PAID AntiRoach").unwrap(), Some(28000));
         assert_eq!(live_minimum(&mut ocr, &unfiltered, "Зажигалка Cricket").unwrap(), Some(13599));
     }
@@ -667,22 +665,6 @@ mod tests {
     }
 
     #[test]
-    fn matches_truncated_two_dots_and_icon_prefix_in_sidebar() {
-        assert!(matches_sidebar_line("Ежедневник (42)", "Ежедневник"));
-        assert!(matches_sidebar_line(
-            "Твердотельный накопитель VPX Flash Stora.. (24)",
-            "Твердотельный накопитель VPX Flash Storage Module",
-        ));
-        assert!(matches_sidebar_line(
-            "Твердотельный накопитель VPX Flash Stora... (24)",
-            "Твердотельный накопитель VPX Flash Storage Module",
-        ));
-        assert!(matches_sidebar_line("o Ежедневник (42)", "Ежедневник"));
-        assert!(!matches_sidebar_line("Ключ от комнаты 101 (5)", "Ключ от комнаты 102"));
-        assert!(!matches_sidebar_line("Фильтр (10)", "Водный фильтр"));
-    }
-
-    #[test]
     fn recognizes_per_item_unit_labels_and_rejects_pack_or_barter() {
         assert_eq!(classify_unit("за предмет"), UnitKind::PerItem);
         assert_eq!(classify_unit("за предиат"), UnitKind::PerItem);
@@ -692,6 +674,15 @@ mod tests {
         assert_eq!(classify_unit("бартер"), UnitKind::Skip);
         assert_eq!(classify_unit(""), UnitKind::Unknown);
         assert_eq!(classify_unit("неизвестно"), UnitKind::Unknown);
+    }
+
+    #[test]
+    fn maps_selected_modal_cell_to_character_stash() {
+        let frame = RgbImage::new(2560, 1440);
+        assert_eq!(character_stash_point(&frame, (91, 325)), Some((1730, 148)));
+        assert_eq!(character_stash_point(&frame, (259, 409)), Some((1898, 232)));
+        assert_eq!(character_stash_point(&frame, (48, 325)), None);
+        assert_eq!(character_stash_point(&frame, (91, 280)), None);
     }
 
     #[test]

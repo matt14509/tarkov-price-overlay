@@ -12,6 +12,7 @@ use image::{imageops, RgbImage};
 
 const BASE_W: u32 = 2560;
 const BASE_H: u32 = 1440;
+const DEFAULT_PRICE_GAP: u8 = 20;
 const FRAME_SIZE_ERROR: &str = "Откройте Tarkov в формате 16:9 с разрешением от 1280×720.";
 
 #[derive(Clone, Copy)]
@@ -71,6 +72,11 @@ fn digits(text: &str) -> Option<u32> {
     parts.concat().parse().ok()
 }
 
+fn parse_price_gap(value: &std::ffi::OsStr) -> Result<u8, String> {
+    value.to_str().and_then(|text| text.parse::<u8>().ok()).filter(|&value| value <= 100)
+        .ok_or_else(|| "Порог разницы цены должен быть от 0 до 100%.".into())
+}
+
 fn price_for(minimum: u32) -> Result<u32, String> {
     minimum.checked_sub(1).filter(|&amount| amount > 0)
         .ok_or_else(|| "Цена лота должна быть больше 0 ₽. Лот не размещён.".into())
@@ -117,7 +123,7 @@ impl SelectedItem {
 #[derive(Debug, PartialEq, Eq)]
 struct Offer {
     item: SelectedItem,
-    minimum: u32,
+    prices: market::MarketPrices,
 }
 
 fn selected_quantity(text: &str) -> Option<u32> {
@@ -195,8 +201,9 @@ fn run() -> Result<(), String> {
     if mode.as_deref().is_some_and(|arg| arg == "--once") {
         let mut coordinate = || arguments.next().and_then(|value| value.to_str()?.parse::<i32>().ok()).ok_or("Не получены координаты курсора.");
         let point = (coordinate()?, coordinate()?);
+        let gap = arguments.next().map(|value| parse_price_gap(&value)).transpose()?.unwrap_or(DEFAULT_PRICE_GAP);
         #[cfg(windows)]
-        return windows::sell_once(point);
+        return windows::sell_once(point, gap);
         #[cfg(not(windows))]
         return Err("Автовыставление доступно в Windows.".into());
     }
@@ -227,9 +234,9 @@ fn run() -> Result<(), String> {
         }
         let mut ocr = OcrEngine::open(&assets()?)?;
         let condition = arguments.next().map(|value| market::parse_condition(&value.to_string_lossy()).ok_or("Нужна прочность в формате 50/100.")).transpose()?;
-        let price = market::live_minimum_with_condition(&mut ocr, &frame, &item.to_string_lossy(), condition)?
+        let prices = market::live_prices(&mut ocr, &frame, &item.to_string_lossy(), condition)?
             .ok_or("Действующее предложение в рублях не подтверждено.")?;
-        println!("Действующее предложение {price} ₽ · цена выставления {} ₽", price_for(price)?);
+        println!("Минимум {} ₽ · второй {:?} ₽ · цена выставления {} ₽", prices.first, prices.second, prices.listing_price(DEFAULT_PRICE_GAP)?);
         return Ok(());
     }
     if mode.as_deref().is_some_and(|arg| arg == "--inspect") {

@@ -482,6 +482,8 @@ pub async fn get(State(app): State<App>, headers: HeaderMap, Query(query): Query
 #[derive(Deserialize)]
 pub struct KeysQuery {
     item_id: String,
+    #[serde(default)]
+    map: Option<String>,
     #[serde(default = "super::default_lang")]
     lang: String,
     #[serde(default = "super::default_mode")]
@@ -508,6 +510,167 @@ pub async fn locks(State(app): State<App>, Query(query): Query<KeysQuery>) -> Js
         }
         locks.sort_by(|a, b| a["dist"].as_f64().unwrap_or(f64::MAX).total_cmp(&b["dist"].as_f64().unwrap_or(f64::MAX)));
         json!({"map": radar["map"], "locks": locks})
+    }).await
+}
+
+fn is_key(item: &Value) -> bool {
+    rows(&item["types"]).any(|kind| kind == "keys") || item["types"].as_str().is_some_and(|kind| kind == "keys")
+}
+
+fn key_spawn_points(data: &MapData, items: &Value, item_id: &str) -> BTreeMap<String, Vec<Point>> {
+    let mut found = BTreeMap::<String, Vec<Point>>::new();
+    let mut seen = BTreeSet::new();
+    for map in rows(data.maps()) {
+        let Some(slug) = map["normalizedName"].as_str() else { continue };
+        let slug = maps::base(maps::event_base(slug));
+        if !maps::display_map(slug) { continue; }
+        for slot in rows(&map["lootLoose"]) {
+            let ids: BTreeSet<_> = rows(&slot["items"]).filter_map(|item| crate::documents::id(item).or_else(|| crate::documents::id(&item["item"])) ).collect();
+            if !ids.contains(item_id) || ids.iter().filter(|&&id| is_key(&items[id])).count() >= 20 {
+                continue;
+            }
+            let Some(point) = maps::point(&slot["position"]) else { continue };
+            let point = point.map(|value| (value * 100.0).round() / 100.0);
+            if seen.insert((slug, point.map(|value| (value * 2.0).round_ties_even() as i64))) {
+                found.entry(slug.to_owned()).or_default().push(point);
+            }
+        }
+    }
+    found
+}
+
+fn key_spawn_row(slug: &str, point: Point, shot: &Value) -> Value {
+    let floor = (slug == "streets-of-tarkov" && (point[0] + 40.8).hypot(point[2] - 42.0) <= 3.0 && (3.5..=8.0).contains(&point[1])).then_some("Second_Floor");
+    let (dist, rel, dy) = maps::point(shot).map(|origin| {
+        let (dist, rel, dy) = maps::relative(origin, point, shot["heading"].as_f64());
+        (Some(dist), rel, Some(dy))
+    }).unwrap_or_default();
+    json!({"p": point, "floor": floor, "dist": dist, "rel": rel, "dy": dy})
+}
+
+pub async fn key_spawns(State(app): State<App>, Query(query): Query<KeysQuery>) -> Json<Value> {
+    blocking(move || {
+        let mut response = json!({"item_id": query.item_id, "map": null, "spawns": [], "others": [], "total": 0, "reason": null, "short": null});
+        if query.item_id.is_empty() { response["reason"] = json!("no_item"); return response; }
+        let items = app.documents.get("regular/items");
+        if !items["items"].is_object() { response["reason"] = json!("no_data"); return response; }
+        let items = &items["items"];
+        if !is_key(&items[&query.item_id]) { response["reason"] = json!("not_key"); return response; }
+        let english = app.documents.get("regular/items_en");
+        response["short"] = json!(loc(&english, &english, &items[&query.item_id]["shortName"]));
+        let data = MapData::load(&app.documents, language(&query.lang));
+        let points = key_spawn_points(&data, items, &query.item_id);
+        response["total"] = json!(points.values().map(Vec::len).sum::<usize>());
+        if points.is_empty() { response["reason"] = json!("no_coords"); return response; }
+        let radar = if query.map.is_none() { state(&app, RadarQuery { lang: query.lang.clone(), game_mode: query.game_mode.clone(), ..RadarQuery::default() }) } else { Value::Null };
+        let map = query.map.as_deref().filter(|slug| !slug.is_empty()).or_else(|| radar["map"]["id"].as_str());
+        let map_name = |slug: &str| {
+            map_by_slug(data.maps(), slug).map(|(_, map)| data.map_name(map).to_owned()).unwrap_or_else(|| slug.to_owned())
+        };
+        let current = map.map(|slug| maps::base(maps::event_base(slug)));
+        if let (Some(slug), Some(current)) = (map, current) {
+            response["map"] = json!({"id": slug, "name": map_name(slug)});
+            let mut spawns: Vec<_> = points.get(current).into_iter().flatten().map(|&point| key_spawn_row(current, point, &radar["shot"])).collect();
+            spawns.sort_by(|a, b| a["dist"].as_f64().unwrap_or(f64::MAX).total_cmp(&b["dist"].as_f64().unwrap_or(f64::MAX)));
+            response["spawns"] = json!(spawns);
+        }
+        let mut others: Vec<_> = points.iter().filter(|(slug, _)| Some(slug.as_str()) != current).map(|(slug, points)| json!({"id": slug, "name": map_name(slug), "n": points.len()})).collect();
+        others.sort_by_key(|map| std::cmp::Reverse(map["n"].as_u64().unwrap_or(0)));
+        response["others"] = json!(others);
+        response
+    }).await
+}
+
+fn active_party_quests(app: &App, game_mode: &str) -> BTreeSet<String> {
+    let active_mode = Mode::request(game_mode);
+    let status = app.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).all_status(active_mode);
+    let manual = app.progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner).manual(active_mode);
+    status.iter().filter(|(_, status)| *status == "started").map(|(id, _)| id.clone())
+        .chain(manual.into_iter().filter(|id| !status.get(id).is_some_and(|status| matches!(status.as_str(), "completed" | "failed"))))
+        .filter(|id| id.len() == 24 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .collect()
+}
+
+fn party_map_tasks(app: &App, game_mode: &str, lang: &str, active: &BTreeSet<String>) -> BTreeMap<String, (String, BTreeMap<String, String>)> {
+    let data = MapData::load(&app.documents, lang);
+    let tasks = maps::tasks(&app.documents.mode(game_mode, "tasks"));
+    let local = app.documents.task_locale(game_mode, lang);
+    let english = app.documents.task_locale(game_mode, "en");
+    let mut result = BTreeMap::new();
+    for map in rows(data.maps()) {
+        let Some(slug) = map["normalizedName"].as_str().filter(|slug| maps::display_map(slug) && maps::base(slug) == *slug) else { continue };
+        let targets = maps::quest_targets(&data, slug, maps::QuestTargets { tasks: &tasks, locale: (&local, &english), active, key_names: &BTreeMap::new() }, ([0.0; 3], None));
+        let names: BTreeMap<_, _> = targets.iter().filter_map(|target| Some((target["task"].as_str()?.to_owned(), target["name"].as_str()?.to_owned()))).collect();
+        if !names.is_empty() { result.insert(slug.to_owned(), (data.map_name(map).to_owned(), names)); }
+    }
+    result
+}
+
+#[derive(Deserialize)]
+pub struct PartyMineQuery {
+    #[serde(default = "super::default_mode")]
+    game_mode: String,
+}
+
+pub async fn party_mine(State(app): State<App>, Query(query): Query<PartyMineQuery>) -> Json<Value> {
+    blocking(move || {
+        let game_mode = mode(&query.game_mode);
+        let active = active_party_quests(&app, game_mode);
+        let tasks = party_map_tasks(&app, game_mode, "en", &active);
+        let ids: BTreeSet<_> = tasks.values().flat_map(|(_, tasks)| tasks.keys()).collect();
+        json!({"m": if game_mode == "pve" { "pve" } else { "regular" }, "s": ids.into_iter().take(60).collect::<Vec<_>>()})
+    }).await
+}
+
+#[derive(Deserialize)]
+pub struct PartyMemberQuests {
+    mid: String,
+    #[serde(default)]
+    s: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub struct PartyQuestsQuery {
+    #[serde(default = "super::default_mode")]
+    game_mode: String,
+    #[serde(default = "super::default_lang")]
+    lang: String,
+    #[serde(default)]
+    members: Vec<PartyMemberQuests>,
+}
+
+pub async fn party_recommend(State(app): State<App>, Json(query): Json<PartyQuestsQuery>) -> Json<Value> {
+    blocking(move || {
+        let game_mode = mode(&query.game_mode);
+        let mut members = BTreeMap::from([("me".to_owned(), active_party_quests(&app, game_mode))]);
+        for member in query.members.into_iter().take(5) {
+            if member.mid != "me" && !member.mid.is_empty() && member.mid.len() <= 40 {
+                members.insert(member.mid, member.s.into_iter().filter(|id| id.len() == 24 && id.bytes().all(|byte| byte.is_ascii_hexdigit())).take(60).collect());
+            }
+        }
+        let mut holders: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+        for (member, ids) in &members {
+            for id in ids { holders.entry(id.clone()).or_default().insert(member); }
+        }
+        let shared: BTreeSet<_> = holders.iter().filter(|(_, members)| members.len() >= 2).map(|(id, _)| id.clone()).collect();
+        let mut scores = Vec::new();
+        for (slug, (name, tasks)) in party_map_tasks(&app, game_mode, language(&query.lang), &shared) {
+            let mut people = BTreeSet::new();
+            let mut full = 0;
+            let mut weight = 0;
+            let mut names = Vec::new();
+            for (id, task) in tasks {
+                let Some(who) = holders.get(&id) else { continue };
+                weight += who.len();
+                full += usize::from(who.len() == members.len());
+                people.extend(who.iter().copied());
+                names.push((who.len(), task));
+            }
+            names.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            scores.push((weight, full, names.len(), json!({"id": slug, "name": name, "shared": names.len(), "full": full, "people": people.len(), "quests": names.into_iter().take(3).map(|(_, name)| name).collect::<Vec<_>>() } )));
+        }
+        scores.sort_by(|a, b| (b.0, b.1, b.2).cmp(&(a.0, a.1, a.2)));
+        json!({"maps": scores.into_iter().take(3).map(|(_, _, _, value)| value).collect::<Vec<_>>(), "members": members.len()})
     }).await
 }
 

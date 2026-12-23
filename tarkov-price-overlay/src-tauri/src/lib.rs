@@ -832,6 +832,17 @@ fn set_flea_hotkey(app: tauri::AppHandle, accelerator: String) -> Result<(), Str
     }
 }
 
+#[tauri::command]
+fn set_flea_price_gap(percent: u8) -> Result<(), String> {
+    #[cfg(windows)]
+    return flea_hotkey::set_price_gap(percent);
+    #[cfg(not(windows))]
+    {
+        let _ = percent;
+        Err("Flea listing requires Windows".into())
+    }
+}
+
 /// Background poller that watches the three usable mouse buttons (middle, X1,
 /// X2) and emits the same `hotkey-lookup` / `hotkey-toggle` events the
 /// keyboard handler emits. Edge-triggered: only emits on the false→true
@@ -2064,6 +2075,7 @@ pub fn run() {
             register_mini_mouse,
             set_peek_key,
             set_flea_hotkey,
+            set_flea_price_gap,
             register_auto_mouse,
             sidecar_missing_state,
             sidecar_blocked_state,

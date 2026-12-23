@@ -46,13 +46,17 @@ test("overlay startup, settings, OCR result, history, radar and minimap use Rust
     };
     class Position { constructor(x, y) { this.x = x; this.y = y; } }
     class Size { constructor(width, height) { this.width = width; this.height = height; } }
+    const fleaGapCalls = [];
     window.__TAURI__ = {
-        app: { getVersion: async () => "1.3.8" },
-        core: { invoke: async (name) => ({
+        app: { getVersion: async () => "1.4.2" },
+        core: { invoke: async (name, args) => {
+            if (name === "set_flea_price_gap") fleaGapCalls.push(args.percent);
+            return ({
             engine_port: 8765, get_foreground_kind: "other", get_cursor_position: { x: 500, y: 500, left: false, mods: 0 },
             resolve_install_id: "test-install", build_proof: "", sidecar_missing_state: false,
             sidecar_blocked_state: false, sidecar_port_busy_state: false, take_unclean_exit: false,
-        })[name] },
+            })[name];
+        } },
         event: { listen, emit, emitTo: async (_window, name, payload) => emit(name, payload) },
         window: { getCurrentWindow: () => desktopWindow, primaryMonitor: async () => monitor,
             currentMonitor: async () => monitor, availableMonitors: async () => [monitor],
@@ -70,6 +74,7 @@ test("overlay startup, settings, OCR result, history, radar and minimap use Rust
             "/diag/setup": {}, "/radar/auto_shot": { enabled: false, in_game: false, count: 0 },
             "/radar/folder": { folder: null, source: "auto", prune_keep: null },
             "/radar": { map: null, maps: [{ id: "customs", name: "Customs" }], raid: { state: "idle" }, targets: [], folder: null },
+            "/radar/keyspawns": { item_id: "test-item", map: { id: "customs", name: "Customs" }, spawns: [{ p: [1, 0, 2], floor: null }], others: [], total: 1, reason: null, short: "Test" },
             "/hideout/stations": [],
             "/progress": { quests: [], hideout: {} }, "/backup/pending": {},
             "/lookup": { raw_text: "Test item", item_id: "test-item", item_name: "Test item", short_name: "Test",
@@ -97,11 +102,20 @@ test("overlay startup, settings, OCR result, history, radar and minimap use Rust
         input.value = "34";
         input.dispatchEvent(new Event("input", { bubbles: true }));
         await until(() => localStorage.getItem("tarkov.playerLevel") === "34", "Player level was not saved");
+        const gap = await until(() => root.querySelector("#flea-price-gap"), "Flea price gap setting did not render");
+        assert.equal(gap.value, "20");
+        assert.ok(fleaGapCalls.includes(20));
+        gap.value = "35";
+        gap.dispatchEvent(new Event("input", { bubbles: true }));
+        await until(() => localStorage.getItem("tarkov.fleaPriceGap") === "35" && fleaGapCalls.includes(35), "Flea price gap was not applied");
         gear.click();
         await until(() => !root.querySelector(".settings"), "Settings did not close");
         await emit("hotkey-lookup", { x: 500, y: 500 });
         await until(() => root.textContent.includes("Test item"), "The OCR result did not render");
         await until(() => root.querySelector('[data-panel="prices"]')?.textContent.includes("80"), "Latest flea price did not render");
+        const pin = await until(() => [...root.querySelectorAll(".key-spawns button")].find((button) => button.textContent === "Pin key spots"), "Key spawn pin did not render");
+        pin.click();
+        await until(() => JSON.parse(localStorage.getItem("tarkov.keySpawns.pinned") || "[]").some((entry) => entry.id === "test-item"), "Key spawn pin was not saved");
         root.querySelector('[data-tour="hist"]').click();
         await until(() => root.querySelector('[data-panel="history"] .history-row[title="Test item"]'), "History did not show the lookup");
         root.querySelector('[data-tour="map"]').click();

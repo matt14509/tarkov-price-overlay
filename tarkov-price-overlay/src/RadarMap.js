@@ -277,7 +277,7 @@ function hazardPt(h) {
     }
     return null;
 }
-export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onToggleLayer, hiddenQuests, arrowFocusIds, onToggleArrowFocus, onClearArrowFocus, size, fixed, highlightKey, bigMe, mini, mapAlpha = 1, friends, partyQuests, showQuestContent, referencePoint, onReference, onSize, sizeRange, width, onWidth, widthRange, onSizeReset, extraTools, partyPanel, hideBottom, onToggleBottom, hideSide, onToggleSide, mapAge, onMapClose, autoShot, onToggleAutoShot }) {
+export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onToggleLayer, hiddenQuests, arrowFocusIds, onToggleArrowFocus, onClearArrowFocus, size, fixed, highlightKey, keySpawnGroups = [], bigMe, mini, mapAlpha = 1, friends, partyQuests, showQuestContent, referencePoint, onReference, onSize, sizeRange, width, onWidth, widthRange, onSizeReset, extraTools, partyPanel, hideBottom, onToggleBottom, hideSide, onToggleSide, mapAge, onMapClose, autoShot, onToggleAutoShot }) {
     const ts = useMapTextScale(); // 11-22 지도 글자 배율(1 = 100%)
     // 친구 경과 시간·반짝임·흐림 — 그릴 때마다 지금 시각으로 계산하고, 친구가 있으면 1초마다 다시 그린다
     // (시각을 상태로 들고 있으면 처음 그린 시각에 멈춘 채 시작해 '12초 전'이 '8초 전'으로 나왔다 — 11-05 시험에서 발견)
@@ -1592,8 +1592,14 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
                             };
                         }),
                     }).map((arrow) => ({ ...arrow, target: { p: arrow.p, name: arrow.pickName, questId: arrow.questId } })) : [];
+                    const keySpawns = keySpawnGroups.filter((group) => group.map === slug).flatMap((group) => group.spawns.map((spot) => {
+                        const floor = spot.floor ?? autoFloor(floorLayers, spot.p[0], spot.p[1], spot.p[2]);
+                        const other = floorLayers.length > 0 && floor !== viewFloor;
+                        return { ...toScreen(spot.p[0], spot.p[2]), color: group.color, label: group.short || group.name, other,
+                            target: { name: `${group.name}${other ? ` · ${floorName(floor)}` : ""}`, p: spot.p, floor: other ? floor ?? "base" : null } };
+                    }));
                     return element(WasmPanel, { svg: true, name: "map-markers", data: {
-                            documents, quests, friends: players, partyQuests: partyMarkers, player: me ? { ...toScreen(me.x, me.z), heading: heading == null ? null : heading - eff, big: Boolean(bigMe), arrowRadius, arrows } : null,
+                            documents, quests, keySpawns, friends: players, partyQuests: partyMarkers, player: me ? { ...toScreen(me.x, me.z), heading: heading == null ? null : heading - eff, big: Boolean(bigMe), arrowRadius, arrows } : null,
                             reference: point ? { ...toScreen(point.p[0], point.p[2]), target: { name: point.name, p: point.p } } : null,
                         }, onAction: (event) => {
                             if (movedRef.current)

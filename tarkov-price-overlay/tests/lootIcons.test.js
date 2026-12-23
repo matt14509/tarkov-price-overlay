@@ -155,7 +155,7 @@ test("Battle Pass documents are a spawn layer in the map layer menu", async () =
   assert.match(toolbar, /data-tool="map-layers"/);
   assert.match(radarMap, /const spawnChips = \[[\s\S]*?onToggleLayer\("documents"\)/);
   assert.match(radarMap, /localDocumentSpawns \?\? \[\]/);
-  assert.match(radarMap, /documents, quests, friends: players/);
+  assert.match(radarMap, /documents, quests, keySpawns, friends: players/);
 });
 
 test("Reserve Tank Battery spawns expose a dedicated loot filter chip and style", async () => {

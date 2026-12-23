@@ -1,6 +1,6 @@
 use std::os::windows::process::CommandExt;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -101,6 +101,15 @@ impl Gesture {
 }
 
 static BUSY: AtomicBool = AtomicBool::new(false);
+static PRICE_GAP: AtomicU8 = AtomicU8::new(20);
+
+pub fn set_price_gap(percent: u8) -> Result<(), String> {
+    if percent > 100 {
+        return Err("Порог разницы цены должен быть от 0 до 100%.".into());
+    }
+    PRICE_GAP.store(percent, Ordering::Relaxed);
+    Ok(())
+}
 
 #[derive(Clone, Serialize)]
 struct SaleStatus {
@@ -117,11 +126,11 @@ fn report(app: &AppHandle, message: String, finished: bool) {
     let _ = app.emit("flea-sale-status", SaleStatus { message, finished });
 }
 
-fn run_at(point: POINT) -> Result<String, String> {
+fn run_at(point: POINT, gap_percent: u8) -> Result<String, String> {
     let app = std::env::current_exe().map_err(|error| error.to_string())?;
     let helper = app.with_file_name("tarkov-flea.exe");
     let output = Command::new(&helper)
-        .args(["--once", &point.x.to_string(), &point.y.to_string()])
+        .args(["--once", &point.x.to_string(), &point.y.to_string(), &gap_percent.to_string()])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|error| format!("Не удалось запустить продажу: {error}"))?;
@@ -140,10 +149,11 @@ pub fn start(app: &AppHandle) {
     let mut point = POINT { x: 0, y: 0 };
     let have_cursor = unsafe { GetPhysicalCursorPos(&mut point) } != 0;
     let app = app.clone();
+    let gap_percent = PRICE_GAP.load(Ordering::Relaxed);
     std::thread::spawn(move || {
         let message = if have_cursor {
             report(&app, "Готовлю лот для барахолки…".into(), false);
-            run_at(point).unwrap_or_else(|error| error)
+            run_at(point, gap_percent).unwrap_or_else(|error| error)
         } else {
             "Не удалось определить положение курсора. Лот не размещён.".into()
         };

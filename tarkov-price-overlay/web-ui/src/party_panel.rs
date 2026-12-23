@@ -38,6 +38,18 @@ struct QuestSharingData {
     mode: String,
     show: bool,
     shares: Vec<QuestShare>,
+    #[serde(default)]
+    share_live: bool,
+    #[serde(default)]
+    recommendations: Vec<QuestRecommendation>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+struct QuestRecommendation {
+    id: String,
+    name: String,
+    shared: usize,
+    quests: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -80,6 +92,8 @@ enum Action {
     Resume,
     Share { enabled: bool },
     ShowQuests { enabled: bool },
+    ShareLiveQuests { enabled: bool },
+    PickQuestMap { id: String },
     ExportQuests,
     CopyQuests { code: String },
     ImportQuests { code: String },
@@ -334,6 +348,16 @@ fn QuestSharing(props: &Props<Room>) -> Html {
         <details class="party-quests">
             <summary>{ label(t, "partyQuestTitle") }</summary>
             <div class="party-quests-body">
+                <label class="radar-chk">
+                    <input type="checkbox" checked={quests.share_live} onchange={Callback::from({ let callback = props.action.clone(); move |event: Event| emit(&callback, Action::ShareLiveQuests { enabled: event.target_unchecked_into::<HtmlInputElement>().checked() }) })} />
+                    { " " }{ label(t, "partyQuestShareLive") }
+                </label>
+                if !quests.recommendations.is_empty() {
+                    <div class="party-note">{ label(t, "partyQuestRecommended") }</div>
+                    {for quests.recommendations.iter().map(|recommendation| html! {
+                        <button key={recommendation.id.clone()} type="button" class="link-btn" title={recommendation.quests.join(" · ")} onclick={Callback::from({ let callback = props.action.clone(); let id = recommendation.id.clone(); move |_| emit(&callback, Action::PickQuestMap { id: id.clone() }) })}>{ format!("{} · {}", recommendation.name, recommendation.shared) }</button>
+                    })}
+                }
                 <p class="party-note">{ label(t, "partyQuestHint") }</p>
                 <label class="radar-chk"><input type="checkbox" checked={quests.show} onchange={show} />{ " " }{ label(t, "partyQuestShow") }</label>
                 <div class="party-row">

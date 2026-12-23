@@ -1,4 +1,4 @@
-use std::{collections::HashMap, rc::{Rc, Weak}, cell::RefCell};
+use std::{collections::{HashMap, BTreeSet}, rc::{Rc, Weak}, cell::RefCell};
 
 use gloo_timers::callback::{Interval, Timeout};
 use js_sys::{encode_uri_component, Date, Function, Math};
@@ -15,6 +15,8 @@ const NAME_KEY: &str = "tarkov.party.name";
 const MEMBER_KEY: &str = "tarkov.party.mid";
 const JOINED_KEY: &str = "tarkov.party.joinedAt";
 const SHARE_KEY: &str = "tarkov.party.share";
+const SHARE_QUESTS_KEY: &str = "tarkov.party.shareQ";
+const QUEST_SEND_MS: f64 = 5500.0;
 const ALIAS_KEY: &str = "tarkov.party.alias";
 const PING_KEY: &str = "tarkov.party.pingMs";
 const PING: &str = r#"{"t":"ping"}"#;
@@ -122,6 +124,26 @@ struct Member {
     last: Option<Position>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct QuestList {
+    m: String,
+    s: Vec<String>,
+}
+
+impl QuestList {
+    fn clean(self) -> Option<Self> {
+        if !matches!(self.m.as_str(), "regular" | "pve") { return None; }
+        let ids: BTreeSet<_> = self.s.into_iter().filter(|id| id.len() == 24 && id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))).collect();
+        Some(Self { m: self.m, s: ids.into_iter().take(60).collect() })
+    }
+
+    fn frame(&self) -> Option<String> {
+        #[derive(Serialize)]
+        struct Frame<'a> { t: &'static str, m: &'a str, s: &'a [String] }
+        serde_json::to_string(&Frame { t: "q", m: &self.m, s: &self.s }).ok()
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 enum ServerMessage {
@@ -132,6 +154,7 @@ enum ServerMessage {
     },
     Join { mid: String, name: String, color: String },
     Leave { mid: String },
+    Q { mid: String, #[serde(flatten)] quests: QuestList },
     Pos { mid: String, name: String, color: String, #[serde(flatten)] position: Position },
     Full,
 }
@@ -178,6 +201,8 @@ struct Snapshot<'a> {
     pause_why: Option<Pause>,
     me: Option<&'a Identity>,
     friends: Vec<FriendView<'a>>,
+    share_quests: bool,
+    friend_quests: &'a HashMap<String, QuestList>,
 }
 
 struct Connection {
@@ -216,6 +241,13 @@ struct State {
     flush: Option<Timeout>,
     pending: Option<String>,
     last_sent: f64,
+    share_quests: bool,
+    my_quests: Option<QuestList>,
+    friend_quests: HashMap<String, QuestList>,
+    quest_sent: Option<QuestList>,
+    quest_at: f64,
+    quest_force: bool,
+    quest_timer: Option<Timeout>,
     last_active: f64,
     retries: u32,
     failures: u32,
@@ -242,6 +274,13 @@ impl State {
             flush: None,
             pending: None,
             last_sent: 0.0,
+            share_quests: get(SHARE_QUESTS_KEY).as_deref() != Some("0"),
+            my_quests: None,
+            friend_quests: HashMap::new(),
+            quest_sent: None,
+            quest_at: 0.0,
+            quest_force: false,
+            quest_timer: None,
             last_active: Date::now(),
             retries: 0,
             failures: 0,
@@ -268,6 +307,8 @@ impl State {
                     rx: friend.received_at,
                 }
             }).collect(),
+            share_quests: self.share_quests,
+            friend_quests: &self.friend_quests,
         }
     }
 
@@ -287,6 +328,11 @@ impl State {
         self.retry_timer = None;
         self.flush = None;
         self.pending = None;
+        self.quest_timer = None;
+        self.quest_sent = None;
+        self.quest_at = 0.0;
+        self.quest_force = false;
+        self.friend_quests.clear();
         self.ping = None;
         self.pong = None;
         if let Some(connection) = self.connection.take() {
@@ -468,8 +514,9 @@ impl Client {
         }
     }
 
-    fn message(&self, generation: u64, message: Option<String>) {
+    fn message(self: &Rc<Self>, generation: u64, message: Option<String>) {
         let on_hello;
+        let on_join;
         let received_position;
         {
             let mut state = self.state.borrow_mut();
@@ -477,11 +524,15 @@ impl Client {
             state.pong = None; // Any application frame acknowledges the heartbeat, including pong.
             let Some(message) = message.and_then(|message| serde_json::from_str(&message).ok()) else { return };
             on_hello = matches!(message, ServerMessage::Hello { .. });
+            on_join = matches!(message, ServerMessage::Join { .. });
             received_position = matches!(message, ServerMessage::Pos { .. });
             match message {
                 ServerMessage::Hello { you, members } => {
                     state.status = Status::On;
                     state.me = you;
+                    state.friend_quests.clear();
+                    state.quest_sent = None;
+                    state.quest_at = 0.0;
                     remember_activity();
                     state.friends = members.into_iter().map(|member| Friend {
                         mid: member.mid,
@@ -499,8 +550,14 @@ impl Client {
                     state.friends.push(Friend { mid, name, color, online: true, position, received_at: None });
                 }
                 ServerMessage::Leave { mid } => {
+                    state.friend_quests.remove(&mid);
                     for friend in &mut state.friends {
                         if friend.mid == mid { friend.online = false; }
+                    }
+                }
+                ServerMessage::Q { mid, quests } => {
+                    if state.friends.iter().any(|friend| friend.mid == mid && friend.online) {
+                        if let Some(quests) = quests.clean() { state.friend_quests.insert(mid, quests); }
                     }
                 }
                 ServerMessage::Pos { mid, name, color, position } => {
@@ -518,11 +575,49 @@ impl Client {
             }
         }
         self.publish();
+        if on_hello || on_join { self.push_quests(true); }
         if on_hello {
             let _ = self.on_hello.call0(&JsValue::UNDEFINED);
         }
         if received_position {
             self.count("pr");
+        }
+    }
+
+    fn push_quests(self: &Rc<Self>, force: bool) {
+        let mut state = self.state.borrow_mut();
+        state.quest_force |= force;
+        if !matches!(state.status, Status::On) || !state.connection.as_ref().is_some_and(|connection| connection.socket.ready_state() == WebSocket::OPEN) { return; }
+        let list = if state.share_quests {
+            state.my_quests.clone()
+        } else {
+            state.quest_sent.as_ref().filter(|list| !list.s.is_empty()).map(|list| QuestList { m: list.m.clone(), s: Vec::new() })
+        };
+        let Some(list) = list else { return; };
+        if !state.quest_force && state.quest_sent.as_ref() == Some(&list) { return; }
+        let wait = state.quest_at + QUEST_SEND_MS - Date::now();
+        if wait > 0.0 {
+            if state.quest_timer.is_none() {
+                let weak = Rc::downgrade(self);
+                let generation = state.generation;
+                state.quest_timer = Some(Timeout::new(wait.ceil() as u32, move || {
+                    if let Some(client) = weak.upgrade() {
+                        if client.state.borrow().generation != generation { return; }
+                        client.state.borrow_mut().quest_timer = None;
+                        client.push_quests(false);
+                    }
+                }));
+            }
+            return;
+        }
+        state.quest_timer = None;
+        let sent = list.frame().is_some_and(|message| state.connection.as_ref().is_some_and(|connection| connection.socket.send_with_str(&message).is_ok()));
+        if sent {
+            state.quest_sent = Some(list);
+            state.quest_at = Date::now();
+            state.quest_force = false;
+            drop(state);
+            self.count("pqs");
         }
     }
 
@@ -661,6 +756,18 @@ impl PartySession {
         self.client.state.borrow_mut().share = share;
         save(SHARE_KEY, Some(if share { "1" } else { "0" }));
         self.client.publish();
+    }
+
+    pub fn set_my_quests(&self, value: JsValue) {
+        self.client.state.borrow_mut().my_quests = serde_wasm_bindgen::from_value::<QuestList>(value).ok().and_then(QuestList::clean);
+        self.client.push_quests(false);
+    }
+
+    pub fn set_share_quests(&self, share: bool) {
+        self.client.state.borrow_mut().share_quests = share;
+        save(SHARE_QUESTS_KEY, Some(if share { "1" } else { "0" }));
+        self.client.publish();
+        self.client.push_quests(false);
     }
 
     pub fn send_pos(&self, map: &str, x: f64, z: f64, yaw: f64, at: f64) -> bool {
