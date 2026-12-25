@@ -33,7 +33,8 @@ impl Area {
 }
 
 const CLOSE: Area = Area(1556, 150, 42, 26);
-const ITEM: Area = Area(919, 547, 590, 39);
+const ITEM: Area = Area(919, 524, 590, 62);
+const ITEM_LAST_LINE: Area = Area(919, 547, 590, 39);
 const QUANTITY: Area = Area(1528, 560, 67, 48);
 const QUANTITY_WIDE: Area = Area(1470, 560, 111, 48);
 const UNIT_LABEL: Area = Area(921, 678, 165, 23);
@@ -144,8 +145,26 @@ fn validate_batch(price_for_all: bool, label: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn read_item_name(ocr: &mut OcrEngine, image: &RgbImage) -> Result<String, String> {
+    // The last line stays in place. A wrapped name extends upwards.
+    let upper = Area(919, 534, 590, 14).crop(image);
+    if upper.pixels().filter(|p| p.0.iter().all(|&channel| channel > 175)).count() >= 8 {
+        let scale = if image.width() < 1920 { 3.0 } else { 2.0 };
+        let lines = market::text_lines(ocr.read(&ITEM.crop(image), scale)?);
+        if lines.len() != 2 {
+            return Err("Не удалось прочитать обе строки названия предмета.".into());
+        }
+        return Ok(format!("{} {}", lines[0].0, lines[1].0));
+    }
+    let name = short_line(ocr, image, ITEM_LAST_LINE)?;
+    if name.is_empty() {
+        return field(ocr, image, ITEM_LAST_LINE);
+    }
+    Ok(name)
+}
+
 fn read_selected_item(ocr: &mut OcrEngine, image: &RgbImage) -> Result<SelectedItem, String> {
-    let name = field(ocr, image, ITEM)?;
+    let name = read_item_name(ocr, image)?;
     if name.chars().filter(|c| c.is_alphanumeric()).count() < 4 {
         return Err("Название выбранного предмета должно быть видно.".into());
     }

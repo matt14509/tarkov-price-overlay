@@ -2,7 +2,7 @@ use image::{imageops, RgbImage};
 
 use dact_native::ocr::TextRegion;
 
-use super::{context, digits, field, ruble_symbol, Area, OcrEngine};
+use super::{context, digits, field, ruble_symbol, short_line, Area, OcrEngine};
 
 const CELL: u32 = 63;
 
@@ -120,14 +120,32 @@ fn correct_item_name(s: &str) -> String {
 }
 
 fn item_key(s: &str) -> String {
-    context::menu_text(&correct_item_name(s)).chars().filter(|c| c.is_alphanumeric()).collect()
+    let name = correct_item_name(s);
+    let mut key = String::new();
+    for word in name.split(|c: char| !c.is_alphanumeric()) {
+        let word = context::menu_text(word).replace('h', "н");
+        // OCR can read a Cyrillic word as Latin letters and a digit, e.g. "Ha6op".
+        // Keep digits in model numbers, quantities and room numbers.
+        if let Some((before, after)) = word.split_once('6') {
+            if !before.is_empty() && !after.is_empty()
+                && before.chars().chain(after.chars()).all(|c| ('а'..='я').contains(&c))
+            {
+                key.push_str(before);
+                key.push('б');
+                key.push_str(after);
+                continue;
+            }
+        }
+        key.push_str(&word);
+    }
+    key
 }
 
 pub fn same_name(first: &str, second: &str) -> bool {
     context::same_item_name(first, second) || item_key(first) == item_key(second)
 }
 
-fn text_lines(mut regions: Vec<TextRegion>) -> Vec<(String, (u32, u32))> {
+pub(super) fn text_lines(mut regions: Vec<TextRegion>) -> Vec<(String, (u32, u32))> {
     regions.retain(|r| r.confidence >= 0.65);
     let mid_y = |r: &TextRegion| (r.bounds[0][1] + r.bounds[2][1]) / 2;
     regions.sort_by_key(|r| mid_y(r));
@@ -196,7 +214,15 @@ fn row_condition(ocr: &mut OcrEngine, frame: &RgbImage, y: u32) -> Result<Option
     read_condition(ocr, &area(837, y + 37, 63, 30).crop(frame))
 }
 
-fn row_name(ocr: &mut OcrEngine, frame: &RgbImage, y: u32) -> Result<String, String> {
+fn row_name(ocr: &mut OcrEngine, frame: &RgbImage, y: u32, expected: Option<&str>) -> Result<String, String> {
+    // Read the title as a single line first. Detection can split it into words
+    // and discard the first word when the cursor overlaps the offer.
+    if let Some(item) = expected {
+        let title = short_line(ocr, frame, area(903, y + 6, 427, 19))?;
+        if same_name(&title, item) {
+            return Ok(title);
+        }
+    }
     let lines = text_lines(ocr.read(&area(903, y + 6, 427, 36).crop(frame), 2.0)?);
     let mut names = Vec::new();
     for (title, _) in lines {
@@ -209,23 +235,23 @@ fn row_name(ocr: &mut OcrEngine, frame: &RgbImage, y: u32) -> Result<String, Str
     Ok(names.join(" "))
 }
 
-pub fn table_name(ocr: &mut OcrEngine, frame: &RgbImage) -> Result<Option<String>, String> {
+pub fn table_name(ocr: &mut OcrEngine, frame: &RgbImage, expected: Option<&str>) -> Result<Option<String>, String> {
     if !browse_visible(ocr, frame)? {
         return Ok(None);
     }
-    let name = row_name(ocr, frame, 144)?;
+    let name = row_name(ocr, frame, 144, expected)?;
     Ok((!name.is_empty()).then_some(name))
 }
 
 #[cfg(test)]
 pub fn table_matches(ocr: &mut OcrEngine, frame: &RgbImage, item: &str) -> Result<bool, String> {
-    Ok(table_name(ocr, frame)?.is_some_and(|name| same_name(&name, item)))
+    Ok(table_name(ocr, frame, Some(item))?.is_some_and(|name| same_name(&name, item)))
 }
 
 pub fn table_prices_visible(ocr: &mut OcrEngine, frame: &RgbImage, name: &str) -> Result<bool, String> {
     for row in 0..4 {
         let y = 144 + row * 72;
-        if !same_name(&row_name(ocr, frame, y)?, name) {
+        if !same_name(&row_name(ocr, frame, y, Some(name))?, name) {
             break;
         }
         if matches!(row_price(ocr, frame, y)?, RowPrice::Rubles(_)) {
@@ -331,7 +357,7 @@ pub fn live_prices(ocr: &mut OcrEngine, frame: &RgbImage, item: &str, condition:
     let mut minimum = None;
     for row in 0..12 {
         let y = 144 + row * 72;
-        let name = row_name(ocr, frame, y)?;
+        let name = row_name(ocr, frame, y, Some(item))?;
         if name.is_empty() {
             break;
         }
@@ -635,6 +661,11 @@ mod tests {
     #[test]
     fn verifies_complete_item_name() {
         assert!(same_name("Оперативная память", "Оперативная память"));
+        assert!(same_name("Ha6op медикаментов", "Набор медикаментов"));
+        assert!(same_name("Набор медикаментов", "На6ор медикаментов"));
+        assert!(!same_name("Ha6op медикаментов", "Набор инструментов"));
+        assert!(!same_name("Ключ от комнаты 6", "Ключ от комнаты 8"));
+        assert!(!same_name("Бронежилет 6Б23", "Бронежилет 6Б43"));
         assert!(!same_name("Ключ от комнаты 101", "Ключ от комнаты 102"));
         assert!(!same_name("Фильтр", "Водный фильтр"));
     }

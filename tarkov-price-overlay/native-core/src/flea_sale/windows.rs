@@ -291,8 +291,29 @@ fn open_from_cursor(game: &Game, ocr: &mut OcrEngine, origin: (i32, i32), action
                 if context::read_menu(ocr, before, &current, bounds, action)?.is_some_and(|point| {
                     point.0.abs_diff(command.0) <= 8 && point.1.abs_diff(command.1) <= 8
                 }) {
+                    game.click(game.screen_point(command))?;
                     append_log(&format!("context action={action:?} at {command:?}"));
-                    return game.click(game.screen_point(command));
+                    if action == context::MenuAction::SearchItem {
+                        // Keep the pointer on the command while the game processes the click.
+                        // Retry only if the same menu entry is still under the pointer.
+                        for attempt in 1..=2 {
+                            sleep(Duration::from_millis(400));
+                            let after = game.capture_crop(bounds)?;
+                            if context::read_menu(ocr, before, &after, bounds, action)? != Some(command) {
+                                return Ok(());
+                            }
+                            if attempt == 2 {
+                                return Err("Меню осталось открытым после нажатия «Поиск по предмету». Лот не размещён.".into());
+                            }
+                            let screen = game.screen_point(command);
+                            if capture::cursor() != Some((screen.x, screen.y)) {
+                                return Err("Курсор переместился с пункта «Поиск по предмету».".into());
+                            }
+                            append_log("search menu still open, retrying click");
+                            game.click(screen)?;
+                        }
+                    }
+                    return Ok(());
                 }
             }
         }
@@ -421,13 +442,25 @@ struct MarketSnapshot {
 
 fn wait_market_snapshot(game: &Game, ocr: &mut OcrEngine, expected: Option<&str>) -> Result<MarketSnapshot, String> {
     let started = Instant::now();
+    let mut pointer_cleared = false;
     let mut sorted = false;
     let mut previous_name: Option<String> = None;
     sleep(Duration::from_millis(850));
     loop {
-        let frame = game.full_frame()?;
-        if let Some(name) = market::table_name(ocr, &frame)?.filter(|name| expected.is_none_or(|item| market::same_name(name, item))) {
-            match market::sort_direction(&frame) {
+        let mut frame = game.full_frame()?;
+        if !pointer_cleared && market::active_tab(&frame) == Some(market::SourceTab::Flea) {
+            // Only move away from the first offer after the game has switched tabs.
+            game.move_to(game.screen_point((game.bounds.width / 2, game.bounds.height / 18)))?;
+            pointer_cleared = true;
+            sleep(Duration::from_millis(150));
+            frame = game.full_frame()?;
+            append_log("flea tab active after item search");
+        }
+        let name = market::table_name(ocr, &frame, expected)?;
+        let mut sort = market::Sort::Unknown;
+        if let Some(name) = name.as_ref().filter(|name| expected.is_none_or(|item| market::same_name(name, item))) {
+            sort = market::sort_direction(&frame);
+            match sort {
                 market::Sort::Descending if !sorted => {
                     game.click_at(market::SORT)?;
                     sorted = true;
@@ -436,12 +469,12 @@ fn wait_market_snapshot(game: &Game, ocr: &mut OcrEngine, expected: Option<&str>
                     sleep(Duration::from_millis(850));
                     continue;
                 }
-                market::Sort::Ascending if market::table_prices_visible(ocr, &frame, &name)? => {
-                    if previous_name.as_deref().is_some_and(|previous| market::same_name(previous, &name)) {
+                market::Sort::Ascending if market::table_prices_visible(ocr, &frame, name)? => {
+                    if previous_name.as_deref().is_some_and(|previous| market::same_name(previous, name)) {
                         append_log(&format!("market snapshot='{name}' after {}ms", started.elapsed().as_millis()));
-                        return Ok(MarketSnapshot { name, frame });
+                        return Ok(MarketSnapshot { name: name.clone(), frame });
                     }
-                    previous_name = Some(name);
+                    previous_name = Some(name.clone());
                 }
                 _ => previous_name = None,
             }
@@ -449,7 +482,19 @@ fn wait_market_snapshot(game: &Game, ocr: &mut OcrEngine, expected: Option<&str>
             previous_name = None;
         }
         if started.elapsed() >= Duration::from_secs(15) {
-            return Err("Предложения не загрузились после поиска по предмету. Лот не размещён.".into());
+            append_log(&format!("market timeout expected={expected:?} row={name:?} sort={sort:?}"));
+            let reason = match name {
+                None if matches!(market::active_tab(&frame), Some(market::SourceTab::Character | market::SourceTab::Traders)) => {
+                    "После нажатия «Поиск по предмету» игра не открыла барахолку."
+                }
+                None => "Не удалось распознать первую строку предложений.",
+                Some(name) if expected.is_some_and(|item| !market::same_name(&name, item)) => {
+                    "Название в предложениях не совпало с выбранным предметом."
+                }
+                _ if sort != market::Sort::Ascending => "Не удалось подтвердить сортировку по возрастанию цены.",
+                _ => "Не удалось подтвердить цену в рублях в первых четырёх предложениях.",
+            };
+            return Err(format!("{reason} Лот не размещён."));
         }
         sleep(Duration::from_millis(300));
     }
@@ -537,6 +582,7 @@ fn sell(game: &Game, engine: &mut Option<OcrEngine>, quote: bool, origin: (i32, 
         open_from_cursor(game, ocr, origin, context::MenuAction::CreateLot)?;
         let (original, item) = offer_frame(game, ocr)?;
         if !market::same_name(&snapshot.name, &item.name) {
+            append_log(&format!("market item='{}' selected item='{}'", snapshot.name, item.name));
             return Err("Предложения относятся к другому предмету. Лот не размещён.".into());
         }
         (original, item, snapshot, None)
