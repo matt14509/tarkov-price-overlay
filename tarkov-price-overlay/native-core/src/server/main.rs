@@ -147,7 +147,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::thread::sleep(Duration::from_millis(40));
             shots.auto_shot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).tick(|| {
                 let install = shots.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).effective_install();
-                shots.raid_logs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).active(install.as_deref(), chrono::Utc::now().timestamp())
+                shots.raid_logs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).screenshot_phase(install.as_deref(), chrono::Utc::now().timestamp())
             });
         }
     });

@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use dact_native::game_paths::{read_json, save_json};
+use crate::raid_logs::ScreenshotPhase;
 use crate::{error, App, HttpResult};
 
 const PAUSE: u16 = 0x13;
@@ -60,6 +61,8 @@ pub struct Controller {
     enabled: bool,
     in_game: bool,
     in_raid: bool,
+    deploying: Option<i64>,
+    deployment_captured: Option<i64>,
     next_raid_check: f64,
     previous_down: bool,
     manual_down: bool,
@@ -74,7 +77,7 @@ impl Controller {
         let path = directory.join("screenshot-keys.json");
         let value = read_json(&path).unwrap_or_default();
         let (toggle, manual) = parse_keys(value["key"].as_str().unwrap_or("Pause"), value["manual_key"].as_str()).unwrap_or((PAUSE, None));
-        Self { path, at: Instant::now(), game_key_at: None, game_key: PRINT, toggle, manual, enabled: false, in_game: false, in_raid: false, next_raid_check: 0.0, previous_down: false, manual_down: false, next_shot: 0.0, suppress_until: 0.0, count: 0, error: None }
+        Self { path, at: Instant::now(), game_key_at: None, game_key: PRINT, toggle, manual, enabled: false, in_game: false, in_raid: false, deploying: None, deployment_captured: None, next_raid_check: 0.0, previous_down: false, manual_down: false, next_shot: 0.0, suppress_until: 0.0, count: 0, error: None }
     }
 
     fn refresh_game_key(&mut self) {
@@ -91,7 +94,7 @@ impl Controller {
 
     pub fn status(&mut self) -> Value {
         self.refresh_game_key();
-        json!({"enabled": self.enabled, "in_game": self.in_game, "in_raid": self.in_raid, "interval_ms": 3000, "count": self.count, "error": self.error, "key": name(self.toggle), "manual_key": self.manual.map(name), "game_key": name(self.game_key)})
+        json!({"enabled": self.enabled, "in_game": self.in_game, "in_raid": self.enabled && self.in_raid, "interval_ms": 3000, "count": self.count, "error": self.error, "key": name(self.toggle), "manual_key": self.manual.map(name), "game_key": name(self.game_key)})
     }
 
     fn enable(&mut self, enabled: bool) {
@@ -105,7 +108,6 @@ impl Controller {
             self.next_raid_check = 0.0;
         } else {
             self.in_game = false;
-            self.in_raid = false;
             self.suppress_until = 0.0;
         }
     }
@@ -129,7 +131,7 @@ impl Controller {
         Ok(self.status())
     }
 
-    fn step(&mut self, now: f64, key_state: impl Fn(u16) -> u16, focused: impl Fn() -> bool, in_raid: impl FnOnce() -> bool, send: impl FnOnce(u16) -> bool) {
+    fn step(&mut self, now: f64, key_state: impl Fn(u16) -> u16, focused: impl Fn() -> bool, phase: impl FnOnce() -> ScreenshotPhase, send: impl FnOnce(u16) -> bool) {
         let toggle = key_state(self.toggle);
         let manual = self.manual.map(&key_state).unwrap_or(0);
         let mut toggle_pressed = !self.previous_down && toggle & 0x8001 != 0;
@@ -143,29 +145,39 @@ impl Controller {
         if toggle_pressed && now >= self.suppress_until && (self.manual.is_some() || self.toggle != self.game_key) {
             self.enable(!self.enabled);
         }
-        let game_focused = (self.enabled || manual_pressed) && focused();
-        self.in_game = self.enabled && game_focused;
         let due = self.in_game && now >= self.next_shot;
-        if !self.enabled {
-            self.in_raid = false;
-        } else if now >= self.next_raid_check || due && self.in_raid {
+        if now >= self.next_raid_check || due && self.in_raid {
             self.next_raid_check = now + 0.5;
-            self.in_raid = in_raid();
-            if !self.in_raid {
+            let phase = phase();
+            let in_raid = phase == ScreenshotPhase::Raid;
+            let deploying = match phase {
+                ScreenshotPhase::Deploying(id) => Some(id),
+                _ => None,
+            };
+            if (self.in_raid, self.deploying) != (in_raid, deploying) {
                 self.next_shot = 0.0;
             }
+            self.in_raid = in_raid;
+            self.deploying = deploying;
         }
+        let deployment = self.deploying.filter(|id| Some(*id) != self.deployment_captured);
+        let game_focused = (self.enabled || manual_pressed || deployment.is_some()) && focused();
+        self.in_game = self.enabled && game_focused;
         if !game_focused {
             return;
         }
-        let timed = self.in_raid && now >= self.next_shot;
-        if !timed && !manual_pressed {
+        let timed = self.enabled && self.in_raid && now >= self.next_shot;
+        let deployment_due = deployment.is_some() && now >= self.next_shot;
+        if !timed && !deployment_due && !manual_pressed {
             return;
         }
-        if self.in_raid {
+        if self.in_raid || deployment.is_some() {
             self.next_shot = now + 3.0;
         }
         if manual_pressed && self.manual == Some(self.game_key) {
+            if deployment.is_some() {
+                self.deployment_captured = deployment;
+            }
             return;
         }
         let ok = send(self.game_key);
@@ -176,9 +188,12 @@ impl Controller {
         if self.manual == Some(self.game_key) {
             self.manual_down = key_state(self.game_key) & 0x8000 != 0;
         }
-        if self.enabled {
+        if self.enabled || deployment.is_some() {
             if ok {
-                self.count += u64::from(timed);
+                if deployment.is_some() {
+                    self.deployment_captured = deployment;
+                }
+                self.count += u64::from(timed || deployment.is_some());
                 self.error = None;
             } else {
                 self.error = Some("uipi");
@@ -186,9 +201,9 @@ impl Controller {
         }
     }
 
-    pub fn tick(&mut self, in_raid: impl FnOnce() -> bool) {
+    pub fn tick(&mut self, phase: impl FnOnce() -> ScreenshotPhase) {
         self.refresh_game_key();
-        self.step(self.at.elapsed().as_secs_f64(), key_state, game_focused, in_raid, send_key);
+        self.step(self.at.elapsed().as_secs_f64(), key_state, game_focused, phase, send_key);
     }
 
     pub fn initialize(&mut self) {
@@ -299,15 +314,34 @@ mod tests {
         assert_eq!(controller.game_key, 0x7a);
         controller.manual = Some(controller.game_key);
         let mut sent = Vec::new();
-        controller.step(0.0, |key| if key == PAUSE { 0x8000 } else { 0 }, || true, || false, |key| { sent.push(key); true });
+        controller.step(0.0, |key| if key == PAUSE { 0x8000 } else { 0 }, || true, || ScreenshotPhase::Idle, |key| { sent.push(key); true });
         assert!(controller.enabled);
         assert!(sent.is_empty());
-        controller.step(1.0, |_| 0, || false, || true, |key| { sent.push(key); true });
+        controller.step(1.0, |_| 0, || false, || ScreenshotPhase::Raid, |key| { sent.push(key); true });
         assert!(sent.is_empty());
-        controller.step(2.0, |_| 0, || true, || true, |key| { sent.push(key); true });
+        controller.step(2.0, |_| 0, || true, || ScreenshotPhase::Raid, |key| { sent.push(key); true });
         assert_eq!(sent, [0x7a]);
-        controller.step(2.1, |key| if key == 0x7a { 0x8000 } else { 0 }, || true, || true, |key| { sent.push(key); true });
+        controller.step(2.1, |key| if key == 0x7a { 0x8000 } else { 0 }, || true, || ScreenshotPhase::Raid, |key| { sent.push(key); true });
         assert_eq!(sent, [0x7a]);
         assert_eq!(controller.count, 1);
+    }
+
+    #[test]
+    fn captures_each_deployment_once_even_with_autoshot_disabled() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut controller = Controller::load(directory.path());
+        let mut sent = Vec::new();
+        for (time, focused, phase) in [
+            (0.0, true, ScreenshotPhase::Idle),
+            (1.0, false, ScreenshotPhase::Deploying(100)),
+            (2.0, true, ScreenshotPhase::Deploying(100)),
+            (7.0, true, ScreenshotPhase::Deploying(100)),
+            (8.0, true, ScreenshotPhase::Raid),
+            (9.0, true, ScreenshotPhase::Deploying(200)),
+        ] {
+            controller.step(time, |_| 0, || focused, || phase, |key| { sent.push((time, key)); true });
+        }
+        assert_eq!(sent, [(2.0, PRINT), (9.0, PRINT)]);
+        assert!(!controller.enabled);
     }
 }

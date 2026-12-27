@@ -37,6 +37,7 @@ enum Mark {
     End,
     Load,
     Menu,
+    Deploying,
     Started,
 }
 
@@ -52,7 +53,7 @@ fn parse(reader: impl BufRead) -> std::io::Result<Parsed> {
     for line in reader.split(b'\n') {
         let line = line?;
         let line = String::from_utf8_lossy(&line);
-        if !(line.contains("scene preset path") || line.contains("GameStarted") || line.contains("PrepareSelectedProfileLocally") || line.contains("/client/match/local/end") || line.contains("ProfileId:") || line.contains("profileStatus")) {
+        if !(line.contains("scene preset path") || line.contains("GameStarted") || line.contains("|GameStarting:") || line.contains("PrepareSelectedProfileLocally") || line.contains("/client/match/local/end") || line.contains("ProfileId:") || line.contains("profileStatus")) {
             continue;
         }
         let Some(ts) = line.get(..19).and_then(|value| NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S").ok()).and_then(|value| Local.from_local_datetime(&value).earliest()).map(|value| value.timestamp()) else {
@@ -61,7 +62,17 @@ fn parse(reader: impl BufRead) -> std::io::Result<Parsed> {
         if let Some(groups) = PRESET.captures(&line) {
             result.loads.push(Load { ts, preset: groups[1].to_owned(), map: map_from_preset(&groups[1]) });
         }
-        let mark = if line.contains("GameStarted") { Some(Mark::Started) } else if line.contains("PrepareSelectedProfileLocally") { Some(Mark::Menu) } else if line.contains("/client/match/local/end") { Some(Mark::End) } else { None };
+        let mark = if line.contains("GameStarted") {
+            Some(Mark::Started)
+        } else if line.contains("|GameStarting:") {
+            Some(Mark::Deploying)
+        } else if line.contains("PrepareSelectedProfileLocally") {
+            Some(Mark::Menu)
+        } else if line.contains("/client/match/local/end") {
+            Some(Mark::End)
+        } else {
+            None
+        };
         if let Some(mark) = mark {
             result.marks.push((ts, mark));
         }
@@ -91,6 +102,13 @@ pub struct Timeline {
 pub struct RaidState {
     pub state: &'static str,
     pub ts: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenshotPhase {
+    Idle,
+    Deploying(i64),
+    Raid,
 }
 
 #[derive(Clone, Copy)]
@@ -226,10 +244,10 @@ impl Logs {
         timeline
     }
 
-    pub fn active(&mut self, install: Option<&Path>, now: i64) -> bool {
+    pub fn screenshot_phase(&mut self, install: Option<&Path>, now: i64) -> ScreenshotPhase {
         let folders = install.map(dact_native::game_paths::list_log_folders).unwrap_or_default();
         let latest = &folders[folders.len().saturating_sub(1)..];
-        self.timeline(latest, true).active(now)
+        self.timeline(latest, true).screenshot_phase(now)
     }
 }
 
@@ -245,6 +263,28 @@ impl Timeline {
             return false;
         };
         now - start <= MAX_AGE && !self.loads.iter().any(|load| load.ts > start) && !self.marks.iter().any(|(ts, mark)| *ts >= start && matches!(mark, Mark::Menu | Mark::End))
+    }
+
+    fn screenshot_phase(&self, now: i64) -> ScreenshotPhase {
+        if self.active(now) {
+            return ScreenshotPhase::Raid;
+        }
+        let Some(load) = self.loads.last() else {
+            return ScreenshotPhase::Idle;
+        };
+        let mut countdown = None;
+        for &(ts, mark) in self.marks.iter().filter(|(ts, _)| *ts >= load.ts) {
+            match mark {
+                Mark::Deploying => { countdown.get_or_insert(ts); }
+                Mark::Menu | Mark::End | Mark::Started => countdown = None,
+                Mark::Load => {}
+            }
+        }
+        if countdown.is_some_and(|ts| (0..=30).contains(&(now - ts))) {
+            ScreenshotPhase::Deploying(load.ts)
+        } else {
+            ScreenshotPhase::Idle
+        }
     }
 
     pub fn state(&self) -> RaidState {
@@ -321,6 +361,21 @@ impl Timeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deployment_phase_requires_a_current_countdown() {
+        let parsed = parse(b"2026-12-27 01:00:00.000|application|scene preset path:maps/shoreline_preset.bundle\n2026-12-27 01:01:04.900|application|GameStarting:71.23\n2026-12-27 01:01:16.900|application|GameStarted:82.81\n2026-12-27 01:02:00.000|backend|/client/match/local/end\n".as_slice()).unwrap();
+        let mut timeline = Timeline { loads: parsed.loads, marks: parsed.marks, profiles: parsed.profiles };
+        let load = timeline.loads[0].ts;
+        let mut later = timeline.marks.split_off(1).into_iter();
+        assert_eq!(timeline.screenshot_phase(load + 62), ScreenshotPhase::Idle);
+        assert_eq!(timeline.screenshot_phase(load + 64), ScreenshotPhase::Deploying(load));
+        assert_eq!(timeline.screenshot_phase(load + 95), ScreenshotPhase::Idle);
+        timeline.marks.extend(later.next());
+        assert_eq!(timeline.screenshot_phase(load + 76), ScreenshotPhase::Raid);
+        timeline.marks.extend(later);
+        assert_eq!(timeline.screenshot_phase(load + 120), ScreenshotPhase::Idle);
+    }
 
     #[test]
     fn excludes_screenshots_taken_after_raid_end_and_detects_next_load() {
