@@ -306,9 +306,14 @@ pub struct TableOffer {
 }
 
 fn limited_key(item: &str) -> bool {
-    let name = item.trim().to_lowercase();
-    ["ключ ", "ключ-карта", "ключ–карта", "ключ‑карта", "электронный ключ", "механический ключ", "карта доступа"]
-        .into_iter().any(|prefix| name.starts_with(prefix))
+    let name = normalize_homoglyphs(item);
+    let mut words = name.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty());
+    matches!(
+        (words.next(), words.next()),
+        (Some("ключ" | "ключкарта"), _)
+            | (Some("электронный" | "механический"), Some("ключ"))
+            | (Some("карта"), Some("доступа"))
+    )
 }
 
 fn key_uses_area(y: u32) -> Area {
@@ -673,6 +678,22 @@ pub fn scrollbar_center(frame: &RgbImage) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prices_yellow_keycard_with_mixed_script_hover_and_listing_names() {
+        let hovered = "Ключ-картa TerraGrouр Labs (Keлтaя)";
+        let selected = "Ключ-карта TerraGrouр Labs (Keлтая)";
+        assert!(limited_key(hovered));
+        assert!(limited_key("Ключ-кaрта TerraGrouр Labs (Keлтaя)"));
+        assert!(!limited_key("Ключница"));
+        let Some(path) = std::env::var_os("YELLOW_CARD_FLEA_SHOT") else { return };
+        let frame = image::open(path).unwrap().into_rgb8();
+        let mut ocr = OcrEngine::open(&super::super::assets().unwrap()).unwrap();
+        let offer = table_offer(&mut ocr, &frame, Some(hovered)).unwrap().unwrap();
+        let prices = offer.prices(&mut ocr, &frame, selected).unwrap();
+        assert_eq!(prices, Some(MarketPrices { first: 720_000, second: Some(755_555) }));
+        assert_eq!(prices.unwrap().listing_price(10).unwrap(), 719_999);
+    }
 
     #[test]
     fn black_keycard_prices_ignore_used_offers() {
