@@ -65,15 +65,22 @@ pub fn menu_regions((width, height): (u32, u32), (x, y): (u32, u32)) -> [Crop; 2
     ]
 }
 
-pub fn hovered_item(ocr: &mut OcrEngine, frame: &RgbImage, point: (u32, u32)) -> Result<String, String> {
-    let bounds = nearby(frame.dimensions(), point, 660, 185);
-    let (left, top, _, _) = bounds;
-    let image = crop(frame, bounds);
+pub fn hover_bounds((width, height): (u32, u32), point: (u32, u32)) -> Crop {
+    nearby((width, height), point, 660, 185)
+}
+
+pub fn hovered_item_in_crop(
+    ocr: &mut OcrEngine,
+    image: &RgbImage,
+    (left, top, _, _): Crop,
+    point: (u32, u32),
+    frame_height: u32,
+) -> Result<String, String> {
     let bgr: Vec<u8> = image.pixels().flat_map(|pixel| [pixel[2], pixel[1], pixel[0]]).collect();
     let panel = tooltip::Image::from_bgr(&bgr, image.width() as usize, image.height() as usize, 3, false);
-    let (x, y, w, h) = panel.find_near(frame.height() as i32, (point.0 - left) as i32, (point.1 - top) as i32)
+    let (x, y, w, h) = panel.find_near(frame_height as i32, (point.0 - left) as i32, (point.1 - top) as i32)
         .first().ok_or("Подсказка предмета под курсором не найдена.")?.bounds();
-    let tip = imageops::crop_imm(&image, x, y, w, h).to_image();
+    let tip = imageops::crop_imm(image, x, y, w, h).to_image();
     let regions = ocr.read(&tip, 2.0)?;
     let mut regions = regions.into_iter().filter(|region| region.confidence >= 0.79).collect::<Vec<_>>();
     regions.sort_by_key(|region| region.bounds[0][1]);
@@ -86,6 +93,12 @@ pub fn hovered_item(ocr: &mut OcrEngine, frame: &RgbImage, point: (u32, u32)) ->
         return Err("Подсказка не содержит имени предмета.".into());
     }
     Ok(item)
+}
+
+pub fn hovered_item(ocr: &mut OcrEngine, frame: &RgbImage, point: (u32, u32)) -> Result<String, String> {
+    let bounds = hover_bounds(frame.dimensions(), point);
+    let image = crop(frame, bounds);
+    hovered_item_in_crop(ocr, &image, bounds, point, frame.height())
 }
 
 fn mid_y(region: &TextRegion) -> u32 {
@@ -179,6 +192,30 @@ fn pixel_changed(old: &image::Rgb<u8>, new: &image::Rgb<u8>) -> bool {
 fn visibly_changed(before: &RgbImage, opened: &RgbImage) -> bool {
     before.pixels().zip(opened.pixels()).step_by(12)
         .filter(|(old, new)| pixel_changed(old, new)).take(12).count() == 12
+}
+
+pub fn verify_menu_row(
+    ocr: &mut OcrEngine,
+    before: &RgbImage,
+    current: &RgbImage,
+    (left, top, width, height): Crop,
+    command: (u32, u32),
+    action: MenuAction,
+) -> Result<bool, String> {
+    if command.1 < top {
+        return Ok(false);
+    }
+    let rel_y = command.1 - top;
+    let y0 = rel_y.saturating_sub(22);
+    let y1 = height.min(rel_y + 22);
+    if y1 <= y0 || width == 0 {
+        return Ok(false);
+    }
+    let row = (0, y0, width, y1 - y0);
+    let before_row = crop(before, row);
+    let current_row = crop(current, row);
+    Ok(read_menu(ocr, &before_row, &current_row, (left, top + y0, width, y1 - y0), action)?
+        .is_some_and(|pt| pt.0.abs_diff(command.0) <= 8 && pt.1.abs_diff(command.1) <= 8))
 }
 
 pub fn read_menu(ocr: &mut OcrEngine, before: &RgbImage, opened: &RgbImage, (left, top, _, _): Crop, action: MenuAction) -> Result<Option<(u32, u32)>, String> {

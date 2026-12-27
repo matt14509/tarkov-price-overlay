@@ -95,6 +95,13 @@ fn field(ocr: &mut OcrEngine, image: &RgbImage, area: Area) -> Result<String, St
     Ok(regions.into_iter().map(|region| region.text).collect::<Vec<_>>().join(" "))
 }
 
+pub(crate) fn item_field_scaled(ocr: &mut OcrEngine, image: &RgbImage, area: Area, scale: f32) -> Result<String, String> {
+    let mut regions = ocr.read(&area.crop(image), scale)?;
+    regions.retain(|region| region.confidence >= 0.55);
+    regions.sort_by_key(|region| region.bounds[0][0]);
+    Ok(regions.into_iter().map(|region| region.text).collect::<Vec<_>>().join(" "))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct SelectedItem {
     name: String,
@@ -103,7 +110,7 @@ struct SelectedItem {
 
 impl SelectedItem {
     fn verify(&self, current: &Self) -> Result<(), String> {
-        if !context::same_item_name(&self.name, &current.name) {
+        if !market::same_name(&self.name, &current.name) {
             return Err("Выбранный предмет изменился. Лот не размещён.".into());
         }
         if self.quantity != current.quantity {
@@ -150,7 +157,7 @@ fn read_item_name(ocr: &mut OcrEngine, image: &RgbImage) -> Result<String, Strin
     let upper = Area(919, 534, 590, 14).crop(image);
     if upper.pixels().filter(|p| p.0.iter().all(|&channel| channel > 175)).count() >= 8 {
         let scale = if image.width() < 1920 { 3.0 } else { 2.0 };
-        let lines = market::text_lines(ocr.read(&ITEM.crop(image), scale)?);
+        let lines = market::text_lines(ocr.read(&ITEM.crop(image), scale)?, 0.55);
         if lines.len() != 2 {
             return Err("Не удалось прочитать обе строки названия предмета.".into());
         }
@@ -158,7 +165,7 @@ fn read_item_name(ocr: &mut OcrEngine, image: &RgbImage) -> Result<String, Strin
     }
     let name = short_line(ocr, image, ITEM_LAST_LINE)?;
     if name.is_empty() {
-        return field(ocr, image, ITEM_LAST_LINE);
+        return item_field_scaled(ocr, image, ITEM_LAST_LINE, 2.0);
     }
     Ok(name)
 }
@@ -252,8 +259,7 @@ fn run() -> Result<(), String> {
             return Err(FRAME_SIZE_ERROR.into());
         }
         let mut ocr = OcrEngine::open(&assets()?)?;
-        let condition = arguments.next().map(|value| market::parse_condition(&value.to_string_lossy()).ok_or("Нужна прочность в формате 50/100.")).transpose()?;
-        let prices = market::live_prices(&mut ocr, &frame, &item.to_string_lossy(), condition)?
+        let prices = market::live_prices(&mut ocr, &frame, &item.to_string_lossy())?
             .ok_or("Действующее предложение в рублях не подтверждено.")?;
         println!("Минимум {} ₽ · второй {:?} ₽ · цена выставления {} ₽", prices.first, prices.second, prices.listing_price(DEFAULT_PRICE_GAP)?);
         return Ok(());
@@ -273,8 +279,7 @@ fn run() -> Result<(), String> {
         if !dialog::submit_visible(&mut ocr, &image)? {
             return Err("Кнопка «Разместить лот» не распознана.".into());
         }
-        let condition = market::selected_condition(&mut ocr, &image, item.quantity)?;
-        println!("Выбран предмет {} · количество {} · прочность {condition:?}. Для цены используйте --inspect-market.", item.name, item.quantity);
+        println!("Выбран предмет {} · количество {}. Для цены используйте --inspect-market.", item.name, item.quantity);
         return Ok(());
     }
     let quote = mode.as_deref().is_some_and(|arg| arg == "--quote");
