@@ -57,7 +57,7 @@ import { computeQuestArrows } from "./questArrows.js";
 import { activeArrowFocusSet, filterQuestsForArrows, questArrowId, uniqueArrowQuests } from "./questArrowFocus.js";
 import { EXTRACT_SHIELD, extractBadgeSize, extractFactionTheme, isExtractVisible } from "./extractIcon.js";
 import { clusterPmcSpawns, PMC_SPAWN_STYLE, pmcSpawnRadius } from "./pmcSpawns.js";
-import { PMC_THREAT_MAX_WINDOW_SEC, computePmcThreats } from "./pmcThreat.js";
+import { PMC_SPAWN_CAPTURE_WINDOW_SEC, computePmcThreats } from "./pmcThreat.js";
 import { nearbyLootDoors, RICH_LOOT_KEYS } from "./lootAccess.js";
 import { CACHE_CONTAINER_KEYS, FIND_LOOT_PCT_OPTIONS, filterVisibleLootContainers, formatLootHitPct, loadHideCaches, loadMinLootPct, loadSavedLootIds, matchLootContainers, saveHideCaches, saveLootIds, saveMinLootPct, } from "./lootFind.js";
 const ROT_KEY = "tarkov.radar.mapRot.v2"; // {[slug]: 0|90|180|270} — v2: 기본 회전이 tarkov.dev 지도 방향으로 바뀌어 옛 수동 회전은 버린다
@@ -285,17 +285,13 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     const nowMs = Date.now();
     const hasFriends = !!friends?.length;
     const showPmcThreat = layers.pmcThreat && data.raid_side === "pmc";
-    const liveThreatWindow = showPmcThreat &&
-        data.raid?.state === "raid" &&
-        data.raid_started_ts != null &&
-        nowMs / 1000 - data.raid_started_ts <= PMC_THREAT_MAX_WINDOW_SEC + 5;
     const liveClock = data.raid?.state === "raid";
     viewEffect(() => {
-        if (!hasFriends && !liveThreatWindow && !liveClock)
+        if (!hasFriends && !liveClock)
             return;
         const iv = window.setInterval(() => setTick((n) => n + 1), 1000);
         return () => window.clearInterval(iv);
-    }, [hasFriends, liveThreatWindow, liveClock]);
+    }, [hasFriends, liveClock]);
     const slug = data.map?.id ?? null;
     const documentSpawns = battlePassDocumentsForMap(slug);
     const { doc, err } = useMapDoc(slug, lang, data.quest_mode ?? data.setting_mode ?? "regular");
@@ -654,23 +650,23 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     // 레이드가 바뀌면 지난 지점을 비우고, 그 레이드의 첫 위치가 스폰 무리 근처면 거기 붙여 둔 계획을 띄운다
     const raidKey = `${slug ?? ""}|${data.raid_ts ?? ""}`;
     const trail = rustUi().route_trail(raidKey, me?.x, me?.z, data.map_source === "log");
-    const threatElapsed = data.raid_started_ts != null
-        ? data.raid?.state === "raid"
-            ? Math.max(0, nowMs / 1000 - data.raid_started_ts)
-            : me
-                ? Math.max(0, me.ts - data.raid_started_ts)
-                : null
-        : null;
-    const ownSpawnAnchor = trail[0]
-        ? { x: trail[0][0], z: trail[0][1] }
-        : me
-            ? { x: me.x, z: me.z }
-            : null;
-    const pmcThreats = viewMemo(() => {
-        if (!showPmcThreat || !me || !pmcSpawns.length)
+    const ownSpawn = viewRef(null);
+    const livePmcMap = liveClock && data.map_source === "log" && data.raid_side === "pmc";
+    const shotElapsed = me && data.raid_started_ts != null ? me.ts - data.raid_started_ts : null;
+    if (ownSpawn.current?.raidKey !== raidKey)
+        ownSpawn.current = null;
+    if (livePmcMap && !ownSpawn.current && shotElapsed != null && shotElapsed >= 0 && shotElapsed <= PMC_SPAWN_CAPTURE_WINDOW_SEC)
+        ownSpawn.current = { raidKey, position: me };
+    const ownSpawnAnchor = ownSpawn.current?.position ?? null;
+    const showNearbySpawns = livePmcMap && shotElapsed != null && shotElapsed >= 0 && (layers.pmcSpawns || showPmcThreat);
+    const threatElapsed = showNearbySpawns ? nowMs / 1000 - data.raid_started_ts : null;
+    const nearbySpawns = viewMemo(() => {
+        if (!showNearbySpawns)
             return [];
         return computePmcThreats({ me, pmcSpawns, ownAnchor: ownSpawnAnchor, elapsedSec: threatElapsed });
-    }, [showPmcThreat, me?.x, me?.z, ownSpawnAnchor?.x, ownSpawnAnchor?.z, pmcSpawns, threatElapsed]);
+    }, [showNearbySpawns, me?.x, me?.y, me?.z, ownSpawnAnchor, pmcSpawns, threatElapsed]);
+    const showSpawnCatalog = !liveClock || data.map_source === "manual" || data.raid_side === "scav";
+    const visiblePmcSpawns = showSpawnCatalog ? pmcSpawns : nearbySpawns;
     // 남은 레이드 시간(초) 어림: PMC 는 처음부터 들어가므로 '맵 로딩 시각 + 맵 레이드 길이'. 스캐브는 중간 투입이라 알 수 없다(null → 직접 입력)
     const clock = data.raid?.state === "raid" ? data.raid_clock : null;
     const exactLeft = clock?.end != null ? Math.round(clock.end - nowMs / 1000) : null;
@@ -1431,11 +1427,11 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
                         btrRanges,
                         switches: layers.switches ? (doc.switches ?? []).map((sw) => ({ pin: pin({ name: sw.name || t.radarLayerSwitches, p: sw.p, sw: sw.exits?.map((exit) => ({ ...exit, kind: "exit" })) }), exits: sw.exits ?? [] })) : [],
                         player: me ? [me.x, me.y, me.z] : null,
-                        threats: pmcThreats.map((threat) => ({
+                        threats: (showPmcThreat ? nearbySpawns : []).map((threat) => ({
                             p: threat.p, opacity: op(...threat.p), reached: threat.reached, radius: threat.reachM > 15 ? Math.min(threat.reachM, threat.distM + 35) * v.s : 0,
-                            caption: data.raid_started_ts == null ? `${Math.round(threat.distM)}m · ~${threat.etaSec}s` : threat.reached ? t.radarThreatNow : `~${threat.remainSec}s`,
+                            caption: threat.reached ? t.radarThreatNow : `~${threat.remainSec}s`,
                         })),
-                        spawns: layers.pmcSpawns ? pmcSpawns.map((spawn) => pin({ name: t.radarLayerPmcSpawns, p: spawn.p })) : [],
+                        spawns: layers.pmcSpawns ? visiblePmcSpawns.map((spawn) => pin({ name: t.radarLayerPmcSpawns, p: spawn.p })) : [],
                         extracts: doc.extracts.flatMap((exit, index) => {
                             if (!showEx(exit))
                                 return [];

@@ -229,7 +229,16 @@ pub fn cluster_pmc_spawns(
 #[derive(Clone, Copy, Deserialize)]
 struct MapPoint {
     x: f64,
+    y: f64,
     z: f64,
+}
+
+impl MapPoint {
+    fn distance_to_spawn(self, spawn: &Cluster) -> f64 {
+        (self.x - spawn.p[0])
+            .hypot(self.z - spawn.p[2])
+            .hypot(self.y - spawn.p[1])
+    }
 }
 
 #[derive(Deserialize)]
@@ -241,9 +250,7 @@ struct ThreatInput {
     elapsed_sec: Option<f64>,
     max_window_sec: f64,
     sprint_mps: f64,
-    own_spawn_radius_m: f64,
     max_enemy_dist_m: f64,
-    top_n: usize,
 }
 
 #[derive(Serialize)]
@@ -251,7 +258,6 @@ struct ThreatInput {
 struct Threat {
     p: [f64; 3],
     dist_m: f64,
-    eta_sec: f64,
     reach_m: f64,
     remain_sec: f64,
     reached: bool,
@@ -259,42 +265,59 @@ struct Threat {
 
 #[wasm_bindgen]
 pub fn compute_pmc_threats(input: JsValue) -> Result<JsValue, JsValue> {
-    let input: ThreatInput = read(input)?;
-    let mut threats = Vec::new();
-    if input
+    write(&nearby_pmc_threats(read(input)?))
+}
+
+fn nearby_pmc_threats(input: ThreatInput) -> Vec<Threat> {
+    let Some(elapsed) = input
         .elapsed_sec
-        .is_some_and(|elapsed| elapsed > input.max_window_sec)
-    {
-        return write(&threats);
-    }
+        .filter(|elapsed| (0.0..=input.max_window_sec).contains(elapsed))
+    else {
+        return Vec::new();
+    };
+    let Some(first_spawn) = input.pmc_spawns.first() else {
+        return Vec::new();
+    };
+    let [x, _, z] = first_spawn.p;
+    let [min_x, min_z, max_x, max_z] = input.pmc_spawns.iter().fold(
+        [x, z, x, z],
+        |[min_x, min_z, max_x, max_z], spawn| {
+            let [x, _, z] = spawn.p;
+            [min_x.min(x), min_z.min(z), max_x.max(x), max_z.max(z)]
+        },
+    );
+    // On compact maps, the full distance cap would include the opposite end.
+    let nearby_radius = ((max_x - min_x).hypot(max_z - min_z) * 0.4)
+        .max(60.0)
+        .min(input.max_enemy_dist_m);
     let anchor = input.own_anchor.unwrap_or(input.me);
-    let elapsed = input.elapsed_sec.filter(|value| *value >= 0.0);
-    let reach_m = elapsed.unwrap_or(0.0) * input.sprint_mps;
-    for spawn in input.pmc_spawns {
-        if (spawn.p[0] - anchor.x).hypot(spawn.p[2] - anchor.z) <= input.own_spawn_radius_m {
+    let own_spawn = input.own_anchor.and_then(|anchor| {
+        input.pmc_spawns.iter().enumerate()
+            .filter(|(_, spawn)| (anchor.y - spawn.p[1]).abs() <= 3.5)
+            .map(|(index, spawn)| (index, anchor.distance_to_spawn(spawn)))
+            .filter(|(_, distance)| *distance <= 14.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(index, _)| index)
+    });
+    let reach_m = elapsed * input.sprint_mps;
+    let mut threats = Vec::new();
+    for (index, spawn) in input.pmc_spawns.into_iter().enumerate() {
+        let start_dist = anchor.distance_to_spawn(&spawn);
+        if own_spawn == Some(index) || start_dist > nearby_radius {
             continue;
         }
-        let dist_m = (spawn.p[0] - input.me.x).hypot(spawn.p[2] - input.me.z);
-        if dist_m > input.max_enemy_dist_m {
-            continue;
-        }
-        let eta_sec = js_round(dist_m / input.sprint_mps);
-        threats.push(Threat {
+        let dist_m = input.me.distance_to_spawn(&spawn);
+        let threat = Threat {
             p: spawn.p,
             dist_m,
-            eta_sec,
             reach_m,
-            remain_sec: if elapsed.is_some() {
-                js_round((dist_m - reach_m) / input.sprint_mps).max(0.0)
-            } else {
-                eta_sec
-            },
-            reached: elapsed.is_some() && reach_m >= dist_m,
-        });
+            remain_sec: js_round((dist_m - reach_m) / input.sprint_mps).max(0.0),
+            reached: reach_m >= dist_m,
+        };
+        threats.push((start_dist, threat));
     }
-    threats.sort_by(|a, b| a.dist_m.total_cmp(&b.dist_m));
-    threats.truncate(input.top_n);
-    write(&threats)
+    threats.sort_by(|a, b| a.0.total_cmp(&b.0));
+    threats.into_iter().map(|(_, threat)| threat).collect()
 }
 
 #[derive(Deserialize)]
