@@ -305,6 +305,27 @@ pub struct TableOffer {
     unreadable_earlier_row: bool,
 }
 
+fn limited_key(item: &str) -> bool {
+    let name = item.trim().to_lowercase();
+    ["ключ ", "ключ-карта", "ключ–карта", "ключ‑карта", "электронный ключ", "механический ключ", "карта доступа"]
+        .into_iter().any(|prefix| name.starts_with(prefix))
+}
+
+fn key_uses_area(y: u32) -> Area {
+    area(966, y + 28, 192, 21)
+}
+
+fn full_key_uses(text: &str) -> bool {
+    let Some((left, right)) = text.split_once('/') else { return false };
+    let remaining = left.trim_end().rsplit(|c: char| !c.is_ascii_digit()).next().and_then(|s| s.parse::<u32>().ok());
+    let capacity = right.trim_start().split(|c: char| !c.is_ascii_digit()).next().and_then(|s| s.parse::<u32>().ok());
+    remaining.is_some_and(|uses| uses > 0 && Some(uses) == capacity)
+}
+
+fn full_key_at(ocr: &mut OcrEngine, frame: &RgbImage, y: u32) -> Result<bool, String> {
+    Ok(full_key_uses(&read_unit_text(ocr, frame, key_uses_area(y))?))
+}
+
 pub fn table_offer(ocr: &mut OcrEngine, frame: &RgbImage, expected: Option<&str>) -> Result<Option<TableOffer>, String> {
     if !browse_visible(ocr, frame)? {
         return Ok(None);
@@ -318,6 +339,9 @@ pub fn table_offer(ocr: &mut OcrEngine, frame: &RgbImage, expected: Option<&str>
             RowPrice::Rubles(price) => {
                 let name = row_name(ocr, frame, y, expected)?;
                 if !name.is_empty() {
+                    if (limited_key(&name) || expected.is_some_and(limited_key)) && !full_key_at(ocr, frame, y)? {
+                        continue;
+                    }
                     return Ok(Some(TableOffer { name, row, price, unreadable_earlier_row }));
                 }
                 unreadable_earlier_row = true;
@@ -337,7 +361,7 @@ impl TableOffer {
                     area(903, y + 6, 427, 36),
                     area(1335, y + 4, 169, 66),
                     area(1690, y + 12, 160, 47),
-                ])
+                ]) && (!limited_key(&self.name) || dialog::same_fields(previous, current, &[key_uses_area(y)]))
             })
     }
 }
@@ -518,6 +542,10 @@ impl TableOffer {
             return Ok(None);
         }
         let first = self.price;
+        let key = limited_key(item) || limited_key(&self.name);
+        if key && !full_key_at(ocr, frame, 144 + self.row * 72)? {
+            return Ok(None);
+        }
         for row in self.row + 1..12 {
             let y = 144 + row * 72;
             let price = match offer_price(ocr, frame, y)? {
@@ -527,6 +555,9 @@ impl TableOffer {
             let name = row_name(ocr, frame, y, Some(item))?;
             if name.is_empty() || !same_name(&name, item) {
                 break;
+            }
+            if key && !full_key_at(ocr, frame, y)? {
+                continue;
             }
             return Ok((price >= first).then_some(MarketPrices { first, second: Some(price) }));
         }
@@ -642,6 +673,20 @@ pub fn scrollbar_center(frame: &RgbImage) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn black_keycard_prices_ignore_used_offers() {
+        assert!(!full_key_uses("1/10"));
+        assert!(full_key_uses("10 / 10"));
+        assert!(!full_key_uses("0/0"));
+        let Some(path) = std::env::var_os("BLACK_CARD_FLEA_SHOT") else { return };
+        let frame = image::open(path).unwrap().into_rgb8();
+        let mut ocr = OcrEngine::open(&super::super::assets().unwrap()).unwrap();
+        let item = "Ключ-карта TerraGroup Labs (Черная)";
+        let prices = live_prices(&mut ocr, &frame, item).unwrap().unwrap();
+        assert_eq!(prices, MarketPrices { first: 455_555, second: Some(465_000) });
+        assert_eq!(prices.listing_price(10).unwrap(), 455_554);
+    }
 
     #[test]
     fn reuses_only_unchanged_market_offer_fields() {
