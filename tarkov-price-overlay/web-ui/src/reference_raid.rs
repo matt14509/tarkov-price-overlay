@@ -27,6 +27,8 @@ struct Supplies {
 #[derive(Clone, PartialEq, Deserialize)]
 struct Quest {
     entry: Entry,
+    #[serde(default)]
+    trader: Option<String>,
     locations: Vec<Location>,
     keys: Vec<Vec<Entry>>,
     supplies: Vec<Supplies>,
@@ -141,6 +143,9 @@ fn quest_row(props: &RaidProps, quest: &Quest, excluded: &UseStateHandle<HashSet
             <div class="reference-raid-quest-head">
                 <input type="checkbox" {checked} onchange={toggle} aria-label={quest.entry.name.clone()} />
                 { link(&quest.entry, &props.on_entry) }
+                if let Some(trader) = quest.trader.as_deref().filter(|name| !name.is_empty()) {
+                    <span class="reference-raid-quest-trader">{ trader }</span>
+                }
                 if !quest.keys.is_empty() {
                     <span class="reference-raid-quest-keys">
                         { "🔑 " }

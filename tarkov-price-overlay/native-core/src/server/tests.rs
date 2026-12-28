@@ -90,9 +90,9 @@ async fn radar_reference_and_map_routes_use_the_same_saved_documents() {
     let directory = tempfile::tempdir().unwrap();
     let app = fixture_app(directory.path());
     let map = json!({"maps": {"map-id": {"normalizedName": "test-map", "name": "map_name", "raidDuration": 30, "extracts": [{"name": "exit", "faction": "pmc", "position": {"x": 10, "y": 1, "z": 20}}], "locks": [{"key": "key", "position": {"x": 11, "y": 1, "z": 21}}], "spawns": [{"categories": ["player"], "sides": ["pmc"], "position": {"x": 0, "y": 1, "z": 3}}]}}, "lootContainers": {}});
-    let tasks = json!({"tasks": {"task": {"id": "task", "name": "task_name", "map": "map-id", "objectives": [{"id": "object", "description": "obj_desc", "maps": ["map-id"], "zones": [{"map": "map-id", "position": {"x": 5, "y": 0, "z": 8}}], "requiredKeys": [["key"]]}]}}});
+    let tasks = json!({"tasks": {"task": {"id": "task", "name": "task_name", "trader": "trader-id", "map": "map-id", "objectives": [{"id": "object", "description": "obj_desc", "maps": ["map-id"], "zones": [{"map": "map-id", "position": {"x": 5, "y": 0, "z": 8}}], "requiredKeys": [["key"]]}]}}});
     let items = json!({"items": {"key": {"id": "key", "name": "key_name", "shortName": "key_short", "types": ["keys"], "properties": {"uses": 40}}}});
-    for (path, value) in [("regular/maps", map), ("regular/tasks", tasks), ("regular/items", items), ("regular/maps_en", json!({"map_name": "Test Map", "exit": "Exit A"})), ("regular/maps_ru", json!({"map_name": "Карта"})), ("regular/tasks_en", json!({"task_name": "Quest A", "obj_desc": "Visit the room"})), ("regular/tasks_ru", json!({"task_name": "Задание", "obj_desc": "Посетите комнату"})), ("regular/items_en", json!({"key_name": "Room key", "key_short": "Key"})), ("regular/items_ru", json!({"key_name": "Ключ от комнаты", "key_short": "Ключ"}))] {
+    for (path, value) in [("regular/maps", map), ("regular/tasks", tasks), ("regular/items", items), ("regular/traders", json!({"trader-id": {"id": "trader-id", "name": "trader_name"}})), ("regular/traders_en", json!({"trader_name": "Prapor"})), ("regular/traders_ru", json!({"trader_name": "Прапор"})), ("regular/maps_en", json!({"map_name": "Test Map", "exit": "Exit A"})), ("regular/maps_ru", json!({"map_name": "Карта"})), ("regular/tasks_en", json!({"task_name": "Quest A", "obj_desc": "Visit the room"})), ("regular/tasks_ru", json!({"task_name": "Задание", "obj_desc": "Посетите комнату"})), ("regular/items_en", json!({"key_name": "Room key", "key_short": "Key"})), ("regular/items_ru", json!({"key_name": "Ключ от комнаты", "key_short": "Ключ"}))] {
         write_doc(directory.path(), path, value);
     }
     let desktop = Some("http://tauri.localhost");
@@ -111,8 +111,11 @@ async fn radar_reference_and_map_routes_use_the_same_saved_documents() {
     let entry = request(&app, "GET", "/reference/entry?kind=key&id=key&lang=ru", desktop, Value::Null).await.1;
     assert_eq!(entry["key_uses"], 40);
     assert_eq!(entry["locations"][0]["map"], "test-map");
+    let quest_entry = request(&app, "GET", "/reference/entry?kind=quest&id=task&lang=ru", desktop, Value::Null).await.1;
+    assert_eq!(quest_entry["trader"], "Прапор");
     let plan = request(&app, "GET", "/reference/raid?map=test-map&lang=ru", desktop, Value::Null).await.1;
     assert_eq!(plan["plan"]["quests"].as_array().unwrap().len(), 1);
+    assert_eq!(plan["plan"]["quests"][0]["trader"], "Прапор");
     assert_eq!(plan["plan"]["exits"].as_array().unwrap().len(), 1);
 }
 

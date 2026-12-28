@@ -143,11 +143,13 @@ impl Catalog {
             entry["experience"] = task["experience"].clone();
             entry["progress"] = json!(progress.get(iid));
             entry["locations"] = json!(self.quest_locations(documents, task, &entry));
-            if let Some(trader) = id(&task["trader"]) {
-                let traders = documents.mode(self.mode, "traders");
-                let local = documents.mode(self.mode, &format!("traders_{}", self.lang));
-                let english = documents.mode(self.mode, "traders_en");
-                entry["trader"] = json!(name(&traders["traders"][trader], &local, &english, "name"));
+            if let Some(trader) = trader_name_from(
+                &documents.mode(self.mode, "traders"),
+                &documents.mode(self.mode, &format!("traders_{}", self.lang)),
+                &documents.mode(self.mode, "traders_en"),
+                task,
+            ) {
+                entry["trader"] = json!(trader);
             }
             entry["objectives"] = json!(rows(&task["objectives"]).filter_map(|objective| Some(json!({"name": loc(&self.task_local, &self.task_en, &objective["description"])?, "optional": objective["optional"] == true}))).collect::<Vec<_>>());
             entry["requirements"] = json!(rows(&task["taskRequirements"]).filter_map(|requirement| self.task(id(&requirement["task"])?)).collect::<Vec<_>>());
@@ -201,12 +203,16 @@ impl Catalog {
         let ids = maps::map_ids(data.maps(), slug);
         let map_name = data.map_name(map);
         let targets = maps::quest_targets(&data, slug, maps::QuestTargets { tasks: &self.tasks, locale: (&self.task_local, &self.task_en), active, key_names: &BTreeMap::new() }, ([0.0; 3], None));
+        let traders = app.documents.mode(self.mode, "traders");
+        let trader_local = app.documents.mode(self.mode, &format!("traders_{}", self.lang));
+        let trader_en = app.documents.mode(self.mode, "traders_en");
         let mut quests = Vec::new();
         for tid in active {
             let Some(entry) = self.task(tid) else {
                 continue;
             };
             let task = &self.tasks[tid];
+            let trader = trader_name_from(&traders, &trader_local, &trader_en, task);
             let points: Vec<_> = targets.iter().filter(|target| target["task"] == *tid).collect();
             let marked: BTreeSet<_> = points.iter().flat_map(|target| rows(&target["objs"]).chain([&target["obj"]])).filter_map(Value::as_str).collect();
             let here = id(&task["map"]).is_some_and(|id| ids.contains(id));
@@ -228,7 +234,7 @@ impl Catalog {
                     }
                 }
             }
-            quests.push(json!({"entry": entry, "locations": points.into_iter().filter_map(|target| location(target, slug, map_name, &target["objective"])).collect::<Vec<_>>(), "keys": keys.into_iter().map(|group| group.into_iter().filter_map(|key| self.item(key)).collect::<Vec<_>>()).filter(|group| !group.is_empty()).collect::<Vec<_>>(), "supplies": supplies.into_iter().map(|(ids, count)| json!({"choices": ids.into_iter().filter_map(|id| self.item(id)).collect::<Vec<_>>(), "count": count})).collect::<Vec<_>>(), "objectives": objectives.into_iter().filter_map(|objective| Some(json!({"name": loc(&self.task_local, &self.task_en, &objective["description"])?, "optional": objective["optional"] == true}))).collect::<Vec<_>>()}));
+            quests.push(json!({"entry": entry, "trader": trader, "locations": points.into_iter().filter_map(|target| location(target, slug, map_name, &target["objective"])).collect::<Vec<_>>(), "keys": keys.into_iter().map(|group| group.into_iter().filter_map(|key| self.item(key)).collect::<Vec<_>>()).filter(|group| !group.is_empty()).collect::<Vec<_>>(), "supplies": supplies.into_iter().map(|(ids, count)| json!({"choices": ids.into_iter().filter_map(|id| self.item(id)).collect::<Vec<_>>(), "count": count})).collect::<Vec<_>>(), "objectives": objectives.into_iter().filter_map(|objective| Some(json!({"name": loc(&self.task_local, &self.task_en, &objective["description"])?, "optional": objective["optional"] == true}))).collect::<Vec<_>>()}));
         }
         quests.sort_by(|a, b| a["entry"]["name"].as_str().cmp(&b["entry"]["name"].as_str()));
         let mut exits: Vec<_> = maps::exits(&data, slug, [0.0; 3], None).into_iter().filter(|target| target["kind"] == "extract").filter_map(|mut target| { target["location"] = location(&target, slug, map_name, &target["name"])?; Some(target) }).collect();
@@ -236,6 +242,12 @@ impl Catalog {
         let features = app.map_features.get(&app.documents, slug, self.lang, self.mode).unwrap_or_else(|| Arc::new(Value::Null));
         json!({"maps": choices, "plan": {"slug": slug, "raid_min": map["raidDuration"], "quests": quests, "exits": exits, "bosses": features["bosses"].as_array().cloned().unwrap_or_default(), "mines": rows(&features["hazards"]).filter(|row| row["type"] == "minefield" && row["nomark"] != true).count(), "snipers": rows(&features["hazards"]).filter(|row| row["type"] == "sniper").count(), "partial": self.tasks.is_empty() || self.items().as_object().is_none_or(Map::is_empty)}})
     }
+}
+
+fn trader_name_from(traders: &Value, local: &Value, english: &Value, task: &Value) -> Option<String> {
+    let trader = id(&task["trader"])?;
+    let entry = traders.get("traders").and_then(|map| map.get(trader)).unwrap_or(&traders[trader]);
+    name(entry, local, english, "name").map(str::to_owned)
 }
 
 #[derive(Deserialize)]
