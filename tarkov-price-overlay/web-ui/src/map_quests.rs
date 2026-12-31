@@ -18,6 +18,8 @@ struct Quest {
     #[serde(default)]
     reference: bool,
     pinned: bool,
+    #[serde(default)]
+    text_only: bool,
     dist: Option<f64>,
     rel: Option<f64>,
     dy: Option<f64>,
@@ -121,8 +123,10 @@ fn quest_row(props: &Props<QuestList>, quest: &Quest) -> Html {
                         { icon("M2.5 2.5h4A1.5 1.5 0 0 1 8 4v9.5a1.5 1.5 0 0 0-1.5-1.5h-4zM13.5 2.5h-4A1.5 1.5 0 0 0 8 4v9.5a1.5 1.5 0 0 1 1.5-1.5h4z") }
                     </button>
                 }
-                <button type="button" class={classes!("radar-qpin", quest.pinned.then_some("on"))} aria-pressed={quest.pinned.to_string()}
-                    title={label(t, "radarArrowPinOn")} aria-label={label(t, "radarArrowPinOn")} onclick={pin}>{ "➤" }</button>
+                if !quest.text_only {
+                    <button type="button" class={classes!("radar-qpin", quest.pinned.then_some("on"))} aria-pressed={quest.pinned.to_string()}
+                        title={label(t, "radarArrowPinOn")} aria-label={label(t, "radarArrowPinOn")} onclick={pin}>{ "➤" }</button>
+                }
                 <button type="button" class="radar-hide" title={label(t, "radarHideQuest")} aria-label={label(t, "radarHideQuest")} onclick={hide}>{ icon("M4 4l8 8M12 4l-8 8") }</button>
             </span>
             if let Some(dist) = quest.dist {

@@ -134,11 +134,22 @@ pub struct Terrain {
     spawns: Vec<Pin>,
     spawn_style: SpawnStyle,
     extracts: Vec<Extract>,
+    #[serde(default)]
+    entrances: Vec<[f64; 4]>,
+    #[serde(default)]
+    untar: Vec<UntarMarker>,
     shield: ShieldShape,
     badge_size: BadgeSize,
     custom_labels: Vec<CustomLabel>,
     draft: Option<[f64; 2]>,
     trail: Outline,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+struct UntarMarker {
+    target: Target,
+    kind: String,
+    outline: Outline,
 }
 
 fn image_view(image: &MapImage, projection: &Projection<'_>) -> Option<Html> {
@@ -304,6 +315,26 @@ pub fn MapTerrain(props: &Props<Terrain>) -> Html {
     html! {
         <>
             { props.data.image.as_ref().and_then(|image| image_view(image, &projection)) }
+            {for props.data.entrances.iter().map(|[x1, z1, x2, z2]| {
+                let a = projection.ground(*x1, *z1);
+                let b = projection.ground(*x2, *z2);
+                html! { <line class="radar-building-entrance" x1={a.x.to_string()} y1={a.y.to_string()} x2={b.x.to_string()} y2={b.y.to_string()} pointer-events="none" /> }
+            })}
+            {for props.data.untar.iter().map(|marker| {
+                let center = projection.at(marker.target.p);
+                let class = classes!("radar-untar-marker", format!("untar-{}", marker.kind));
+                html! {
+                    <g {class} onclick={pick(&props.action, &marker.target)}>
+                        <title>{ &marker.target.name }</title>
+                        if marker.outline.len() >= 3 {
+                            <polygon points={projection.polygon(&marker.outline)} />
+                        } else {
+                            { center.hit_area(9.0) }
+                            <circle cx={center.x.to_string()} cy={center.y.to_string()} r="4.5" />
+                        }
+                    </g>
+                }
+            })}
             {for props.data.hazards.iter().enumerate().map(|(index, hazard)| hazard_view(props, &projection, hazard, index))}
             {for props.data.transits.iter().enumerate().map(|(index, transit)| {
                 let center = projection.at(transit.pin.target.p);

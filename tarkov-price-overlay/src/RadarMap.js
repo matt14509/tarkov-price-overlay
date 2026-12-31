@@ -90,7 +90,7 @@ const SPAN_MIN = 30;
 const SPAN_MAX = 4000;
 const DIM = 0.45;
 export const SCAV_COLOR = extractFactionTheme("scav").badge;
-export const DEFAULT_LAYERS = { pmc: true, transits: true, quests: true, documents: false, qarrows: true, hazards: true, spawns: false, pmcSpawns: true, pmcThreat: true, cult: false, locks: false, trail: true, names: true, btr: false, switches: false }; // 추가 3종(where am I 벤치마킹 10-28)은 기본 끔
+export const DEFAULT_LAYERS = { pmc: true, transits: true, quests: true, documents: false, qarrows: true, hazards: true, spawns: false, pmcSpawns: true, pmcThreat: true, cult: false, locks: false, entrances: true, untar: true, trail: true, names: true, btr: false, switches: false };
 // 11-18 루팅 계획은 1.3.3 에서 뺀다(사용자 결정) — 버튼·지도 위 경로·스폰 자동 표시·'계획에 추가'·레이드 준비의 계획 칸을 숨긴다.
 // 코드와 이 PC 에 저장된 계획은 그대로 — 다음 업데이트에서 true 로 바꾸면 돌아온다.
 const PLAN_ON = false;
@@ -917,7 +917,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
         const label = o[0] === "pve" ? t.gameModePve : o[0] === "season" ? t.gameModeSeason : t.gameModePvp;
         return t.radarQuestOtherMode.replace(/\{mode\}/g, label).replace("{n}", String(o[1]));
     };
-    const questNote = !showQuestContent || !layers.quests || questTargets.length > 0 || data.active_quests == null
+    const questNote = !showQuestContent || !layers.quests || questTargets.length > 0 || data.text_quests?.length > 0 || data.active_quests == null
         ? null
         : questAll > 0
             ? t.radarQuestAllHidden
@@ -1249,6 +1249,8 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
         chip(layers.quests, "quest", t.radarLayerQuests, () => onToggleLayer("quests"), showQuestContent),
         chip(layers.qarrows, "qarrow", t.radarLayerQuestArrows, () => onToggleLayer("qarrows"), showQuestContent),
         chip(layers.locks, "lock", t.radarLayerLocks, () => onToggleLayer("locks")),
+        chip(layers.entrances, "entrances", t.radarLayerEntrances, () => onToggleLayer("entrances"), !!doc?.entrances?.length),
+        chip(layers.untar, "untar", t.radarLayerUntar, () => onToggleLayer("untar"), !!doc?.untar?.length),
         chip(myKeysOnly, "mykeys", t.radarMyKeysOnly.replace("{n}", String(myKeys.length)), () => setMyKeysOnly((on) => !on), layers.locks && myKeys.length > 0),
         chip(layers.trail, "trail", t.radarLayerTrail, () => onToggleLayer("trail"), trail.length > 1),
         chip(layers.names, "names", t.radarLayerNames, () => onToggleLayer("names"), (doc?.zones?.length ?? 0) > 0 || (!!slug && (myLabels[slug]?.length ?? 0) > 0)),
@@ -1413,6 +1415,16 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
                             href: `${ENGINE_API}${doc.img.url}` + (floorNow ? `&layer=${encodeURIComponent(floorNow)}` : ""),
                             bounds: doc.img.bounds, transform: doc.img.transform, rotation: doc.img.rot, opacity: mapAlpha,
                         } : null,
+                        entrances: layers.entrances && !floorNow ? doc.entrances ?? [] : [],
+                        untar: layers.untar ? (doc.untar ?? []).flatMap((mark) => {
+                            const point = mark.pts?.[0];
+                            if (!point) return [];
+                            const y = mark.y?.length === 2 ? (mark.y[0] + mark.y[1]) / 2 : myY;
+                            const p = [point[0], y, point[1]];
+                            if (floorLayers.length && autoFloor(floorLayers, ...p) !== viewFloor) return [];
+                            const name = mark.name?.[lang] ?? mark.name?.en ?? ({ post: t.radarUntarPost, cache: t.radarUntarCache, sealed: t.radarUntarSealed })[mark.kind] ?? t.radarLayerUntar;
+                            return [{ target: { p, name }, kind: mark.kind, outline: mark.pts }];
+                        }) : [],
                         hazards: layers.hazards ? doc.hazards.flatMap((hazard, index) => {
                             const p = hazardPt(hazard);
                             return p ? [{ pin: pin({ name: hazard.name, p }, `hz${index}`), kind: hazard.type, outline: hazard.outline, holes: hazard.holes, unmarked: Boolean(hazard.nomark) }] : [];

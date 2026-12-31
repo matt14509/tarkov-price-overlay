@@ -439,9 +439,15 @@ fn state(app: &App, query: RadarQuery) -> Value {
         result["quest_keys"] = json!(maps::quest_key_ids(&tasks, &active));
     }
     let mut targets = maps::exits(&data, slug, origin, heading);
+    let mut text_quests = crate::repeatable::radar(app, active_mode, &statuses, slug);
     if !active.is_empty() {
         let names = maps::key_names(&app.documents, game_mode, lang, &tasks);
-        targets.extend(maps::quest_targets(&data, slug, maps::QuestTargets { tasks: &tasks, locale: (&task_loc, &app.documents.mode(game_mode, "tasks_en")), active: &active, key_names: &names }, (origin, heading)));
+        let english = app.documents.mode(game_mode, "tasks_en");
+        let quest_targets = maps::QuestTargets { tasks: &tasks, locale: (&task_loc, &english), active: &active, key_names: &names };
+        let positioned = maps::quest_targets(&data, slug, quest_targets, (origin, heading));
+        let quest_targets = maps::QuestTargets { tasks: &tasks, locale: (&task_loc, &english), active: &active, key_names: &names };
+        text_quests.extend(maps::unpositioned_quests(&data, slug, &quest_targets, &positioned));
+        targets.extend(positioned);
     } else {
         let tracker = app.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let other: BTreeMap<_, _> = [Mode::Pvp, Mode::Pve, Mode::Season].into_iter().filter(|mode| *mode != active_mode).map(|mode| (mode.key(), tracker.all_status(mode).values().filter(|status| *status == "started").count())).filter(|(_, count)| *count != 0).collect();
@@ -466,6 +472,7 @@ fn state(app: &App, query: RadarQuery) -> Value {
         targets.sort_by(|a, b| a["dist"].as_f64().unwrap_or_default().total_cmp(&b["dist"].as_f64().unwrap_or_default()));
     }
     result["targets"] = json!(targets);
+    result["text_quests"] = json!(text_quests);
     result
 }
 

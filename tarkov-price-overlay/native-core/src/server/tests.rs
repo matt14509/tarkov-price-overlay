@@ -119,9 +119,49 @@ async fn season_map_keeps_its_exits_and_fills_only_missing_containers() {
     assert_eq!(season["extracts"].as_array().unwrap().len(), 2);
     assert_eq!(season["extracts"][0]["rule"]["gear"], "gps");
     assert!(regular["extracts"][0]["rule"].is_null());
+    assert_eq!(regular["entrances"].as_array().unwrap().len(), 80);
+    assert_eq!(season["entrances"], regular["entrances"]);
+    assert!(regular["untar"].is_null());
+    assert_eq!(season["untar"].as_array().unwrap().len(), 21);
     let loot = season["loot"].as_array().unwrap();
     assert_eq!(loot.iter().filter(|row| row[4] == "drawer").count(), 1);
     assert!(loot.iter().any(|row| row[4] == "technical-supply-crate" || row[4] == "toolbox"));
+}
+
+#[tokio::test]
+async fn repeatable_tasks_stay_in_their_mode_and_are_removed_after_turn_in() {
+    let directory = tempfile::tempdir().unwrap();
+    write_doc(directory.path(), "regular/tasks", json!({"tasks": {}}));
+    write_doc(directory.path(), "regular/maps", json!({"maps": {}}));
+    write_doc(directory.path(), "regular/maps_en", json!({}));
+    write_doc(directory.path(), "pve/tasks", json!({"tasks": {}}));
+    let mut tracker = dact_native::quest_tracker::Tracker::new(directory.path());
+    tracker.set_enabled(false).unwrap();
+    tracker.set_path(directory.path().to_str().unwrap()).unwrap();
+    tracker.import_started(dact_native::quest_tracker::Mode::Pvp, ["daily-id".into()]).unwrap();
+    let tracker = std::sync::Arc::new(std::sync::Mutex::new(tracker));
+    let app = routes(directory.path().into(), directory.path().into(), directory.path().into(), tracker);
+    let desktop = Some("http://tauri.localhost");
+    let website = Some("https://tarkov.aquapado.com");
+    let regular = "/quests/repeatable?game_mode=pvp";
+    assert_eq!(request(&app, "GET", regular, website, Value::Null).await.0, StatusCode::FORBIDDEN);
+    let data = request(&app, "GET", regular, desktop, Value::Null).await.1;
+    assert_eq!(data["candidates"], json!(["daily-id"]));
+    let (status, data) = request(&app, "POST", "/quests/repeatable", desktop, json!({
+        "game_mode": "pvp", "action": "save", "task": {
+            "title": "Daily Task", "kind": "daily", "game_id": "daily-id", "map": "customs",
+            "items": [{"name": "Sample Item", "count": 2, "fir": true}]
+        }
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    assert_eq!(data["tasks"][0]["title"], "Daily Task");
+    assert_eq!(request(&app, "GET", "/quests/repeatable?game_mode=pve", desktop, Value::Null).await.1["tasks"], json!([]));
+    drop(app);
+    let mut store = super::repeatable::Store::load(directory.path());
+    let mode = dact_native::quest_tracker::Mode::Pvp;
+    assert_eq!(store.active(directory.path(), mode, &Default::default()).len(), 1);
+    assert!(store.active(directory.path(), mode, &[("daily-id".into(), "completed".into())].into()).is_empty());
+    assert!(super::repeatable::Store::load(directory.path()).active(directory.path(), mode, &Default::default()).is_empty());
 }
 
 #[tokio::test]

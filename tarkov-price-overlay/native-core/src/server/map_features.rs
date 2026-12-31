@@ -17,6 +17,7 @@ static BORDER: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_s
 static PAINT: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/hazard_paint.json")).expect("hazard paint"));
 static CONTAINER_FILL: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/containers_fill.json")).expect("container additions"));
 static SEASON_EXTRACTS: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/season_extract_rules.json")).expect("season extracts"));
+static MAP_POINTS: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/map_points.json")).expect("release map points"));
 
 fn user(slug: &str) -> &Value {
     if std::env::var("TPO_MAP_USER").as_deref() == Ok("0") { &Value::Null } else { &USER["maps"][slug] }
@@ -705,7 +706,9 @@ pub fn build(documents: &Documents, slug: &str, lang: &str, mode: &str) -> Optio
     let points: Vec<_> = extracts.iter().chain(transits.iter()).chain(hazards.iter()).chain(locks.iter()).filter_map(|row| array_point(&row["p"])).chain(containers.iter().copied()).chain(spawns.iter().filter_map(array_point)).chain(weapons.iter().copied()).chain(switches.values().copied()).collect();
     let bounds = (!points.is_empty()).then(|| json!({"minx": points.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min), "maxx": points.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max), "minz": points.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min), "maxz": points.iter().map(|p| p[2]).fold(f64::NEG_INFINITY, f64::max)}));
     let tank: Vec<_> = if slug == "reserve" { rows(&RULES["radar"]["_RESERVE_TANK_BATTERY_SPOTS"]).map(|row| json!([row[0], row[1], row[2], row[if lang == "ru" { 4 } else { 3 }]])).collect() } else { Vec::new() };
-    Some(json!({"slug": slug, "name": data.map_name(map), "rot": map["coordinateToCardinalRotation"], "bounds": bounds, "img": image, "extracts": apply_user(extracts, slug, "extracts", lang), "transits": apply_user(transits, slug, "transits", lang), "hazards": hazards, "locks": locks, "containers": containers, "loot": loot, "loot_names": loot_names, "loose": loose, "bp_docs": docs, "tank_battery": tank, "spawn_groups": spawn_groups(map), "raid_min": map["raidDuration"], "spawns": spawns, "weapons": weapons, "switches": switch_details, "btr": btr, "btr_model": BTR_MODEL["maps"][base(slug)], "bosses": bosses, "cultists": cultists, "zones": label_zones(map, lang)}))
+    let entrances = &MAP_POINTS["doors"][base(slug)];
+    let untar = if mode == "pvp-season" { &MAP_POINTS["untar"][base(slug)] } else { &Value::Null };
+    Some(json!({"slug": slug, "name": data.map_name(map), "rot": map["coordinateToCardinalRotation"], "bounds": bounds, "img": image, "extracts": apply_user(extracts, slug, "extracts", lang), "transits": apply_user(transits, slug, "transits", lang), "hazards": hazards, "locks": locks, "containers": containers, "loot": loot, "loot_names": loot_names, "loose": loose, "bp_docs": docs, "tank_battery": tank, "spawn_groups": spawn_groups(map), "raid_min": map["raidDuration"], "spawns": spawns, "weapons": weapons, "switches": switch_details, "btr": btr, "btr_model": BTR_MODEL["maps"][base(slug)], "bosses": bosses, "cultists": cultists, "zones": label_zones(map, lang), "entrances": entrances, "untar": untar}))
 }
 
 #[derive(Deserialize)]

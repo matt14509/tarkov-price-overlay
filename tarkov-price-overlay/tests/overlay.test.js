@@ -48,14 +48,17 @@ test("overlay startup, settings, OCR result, history, radar and minimap use Rust
     class Position { constructor(x, y) { this.x = x; this.y = y; } }
     class Size { constructor(width, height) { this.width = width; this.height = height; } }
     const fleaGapCalls = [];
+    const releaseSwitches = [];
     window.__TAURI__ = {
         app: { getVersion: async () => "1.4.2" },
         core: { invoke: async (name, args) => {
             if (name === "set_flea_price_gap") fleaGapCalls.push(args.percent);
+            if (name === "fork_release_switch") releaseSwitches.push(args.tag);
             return ({
             engine_port: 8765, get_foreground_kind: "other", get_cursor_position: { x: 500, y: 500, left: false, mods: 0 },
             resolve_install_id: "test-install", build_proof: "", sidecar_missing_state: false,
             sidecar_blocked_state: false, sidecar_port_busy_state: false, take_unclean_exit: false,
+            fork_release_list: { current: "dev-35.1", releases: [{ tag: "dev-34.1", version: "1.4.2", relation: "rollback" }] },
             })[name];
         } },
         event: { listen, emit, emitTo: async (_window, name, payload) => emit(name, payload) },
@@ -77,13 +80,15 @@ test("overlay startup, settings, OCR result, history, radar and minimap use Rust
             "/radar": { map: null, maps: [{ id: "customs", name: "Customs" }], raid: { state: "idle" }, targets: [], folder: null },
             "/radar/keyspawns": { item_id: "test-item", map: { id: "customs", name: "Customs" }, spawns: [{ p: [1, 0, 2], floor: null }], others: [], total: 1, reason: null, short: "Test" },
             "/hideout/stations": [],
+            "/quests/repeatable": { tasks: [], candidates: [], maps: [{ id: "customs", name: "Customs" }] },
             "/progress": { quests: [], hideout: {} }, "/backup/pending": {},
             "/lookup": { raw_text: "Test item", item_id: "test-item", item_name: "Test item", short_name: "Test",
                 width: 2, height: 1, weight: 0.5, icon: null, wiki: null, base_price: 30000,
                 flea_price: 70000, flea_last_low: 80000, flea_low_24h: 60000, flea_high_24h: 90000,
                 flea_last_offer_count: 12, flea_min_level: 15, flea_change_48h_pct: 1, trader_price: 50000,
                 sell_for: [{ name: "Trader", price: 50000 }], barters_for: [], barters_using: [], buy_for: [],
-                used_in_tasks: [], crafts_for: [], crafts_using: [], needed_for_hideout: [], caliber: null, caliber_display: null,
+                used_in_tasks: [], repeatable_tasks_by_mode: { pvp: [{ name: "Deliver the sample", count: 2, fir: true, task_status: "started" }] },
+                crafts_for: [], crafts_using: [], needed_for_hideout: [], caliber: null, caliber_display: null,
                 matched_from: "Test item", mon: [1920, 1080] },
         };
         return new Response(JSON.stringify(responses[url.pathname] ?? {}), { headers: { "Content-Type": "application/json" } });
@@ -109,11 +114,22 @@ test("overlay startup, settings, OCR result, history, radar and minimap use Rust
         gap.value = "35";
         gap.dispatchEvent(new Event("input", { bubbles: true }));
         await until(() => localStorage.getItem("tarkov.fleaPriceGap") === "35" && fleaGapCalls.includes(35), "Flea price gap was not applied");
+        root.querySelector(".repeatable-tasks > button").click();
+        await until(() => root.querySelector(".repeatable-tasks select option[value='customs']"), "Repeatable task map selector did not load");
+        root.querySelector(".fork-updates > button").click();
+        const rollback = await until(() => [...root.querySelectorAll(".fork-updates button")].find((button) => button.textContent === "Roll back"), "Rollback build did not load");
+        rollback.click();
+        await until(() => root.querySelector(".fork-updates .reset-btn"), "Rollback confirmation did not render");
+        assert.equal(releaseSwitches.length, 0);
+        root.querySelector(".fork-updates .settings-row:last-child button:last-child").click();
         gear.click();
         await until(() => !root.querySelector(".settings"), "Settings did not close");
         await emit("hotkey-lookup", { x: 500, y: 500 });
-        await until(() => root.textContent.includes("Test item"), "The OCR result did not render");
+        await until(() => root.textContent.includes("Test item"), "The OCR result did not render").catch((error) => {
+            throw new Error([error.message, ...errors.map(String), root.textContent.slice(0, 240)].join("\n"));
+        });
         await until(() => root.querySelector('[data-panel="prices"]')?.textContent.includes("80"), "Latest flea price did not render");
+        await until(() => root.querySelector(".quest-warning")?.textContent.includes("Deliver the sample"), "Repeatable item requirement did not render");
         const pin = await until(() => [...root.querySelectorAll(".key-spawns button")].find((button) => button.textContent === "Pin key spots"), "Key spawn pin did not render");
         pin.click();
         await until(() => JSON.parse(localStorage.getItem("tarkov.keySpawns.pinned") || "[]").some((entry) => entry.id === "test-item"), "Key spawn pin was not saved");

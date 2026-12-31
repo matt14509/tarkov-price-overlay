@@ -16,6 +16,7 @@ mod quests;
 mod radar;
 mod raid_logs;
 mod reference;
+mod repeatable;
 mod story;
 mod traders;
 mod upstream;
@@ -53,6 +54,7 @@ struct App {
     identity: Arc<Mutex<Identity>>,
     site_counts: Arc<Mutex<HashMap<&'static str, u64>>>,
     progress: Arc<Mutex<progress::Settings>>,
+    repeatable: Arc<Mutex<repeatable::Store>>,
     story: Arc<Mutex<story::Story>>,
     auto_shot: Arc<Mutex<auto_shot::Controller>>,
     raid_logs: Arc<Mutex<raid_logs::Logs>>,
@@ -171,7 +173,8 @@ fn app_state(catalog_dir: PathBuf, assets: PathBuf, state_directory: PathBuf, tr
     let auto_shot = auto_shot::Controller::load(&state_directory);
     let documents = documents::Documents::new(&state_directory);
     let map_share = map_share::Share::load(&state_directory);
-    App { catalogs: Arc::new(Catalogs::new(catalog_dir)), lookup: Arc::new(Lookup::new(&state_directory)), assets: Arc::new(assets), ammo: Arc::default(), resets: Arc::default(), quests: tracker, radar_settings: Arc::new(Mutex::new(radar_settings)), state_directory: Arc::new(state_directory), backup: Arc::default(), identity: Arc::default(), site_counts: Arc::default(), progress: Arc::new(Mutex::new(progress)), story: Arc::new(Mutex::new(story)), auto_shot: Arc::new(Mutex::new(auto_shot)), raid_logs: Arc::default(), documents: Arc::new(documents), map_features: Arc::default(), radar: Arc::default(), map_share: Arc::new(Mutex::new(map_share)) }
+    let repeatable = Arc::new(Mutex::new(repeatable::Store::load(&state_directory)));
+    App { catalogs: Arc::new(Catalogs::new(catalog_dir)), lookup: Arc::new(Lookup::new(&state_directory)), assets: Arc::new(assets), ammo: Arc::default(), resets: Arc::default(), quests: tracker, radar_settings: Arc::new(Mutex::new(radar_settings)), state_directory: Arc::new(state_directory), backup: Arc::default(), identity: Arc::default(), site_counts: Arc::default(), progress: Arc::new(Mutex::new(progress)), repeatable, story: Arc::new(Mutex::new(story)), auto_shot: Arc::new(Mutex::new(auto_shot)), raid_logs: Arc::default(), documents: Arc::new(documents), map_features: Arc::default(), radar: Arc::default(), map_share: Arc::new(Mutex::new(map_share)) }
 }
 
 fn router(state: App) -> Router {
@@ -206,6 +209,7 @@ fn router(state: App) -> Router {
         .route("/radar/partyquests/mine", get(radar::party_mine))
         .route("/radar/partyquests", post(radar::party_recommend))
         .route("/quests/candidates", get(radar::candidates))
+        .route("/quests/repeatable", get(repeatable::get).post(repeatable::edit))
         .route("/reference/index", get(reference::index))
         .route("/reference/entry", get(reference::entry))
         .route("/reference/raid", get(reference::raid))
@@ -359,6 +363,7 @@ async fn lookup(State(state): State<App>, headers: HeaderMap, Json(mut req): Jso
         let mut response = state.lookup.get(req, &state.catalogs, &state.assets)?;
         let enrich_start = std::time::Instant::now();
         quests::enrich(&mut response, mode, &state);
+        repeatable::enrich(&state, &mut response);
         guide::enrich(&state.state_directory, &mut response, &lang);
         response["live_game_mode"] = json!(live_mode);
         response["mode_followed_from"] = json!(followed_from);
@@ -397,7 +402,7 @@ async fn local_access(request: Request, next: Next) -> Response {
     let path = request.uri().path();
     let site_only = matches!(path, "/backup/export" | "/backup/import" | "/backup/import/status" | "/site/id");
     let site_shared = matches!(path, "/health" | "/progress" | "/progress/promo" | "/progress/story");
-    let app_only = matches!(path, "/backup/snapshot" | "/backup/pending" | "/backup/pending/resolve" | "/app/ident" | "/mapshare/anon" | "/quests/manual-started" | "/quests/candidates" | "/reference/index" | "/reference/entry" | "/reference/raid");
+    let app_only = matches!(path, "/backup/snapshot" | "/backup/pending" | "/backup/pending/resolve" | "/app/ident" | "/mapshare/anon" | "/quests/manual-started" | "/quests/candidates" | "/quests/repeatable" | "/reference/index" | "/reference/entry" | "/reference/raid");
     let allowed = (site_only || site_shared) && site_origin || !site_only && app_origin;
     let preflight = request.method() == Method::OPTIONS;
     let mutation = !matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS);

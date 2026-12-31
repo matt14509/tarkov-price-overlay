@@ -20,6 +20,8 @@ mod capture_preview;
 mod game_visibility;
 #[cfg(windows)]
 mod flea_hotkey;
+#[cfg(windows)]
+mod fork_updates;
 use tauri_plugin_shell::ShellExt;
 
 #[derive(Serialize, Clone)]
@@ -2056,6 +2058,10 @@ pub fn run() {
             std::env::var("TPO_HOTKEY_PASSTHROUGH").map(|v| v == "1").unwrap_or(false),
         )))
         .invoke_handler(tauri::generate_handler![
+            #[cfg(windows)]
+            fork_updates::fork_release_list,
+            #[cfg(windows)]
+            fork_updates::fork_release_switch,
             proc_usage,
             game_running,
             take_unclean_exit,

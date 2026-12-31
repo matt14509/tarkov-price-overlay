@@ -54,6 +54,7 @@ jobs:
         run: cargo test --locked --features server --manifest-path native-core/Cargo.toml
       - name: Build portable ZIP
         run: |
+          $env:TPO_FORK_RELEASE = "dev-$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
           ./scripts/build.ps1
       - name: Run browser interface tests
         run: ./scripts/test-web-ui.ps1
@@ -92,9 +93,13 @@ jobs:
         if: github.ref == 'refs/heads/dev'
         env:
           GH_TOKEN: ${{ github.token }}
+          TPO_ROLLOUT_PERCENT: ${{ vars.TPO_ROLLOUT_PERCENT }}
         run: |
           build_number="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
           notes="Windows build from dev at $GITHUB_SHA. [Build log]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
+          if [[ "$TPO_ROLLOUT_PERCENT" =~ ^(100|[1-9]?[0-9])$ ]]; then
+            notes+=$'\n\n'"Overlay rollout: $TPO_ROLLOUT_PERCENT%"
+          fi
           gh release create "dev-$build_number" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Dev build $build_number" --notes "$notes"
       - name: Create draft release
         if: github.ref_type == 'tag'

@@ -238,6 +238,8 @@ pub async fn system_json(
             None,
         ),
         "quests_status" => ("/quests/status".into(), None),
+        "repeatable_list" => (format!("/quests/repeatable?game_mode={}&lang={}", encode(string("game_mode")), encode(string("lang"))), None),
+        "repeatable_edit" => ("/quests/repeatable".into(), Some(args.clone())),
         "quests_enabled" => (
             "/quests/enabled".into(),
             Some(json!({"enabled":args["enabled"]})),

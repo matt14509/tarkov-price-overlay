@@ -407,15 +407,15 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
         t.radarBigMe));
     // 목록은 퀘스트 목표만(퀘스트 칩·개별 숨김을 따른다). 11-06 사용자: '탈출구까지 나와 목록이 너무 길어 가려지는 게 많다'
     // → 탈출구·트랜짓은 지도 위 표시로만. 퀘스트가 없을 때 이유는 지도 칩 아래 안내 줄(RadarMap questNote)이 알려 준다.
-    const visible = (data.targets ?? []).filter((x) => x.kind === "quest" && !x.alt && layers.quests && !hiddenSet.has(questKey(x)));
-    const activeArrowFocus = activeArrowFocusSet(visible, arrowFocusIds);
+    const visible = [...(data.targets ?? []), ...(data.text_quests ?? [])].filter((x) => x.kind === "quest" && !x.alt && layers.quests && !hiddenSet.has(questKey(x)));
+    const activeArrowFocus = activeArrowFocusSet(visible.filter((quest) => !quest.text_only), arrowFocusIds);
     const heading = data.shot?.heading ?? null;
     const stale = (data.shot?.age ?? 0) > STALE_SEC;
     const targetList = showQuestContent && element(WasmPanel, { name: "map-quests", data: {
             t: panelStrings(t, ["radar"], ["refTitle"]), fit: Boolean(fill), hidden: hiddenQ, showHidden, focusCount: activeArrowFocus.size, hasHeading: heading !== null,
             quests: visible.slice(0, fill ? 40 : 8).map((quest) => ({
                 id: questKey(quest), name: quest.name, story: quest.story, objective: quest.objective, cand: quest.cand, keys: quest.keys, flags: condLabels(quest, t),
-                slug: quest.slug, reference: Boolean(onReference && quest.task && !quest.story), pinned: activeArrowFocus.has(questKey(quest)), dist: quest.dist, rel: quest.rel, dy: quest.dy,
+                slug: quest.slug, reference: Boolean(onReference && quest.task && !quest.story && !quest.task.startsWith("repeatable-")), pinned: activeArrowFocus.has(questKey(quest)), text_only: Boolean(quest.text_only), dist: quest.dist, rel: quest.rel, dy: quest.dy,
             })),
         }, onAction: (event) => {
             switch (event.kind) {

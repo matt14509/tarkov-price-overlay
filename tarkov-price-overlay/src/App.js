@@ -3,6 +3,8 @@ import { element, fragment } from "./view.js";
 import { cssPixelScale } from "./cssScale.js";
 import { effect as viewEffect, memo as viewMemo, reference as viewRef, state as viewState } from "./view.js";
 import { syncManualStarted, onManualStartedChange, clearManualStarted } from "./manualStarted.js";
+import { RepeatableTasks } from "./RepeatableTasks.js";
+import { ForkUpdates, forkUpdateOffer } from "./ForkUpdates.js";
 import { ENGINE_API, enginePort, DEFAULT_ENGINE_PORT } from "./engine.js";
 import { emit, emitTo, listen } from "./desktop.js";
 import { invoke, getAppVersion } from "./desktop.js";
@@ -929,6 +931,16 @@ function App() {
         return { ...r, sectionOrder: arr };
     });
     const [showSettings, setShowSettings] = viewState(false);
+    const [forkUpdate, setForkUpdate] = viewState(null);
+    viewEffect(() => {
+        const check = () => void forkUpdateOffer(APP_VERSION).then((release) => setForkUpdate(release ?? null)).catch(() => {});
+        const startup = window.setTimeout(check, 30000);
+        const interval = window.setInterval(check, 6 * 60 * 60 * 1000);
+        return () => {
+            window.clearTimeout(startup);
+            window.clearInterval(interval);
+        };
+    }, []);
     const [reference, setReference] = viewState(null);
     const [referenceMap, setReferenceMap] = viewState(null);
     const referencePoint = referenceMap?.point ?? null;
@@ -5962,6 +5974,8 @@ function App() {
                         element("select", { value: region.completedQuestDisplay, onChange: (e) => updateRegion("completedQuestDisplay", e.target.value) },
                             element("option", { value: "dim" }, t.questCompletedDim),
                             element("option", { value: "hide" }, t.questCompletedHide))),
+                    element(RepeatableTasks, { key: questDisplayMode, lang: region.lang, gameMode: questDisplayMode,
+                        maps: viewedRadar?.maps, item: result, onChanged: () => void loadRadarRef.current() }),
                     element("div", { className: "settings-row" },
                         element("label", { title: t.questSyncResetHint }, t.questSyncReset),
                         element("div", { className: "quest-path-row" },
@@ -6030,6 +6044,7 @@ function App() {
                             " v",
                             APP_VERSION)),
                     element("button", { className: "reset-btn", onClick: openDownloads }, t.updateOpenPage)),
+                element(ForkUpdates, { lang: region.lang, offer: forkUpdate }),
                 element("div", { className: "copyright" },
                     element("div", { className: "copyright-line" }, t.copyright),
                     element("div", { className: "copyright-line copyright-sub" }, t.copyrightLine2),
@@ -6352,13 +6367,14 @@ function App() {
                     const doneManual = new Set(manualQuestDone[questDisplayMode] ?? []);
                     // 11-06 진영: 내 진영이 아닌 진영 전용 퀘스트는 빼고, 진영을 모르면 같은 두 판을 한 줄로(factionQuests.js)
                     const factionRows = filterFactionQuests(result.used_in_tasks ?? [], effectiveFaction(region.faction, result.faction_by_mode?.[questDisplayMode]));
-                    const adviceQuests = factionRows.map((q) => {
+                    const questRows = [...factionRows, ...(result.repeatable_tasks_by_mode?.[questDisplayMode] ?? [])];
+                    const adviceQuests = questRows.map((q) => {
                         const st = q.task_status_by_mode ? q.task_status_by_mode[questDisplayMode] ?? null : q.task_status;
                         return {
                             name: q.name,
                             count: q.count,
-                            fir: q.fir,
-                            kappa: q.kappa_required,
+                            fir: Boolean(q.fir),
+                            kappa: Boolean(q.kappa_required),
                             alternatives: q.alternatives ?? null,
                             status: q.id && doneManual.has(q.id) ? "completed" : st,
                         };
@@ -6792,7 +6808,7 @@ function App() {
                                 element(WasmPanel, { name: "ammo-matrix", data: { t: panelStrings(t, ["ammo"]), rounds: slot.rounds, itemName: result.item_name ?? null, packRoundId, packRoundName } })));
                         })(),
                         region.showQuests &&
-                            factionRows.length > 0 && (() => {
+                            questRows.length > 0 && (() => {
                             // Reproject each task's status to the user's chosen
                             // quest-display mode. The backend sends
                             // task_status_by_mode so we don't need a re-capture
@@ -6803,7 +6819,7 @@ function App() {
                             // 피드백 #49-②: 카드에서 직접 '달성' 찍은 퀘스트는
                             // 이 서버 기준 completed로 본다(로그 동기화와 별개).
                             const manualSet = new Set(manualQuestDone[questDisplayMode] ?? []);
-                            const projected = factionRows.map((q) => {
+                            const projected = questRows.map((q) => {
                                 const base = q.task_status_by_mode
                                     ? {
                                         ...q,

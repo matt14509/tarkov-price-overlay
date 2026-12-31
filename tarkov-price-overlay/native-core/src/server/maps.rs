@@ -145,6 +145,16 @@ pub fn tasks(document: &Value, mode: &str) -> Map<String, Value> {
         }
     }
     tasks.retain(|_, task| task_available(task, mode));
+    static ZONES: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/task_zones.json")).expect("release objective zones"));
+    for task in tasks.values_mut() {
+        for objective in task["objectives"].as_array_mut().into_iter().flatten() {
+            if rows(&objective["zones"]).next().is_none() {
+                if let Some(zones) = objective["id"].as_str().and_then(|id| ZONES.get(id)) {
+                    objective["zones"] = zones.clone();
+                }
+            }
+        }
+    }
     tasks
 }
 
@@ -398,6 +408,25 @@ pub fn quest_targets(data: &MapData, slug: &str, quests: QuestTargets<'_>, playe
         }
     }
     merge_targets(output)
+}
+
+pub fn unpositioned_quests(data: &MapData, slug: &str, quests: &QuestTargets<'_>, positioned: &[Value]) -> Vec<Value> {
+    let ids = map_ids(data.maps(), slug);
+    let covered: BTreeSet<_> = positioned.iter().flat_map(|row| row["obj"].as_str().into_iter().chain(rows(&row["objs"]).filter_map(Value::as_str))).collect();
+    let mut output = Vec::new();
+    for tid in quests.active {
+        let Some(task) = quests.tasks.get(tid) else { continue };
+        let name = localized_name(task, quests.locale.0, quests.locale.1).unwrap_or(tid);
+        for objective in rows(&task["objectives"]) {
+            if objective["id"].as_str().is_some_and(|id| covered.contains(id))
+                || !rows(&objective["maps"]).filter_map(id).any(|map| ids.contains(map)) {
+                continue;
+            }
+            let Some(text) = loc(quests.locale.0, quests.locale.1, &objective["description"]).filter(|text| !text.is_empty()) else { continue };
+            output.push(json!({"kind": "quest", "task": tid, "name": name, "slug": task["normalizedName"], "objective": text, "optional": objective["optional"] == true, "text_only": true}));
+        }
+    }
+    output
 }
 
 pub fn merge_targets(targets: Vec<Value>) -> Vec<Value> {

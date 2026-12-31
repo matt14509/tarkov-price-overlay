@@ -2454,6 +2454,12 @@ html, body, #root {
 .detached-map-bar { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
 .detached-map-bar b { flex: 1; cursor: move; }
 .radar-map-rule { margin-top: 3px; color: var(--accent, #f2cc69); }
+.radar-building-entrance { stroke: #ffda60; stroke-width: 3; stroke-linecap: round; }
+.radar-untar-marker { cursor: pointer; }
+.radar-untar-marker circle:not([fill="transparent"]), .radar-untar-marker polygon { fill: #1f3460; stroke: #97beff; stroke-width: 1.8; }
+.radar-untar-marker.untar-sealed circle:not([fill="transparent"]), .radar-untar-marker.untar-sealed polygon { fill: #452929; stroke: #ff9475; }
+.radar-untar-marker.untar-cache circle:not([fill="transparent"]), .radar-untar-marker.untar-cache polygon { fill: #514410; stroke: #f3d16a; }
+.radar-untar-marker polygon { fill-opacity: .35; }
 
 .maintenance-popup { position: absolute; z-index: 100; inset: 4px 4px auto; color: #f7e9c0; background: #24221d; border: 1px solid #d3ab5c; padding: 11px 32px 12px 12px; border-radius: 6px; line-height: 1.4; white-space: pre-wrap; }
 .maintenance-popup button { position: absolute; right: 5px; top: 4px; color: inherit; background: transparent; border: 0; cursor: pointer; }
@@ -2464,3 +2470,22 @@ html, body, #root {
 
 .key-spawns { flex-wrap: wrap; }
 .radar-key-spawn { cursor: pointer; }
+.repeatable-body,
+.repeatable-body form {
+    display: grid;
+    gap: 6px;
+}
+.repeatable-body form > label,
+.repeatable-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.repeatable-body input:not([type="checkbox"]):not([type="number"]),
+.repeatable-body label > select {
+    flex: 1;
+    min-width: 0;
+}
+.repeatable-item input[type="number"] {
+    width: 3.5em;
+}
