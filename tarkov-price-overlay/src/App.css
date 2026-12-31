@@ -2450,6 +2450,10 @@ html, body, #root {
 .radar-mini .radar-raidleft { top: 6px; right: 6px; }
 .radar-mini-map-picker { position: absolute; z-index: 12; top: 4px; left: 4px; max-width: 65%; }
 .radar-mini-map-picker select { width: 100%; max-width: 175px; }
+.detached-map { width: 100vw; height: 100vh; padding: 6px 8px; box-sizing: border-box; overflow: auto; background: #111418; }
+.detached-map-bar { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
+.detached-map-bar b { flex: 1; cursor: move; }
+.radar-map-rule { margin-top: 3px; color: var(--accent, #f2cc69); }
 
 .maintenance-popup { position: absolute; z-index: 100; inset: 4px 4px auto; color: #f7e9c0; background: #24221d; border: 1px solid #d3ab5c; padding: 11px 32px 12px 12px; border-radius: 6px; line-height: 1.4; white-space: pre-wrap; }
 .maintenance-popup button { position: absolute; right: 5px; top: 4px; color: inherit; background: transparent; border: 0; cursor: pointer; }

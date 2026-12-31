@@ -183,6 +183,7 @@ pub struct Selection {
     floating: bool,
     name: String,
     english: Option<String>,
+    detail: Option<String>,
     position: Position,
     player: Option<Position>,
     #[serde(default)]
@@ -256,6 +257,9 @@ pub fn MapSelection(props: &Props<Selection>) -> Html {
             <b>{ &props.data.name }</b>
             if let Some(english) = props.data.english.as_ref().filter(|name| !name.is_empty()) {
                 <span>{ format!(" ({english})") }</span>
+            }
+            if let Some(detail) = props.data.detail.as_ref().filter(|detail| !detail.is_empty()) {
+                <div class="radar-map-rule">{ detail }</div>
             }
             if !props.data.switches.is_empty() {
                 {{

@@ -348,18 +348,20 @@ async fn prices(State(state): State<App>, Json(req): Json<PricesRequest>) -> Jso
     }).await
 }
 
-async fn lookup(State(state): State<App>, headers: HeaderMap, Json(req): Json<CaptureRequest>) -> Response {
+async fn lookup(State(state): State<App>, headers: HeaderMap, Json(mut req): Json<CaptureRequest>) -> Response {
     match tokio::task::spawn_blocking(move || {
+        let install = state.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).effective_install();
+        let folders = install.as_deref().map(dact_native::game_paths::list_log_folders).unwrap_or_default();
+        let live_mode = folders.last().and_then(|folder| state.radar.lock().unwrap_or_else(std::sync::PoisonError::into_inner).live_mode(folder)).map(|mode| documents::mode(mode.key()));
+        let followed_from = live_mode.and_then(|mode| req.follow_mode(mode, &state.catalogs));
         let mode = req.quest_mode();
         let lang = req.language().to_owned();
         let mut response = state.lookup.get(req, &state.catalogs, &state.assets)?;
         let enrich_start = std::time::Instant::now();
         quests::enrich(&mut response, mode, &state);
         guide::enrich(&state.state_directory, &mut response, &lang);
-        let install = state.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).effective_install();
-        let folders = install.as_deref().map(dact_native::game_paths::list_log_folders).unwrap_or_default();
-        let live_mode = folders.last().and_then(|folder| state.radar.lock().unwrap_or_else(std::sync::PoisonError::into_inner).live_mode(folder));
-        response["live_game_mode"] = json!(live_mode.map(|mode| documents::mode(mode.key())));
+        response["live_game_mode"] = json!(live_mode);
+        response["mode_followed_from"] = json!(followed_from);
         response["game_updated_hours"] = json!(story::game_update_hours(&folders, chrono::Utc::now().timestamp()));
         if let Some(counts) = state.take_site_counts(&headers) {
             response["site"] = counts;

@@ -1,0 +1,191 @@
+{
+ "same": {
+  "woods": {
+   "Abandoned UN Post": "Northern UN Roadblock"
+  }
+ },
+ "maps": {
+  "customs": [
+   {
+    "name": "Dorms V-Ex",
+    "untar": true
+   },
+   {
+    "name": "Crossroads",
+    "untar": true
+   },
+   {
+    "name": "Trailer Park",
+    "gear": "gps"
+   },
+   {
+    "name": "ZB-1011",
+    "late": true
+   },
+   {
+    "name": "Railroad to Reserve",
+    "solo": "unsure",
+    "late_min": 10
+   }
+  ],
+  "woods": [
+   {
+    "name": "UN Roadblock",
+    "untar": true
+   },
+   {
+    "name": "Bridge V-Ex",
+    "untar": true
+   },
+   {
+    "name": "Northern UN Roadblock",
+    "gear": "nopack"
+   },
+   {
+    "name": "Outskirts",
+    "gear": "gps"
+   },
+   {
+    "name": "ZB-016",
+    "late": true
+   },
+   {
+    "name": "RUAF Gate",
+    "late": true
+   },
+   {
+    "name": "Village Ford",
+    "skill": {
+     "name": "Endurance",
+     "level": 7
+    },
+    "unsure": true
+   }
+  ],
+  "interchange": [
+   {
+    "name": "Power Station V-Ex",
+    "untar": true
+   },
+   {
+    "name": "Emercom Checkpoint",
+    "untar": true
+   },
+   {
+    "name": "Roadside Pipeline",
+    "gear": "nopack"
+   },
+   {
+    "name": "Railway Exfil",
+    "late_min": 15
+   },
+   {
+    "name": "Exit to Railway",
+    "skill": {
+     "name": "Strength",
+     "level": 7
+    }
+   }
+  ],
+  "shoreline": [
+   {
+    "name": "Road to North V-Ex",
+    "untar": true
+   },
+   {
+    "name": "Road to Customs",
+    "untar": true
+   },
+   {
+    "name": "Tunnel",
+    "skill": {
+     "name": "Intellect",
+     "level": 7
+    }
+   },
+   {
+    "name": "Railway Bridge",
+    "late_min": 10
+   },
+   {
+    "name": "Pier Boat",
+    "late": true
+   },
+   {
+    "name": "Path to Lighthouse",
+    "gear": "gps"
+   },
+   {
+    "name": "Climber's Trail",
+    "gear": "climb"
+   }
+  ],
+  "ground-zero": [
+   {
+    "name": "Police Cordon V-Ex",
+    "untar": true
+   },
+   {
+    "name": "Meat Truck Hatch",
+    "gear": "nopack"
+   },
+   {
+    "name": "Nakatani Basement Stairs",
+    "skill": {
+     "name": "Endurance",
+     "level": 5
+    }
+   },
+   {
+    "name": "Emercom Checkpoint",
+    "late_min": 15
+   }
+  ],
+  "streets-of-tarkov": [
+   {
+    "name": "UN Expo Checkpoint",
+    "untar": true
+   },
+   {
+    "name": "UN Primorsky V-Ex",
+    "untar": true
+   },
+   {
+    "name": "Crash Site",
+    "late": true
+   },
+   {
+    "name": "Damaged House",
+    "late": true
+   },
+   {
+    "name": "Stylobate Building Elevator",
+    "late": true
+   },
+   {
+    "name": "Sewer River",
+    "gear": "nopack",
+    "unsure": true
+   }
+  ],
+  "lighthouse": [
+   {
+    "name": "UN Checkpoint North",
+    "untar": true
+   },
+   {
+    "name": "UN Road to Reserve V-Ex",
+    "untar": true
+   },
+   {
+    "name": "Passage to Shoreline",
+    "gear": "nopack",
+    "unsure": true
+   },
+   {
+    "name": "Southern Road",
+    "late": true
+   }
+  ]
+ }
+}

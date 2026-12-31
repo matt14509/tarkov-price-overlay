@@ -41,7 +41,8 @@ test("overlay startup, settings, OCR result, history, radar and minimap use Rust
         listen, emit, onFocusChanged: async () => () => {}, onMoved: async () => () => {},
         onResized: async () => () => {}, onScaleChanged: async () => () => {},
         outerPosition: async () => ({ x: 0, y: 0 }), outerSize: async () => ({ width: 800, height: 600 }),
-        scaleFactor: async () => 1, setSize: noop, setPosition: noop, show: noop, hide: noop, setFocus: noop,
+        innerSize: async () => ({ width: innerWidth, height: innerHeight }),
+        scaleFactor: async () => 1, setSize: noop, setResizable: noop, setPosition: noop, show: noop, hide: noop, setFocus: noop,
         isVisible: async () => true, isMinimized: async () => false, isMaximized: async () => false, startDragging: noop,
     };
     class Position { constructor(x, y) { this.x = x; this.y = y; } }
@@ -126,6 +127,8 @@ test("overlay startup, settings, OCR result, history, radar and minimap use Rust
         unmount = mount(root, element(MiniWindow));
         await emit("mini-data", { data: null, lang: "en", showScav: true, snap: false, fontSize: 15, opacity: 100, bgOpacity: 85 });
         await until(() => root.querySelector('[data-panel="mini-controls"]'), "Minimap controls did not mount");
+        await emit("mini-data", { data: null, lang: "en", full: true, snap: false, fontSize: 15, opacity: 100, bgOpacity: 85 });
+        await until(() => root.querySelector('.detached-map-bar button'), "Detached map controls did not mount");
         const ui = rustUi();
         ui.telemetry_set_enabled(true);
         ui.telemetry_report("regression_test", "local-only");

@@ -16,6 +16,7 @@ static RAID_PROFILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"NetworkGame
 pub fn map_from_preset(preset: &str) -> Option<&'static str> {
     let preset = preset.to_ascii_lowercase();
     match preset.as_str() {
+        "end_of_line" | "end_of_line_preset" => Some("end-of-the-line"),
         "bigmap" => Some("customs"),
         "interchange" => Some("interchange"),
         "tarkovstreets" => Some("streets-of-tarkov"),

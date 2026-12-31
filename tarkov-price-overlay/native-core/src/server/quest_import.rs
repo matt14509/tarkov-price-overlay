@@ -42,7 +42,7 @@ pub async fn import(
         let (lang, rows) =
             rows.ok_or_else(|| error(StatusCode::UNPROCESSABLE_ENTITY, "quest_table_missing"))?;
         let game_mode = documents::mode(&query.game_mode);
-        let tasks = maps::tasks(&app.documents.mode(game_mode, "tasks"));
+        let tasks = maps::tasks(&app.documents.mode(game_mode, "tasks"), game_mode);
         let locale = app.documents.task_locale(game_mode, lang);
         let english = app.documents.mode(game_mode, "tasks_en");
         if tasks.is_empty() || locale.is_null() {

@@ -63,7 +63,7 @@ impl Catalog {
     fn load(documents: &Documents, lang: &str, game_mode: &str) -> Self {
         let lang = language(lang);
         let mode = mode(game_mode);
-        Self { mode, lang, tasks: maps::tasks(&documents.mode(mode, "tasks")), item_document: documents.mode(mode, "items"), task_local: documents.task_locale(mode, lang), task_en: documents.mode(mode, "tasks_en"), item_local: documents.mode(mode, &format!("items_{lang}")), item_en: documents.mode(mode, "items_en") }
+        Self { mode, lang, tasks: maps::tasks(&documents.mode(mode, "tasks"), mode), item_document: documents.mode(mode, "items"), task_local: documents.task_locale(mode, lang), task_en: documents.mode(mode, "tasks_en"), item_local: documents.mode(mode, &format!("items_{lang}")), item_en: documents.mode(mode, "items_en") }
     }
 
     fn items(&self) -> &Value {
@@ -98,7 +98,7 @@ impl Catalog {
     }
 
     fn quest_locations(&self, documents: &Documents, task: &Value, entry: &Value) -> Vec<Value> {
-        let data = MapData::load(documents, self.lang);
+        let data = MapData::for_mode(documents, self.lang, self.mode);
         let ids: BTreeSet<_> = rows(&task["objectives"]).flat_map(objective_maps).chain(id(&task["map"])).collect();
         let slugs: BTreeSet<_> = ids.iter().filter_map(|id| data.maps()[*id]["normalizedName"].as_str()).map(maps::base).collect();
         let active = BTreeSet::from([entry["id"].as_str().unwrap_or_default().to_owned()]);
@@ -116,7 +116,7 @@ impl Catalog {
     }
 
     fn key_locations(&self, documents: &Documents, entry: &Value) -> Vec<Value> {
-        let data = MapData::load(documents, self.lang);
+        let data = MapData::for_mode(documents, self.lang, self.mode);
         let mut output = Vec::new();
         for map in rows(data.maps()) {
             let Some(slug) = map["normalizedName"].as_str().filter(|slug| maps::display_map(slug)) else {

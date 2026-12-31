@@ -1,5 +1,6 @@
 import { PEEK_OFF, peekStep, peekModRecord } from "./miniPeek.js";
 import { element, fragment } from "./view.js";
+import { cssPixelScale } from "./cssScale.js";
 import { effect as viewEffect, memo as viewMemo, reference as viewRef, state as viewState } from "./view.js";
 import { syncManualStarted, onManualStartedChange, clearManualStarted } from "./manualStarted.js";
 import { ENGINE_API, enginePort, DEFAULT_ENGINE_PORT } from "./engine.js";
@@ -713,6 +714,20 @@ function App() {
     const toggleAtRef = viewRef(-1e12); // 마지막 Shift+F2(숨기기 토글) 시각 — 같은 키면 그 누름도 게임 스크린샷을 만든다
     const [error, setError] = viewState("");
     const [region, setRegion] = viewState(loadRegion);
+    const [autoMode, setAutoMode] = viewState(() => localStorage.getItem("tarkov.autoGameMode") !== "false");
+    const [autoSwitch, setAutoSwitch] = viewState(null);
+    function setModeFollowing(value) {
+        localStorage.setItem("tarkov.autoGameMode", String(value));
+        setAutoMode(value);
+    }
+    viewEffect(() => {
+        const from = result?.mode_followed_from;
+        const to = result?.live_game_mode;
+        if (autoMode && from === region.gameMode && to && from !== to) {
+            setAutoSwitch({ from, to });
+            setRegion((r) => ({ ...r, gameMode: to }));
+        }
+    }, [result, region.gameMode, autoMode]);
     // 11-26 시세 카드 '설정 모드 ≠ 지금 하는 게임 모드' 안내 — 닫으면 이번 실행 동안 안 보임, 바꾸면 '바꿨어요' 한 줄
     const [modeHintClosed, setModeHintClosed] = viewState(false);
     const [modeHintSwitched, setModeHintSwitched] = viewState(null);
@@ -1263,6 +1278,7 @@ function App() {
     const [historyVisible, setHistoryVisible] = viewState(false);
     // ── 지도(미니맵) — 게임 스크린샷을 찍으면 그 위치 기준으로 띄운다(Radar.js, radar.py)
     const [radarActive, setRadarActive] = viewState(false);
+    const [detachedMap, setDetachedMap] = viewState(() => localStorage.getItem("tarkov.radar.detached") === "true");
     // 지도 자료 보내기(선택·기본 꺼짐) — 켰을 때만 하루 한 번쯤 스크린샷 좌표를 보낸다(MapShare.js·map_share.py)
     const [mapShareOn, setMapShareOn] = viewState(loadMapShareOn);
     viewEffect(() => {
@@ -1408,20 +1424,22 @@ function App() {
         let active = true;
         setPinnedSpawns([]);
         const colors = ["#4dd0e1", "#f06292", "#c5e1a5", "#ffb74d", "#b39ddb", "#fff176", "#ff8a65", "#90caf9"];
-        if (keyMapId && radarEnabled && keyPins.length) Promise.all(keyPins.map((pin, index) =>
-            keySpawnsRequest(pin.id, keyMapId).then((data) => data?.map?.id === keyMapId && data.spawns?.length ? {
-                ...pin, map: keyMapId, color: colors[index], short: data.short || pin.short || pin.name, spawns: data.spawns,
+        if (radarEnabled && keyPins.length) Promise.all(keyPins.map((pin, index) =>
+            keySpawnsRequest(pin.id, keyMapId).then((data) => data?.total > 0 ? {
+                ...pin, map: data.map?.id, color: colors[index], short: data.short || pin.short || pin.name, spawns: data.spawns ?? [],
+                spawnMaps: [...(data.spawns?.length ? [data.map] : []), ...(data.others ?? [])], mixed: data.mixed,
             } : null).catch(() => null)
         )).then((groups) => { if (active) setPinnedSpawns(groups.filter(Boolean)); });
         return () => { active = false; };
     }, [keyMapId, keyPins, radarEnabled, region.lang, region.gameMode]);
     const keySpawnGroups = [
-        ...pinnedSpawns.filter((group) => keyPins.some((pin) => pin.id === group.id)),
+        ...pinnedSpawns.filter((group) => group.spawns.length && keyPins.some((pin) => pin.id === group.id)),
         ...(keySpawnsOn && keySpawns?.map && keySpawns.spawns?.length && !keyPins.some((pin) => pin.id === keySpawns.item_id) ? [{
             id: keySpawns.item_id, name: result?.item_name || keySpawns.short, short: keySpawns.short || result?.short_name || result?.item_name,
-            color: "#4dd0e1", map: keySpawns.map.id, spawns: keySpawns.spawns,
+            color: "#4dd0e1", map: keySpawns.map.id, spawns: keySpawns.spawns, mixed: keySpawns.mixed,
         }] : []),
     ];
+    const displayedKeyPins = keyPins.map((pin) => pinnedSpawns.find((group) => group.id === pin.id) ?? pin);
     const showKeyMap = (map) => {
         radarMapRef.current = map;
         setKeySpawnsOn(true);
@@ -1565,7 +1583,7 @@ function App() {
     // 원래 자리에 시세 카드가 뜬다(다음 스크린샷으로 지도가 다시 열리면 다시 PiP).
     // 11-06 사용자 결정: 미니맵 모드와 PiP 를 하나로 — 미니맵 모드를 켜면 늘 이 방식(창 = 지도 크기, 따로 둔 자리, 자동으로 안 숨김).
     // F2 조회 땐 원래 카드 자리·크기로 시세를 보여 주고, 카드 숨김 시간이 지나면 작은 지도로 돌아온다(miniReturnRef).
-    const pipActive = radarMini && radarActive && !showSettings && !wideMode && !reference && !referenceMap;
+    const pipActive = radarMini && radarActive && !detachedMap && !showSettings && !wideMode && !reference && !referenceMap;
     const pipActiveRef = viewRef(pipActive);
     pipActiveRef.current = pipActive;
     const pipPrevRef = viewRef(null); // PiP 들어가기 전 창 위치(물리 px)
@@ -2494,10 +2512,10 @@ function App() {
         }
         else {
             const win = getCurrentWindow();
-            const [p, sc] = await Promise.all([win.outerPosition(), win.scaleFactor()]);
+            const [p, sc, physical] = await Promise.all([win.outerPosition(), win.scaleFactor(), win.innerSize()]);
             winPos = p;
-            winScale = sc;
-            winGeomRef.current = { x: p.x, y: p.y, sf: sc, at: performance.now() };
+            winScale = cssPixelScale(physical.width, window.innerWidth, sc);
+            winGeomRef.current = { x: p.x, y: p.y, sf: winScale, at: performance.now() };
         }
         const cursor = await invoke("get_cursor_position");
         modsRef.current = cursor.mods ?? 0;
@@ -2923,7 +2941,9 @@ function App() {
     }, [pipActive, miniSize]);
     // 나란히 보기와 함께 띄우는 미니맵 창 — 켜지면 저장한 미니맵 자리(없으면 나란히 창이 없는 모니터 오른쪽 위)에 포커스 없이 띄우고
     // 지도 데이터를 이벤트로 넘긴다(미니맵 창은 사이드카를 따로 부르지 않음). 꺼지면 숨김
-    const companionOn = IS_MAIN_WINDOW && wideMode && miniWithWide && radarEnabled;
+    const detachedRadar = IS_MAIN_WINDOW && detachedMap && !wideMode && radarActive && radarEnabled;
+    const cardRadar = radarActive && !detachedRadar;
+    const companionOn = IS_MAIN_WINDOW && radarEnabled && (detachedRadar || wideMode && miniWithWide);
     const peekActionRef = viewRef(() => {});
     peekActionRef.current = (event) => setPeek((previous) => peekStep(previous, event, peekMode, (pipActive && cardVisible) || companionOn, Date.now()));
     viewEffect(() => {
@@ -2996,7 +3016,7 @@ function App() {
     mapModeRef.current = mapMode;
     const companionQuests = viewMemo(() => companionOn && party.showQuests ? partyQuestsForMap(party.questShares, companionMap, mapMode) : undefined, [companionOn, party.showQuests, party.questShares, companionMap, mapMode]);
     const miniPayloadRef = viewRef(null);
-    miniPayloadRef.current = { data: radarData, lang: region.lang, showScav: radarShowScav, snap: miniSnap, fontSize: region.fontSize, opacity: region.opacity, bgOpacity: region.bgOpacity, partyQuests: companionQuests, keySpawnGroups, peek: peek.hidden };
+    miniPayloadRef.current = { data: radarData, lang: region.lang, showScav: radarShowScav, snap: miniSnap && !detachedRadar, full: detachedRadar, fontSize: region.fontSize, opacity: region.opacity, bgOpacity: region.bgOpacity, partyQuests: companionQuests, keySpawnGroups, peek: peek.hidden && !detachedRadar };
     const sendMini = () => {
         if (miniPayloadRef.current)
             emitTo(MINI_LABEL, "mini-data", miniPayloadRef.current).catch(() => { });
@@ -3080,7 +3100,7 @@ function App() {
     viewEffect(() => {
         if (companionOn)
             sendMini();
-    }, [companionOn, radarData, region.lang, radarShowScav, miniSnap, region.fontSize, region.opacity, region.bgOpacity, companionQuests, JSON.stringify(keySpawnGroups), peek.hidden]);
+    }, [companionOn, detachedRadar, radarData, region.lang, radarShowScav, miniSnap, region.fontSize, region.opacity, region.bgOpacity, companionQuests, JSON.stringify(keySpawnGroups), peek.hidden]);
     viewEffect(() => {
         if (!IS_MAIN_WINDOW)
             return;
@@ -3089,6 +3109,10 @@ function App() {
                 sendMini();
         });
         const close = listen("mini-close", () => {
+            if (miniPayloadRef.current?.full) {
+                setRadarActive(false);
+                return;
+            }
             dailyAdd("mwx"); // 11-12 통계: 미니맵 창의 ✕ 로 끔
             setMiniWithWide(false);
             currentWebUi()?.save_map_preference("mini_with_wide", false);
@@ -3099,6 +3123,12 @@ function App() {
             setReferenceMap(null);
             radarMapRef.current = map || null;
             void loadRadarRef.current();
+        });
+        const scav = listen("mini-scav", (event) => {
+            if (typeof event.payload === "boolean") {
+                setRadarShowScav(event.payload);
+                localStorage.setItem(RADAR_SCAV_KEY, String(event.payload));
+            }
         });
         const snapped = listen("mini-snapped", () => dailyAdd("msn")); // 미니맵 창이 모서리에 붙음(본 창 미니맵과 같은 키)
         // 11-20 미니맵 창(RadarMap 의 stat 등)이 센 하루 요약 — 본 창의 dailyAcc 에 더한다
@@ -3111,6 +3141,7 @@ function App() {
         return () => {
             ready.then((f) => f());
             close.then((f) => f());
+            scav.then((f) => f());
             snapped.then((f) => f());
             pickMap.then((f) => f());
             dadd.then((f) => f());
@@ -4622,6 +4653,7 @@ function App() {
             // so its late (retried) response can't overwrite this one.
             const seq = rustUi().begin_lookup(120000);
             const body = rustUi().lookup_capture_body(r, event.payload.x, event.payload.y, getGameLang(r), shared, auto, seq);
+            body.auto_game_mode = localStorage.getItem("tarkov.autoGameMode") !== "false";
             const t0 = performance.now(); // 응답 시간(하루 요약의 lat 중앙값)
             try {
                 const res = await rustUi().perform_lookup(() => ENGINE_API, seq, body);
@@ -4910,6 +4942,7 @@ function App() {
         // silent) would otherwise pin the card on "loading" forever.
         const seq = rustUi().begin_lookup(30000);
         const body = rustUi().lookup_manual_body(name, itemId ?? null, getGameLang(r), r.gameMode, seq);
+        body.auto_game_mode = localStorage.getItem("tarkov.autoGameMode") !== "false";
         dailyAdd("man"); // 직접 입력·기록 재조회 횟수(하루 요약)
         try {
             const res = await rustUi().perform_lookup(() => ENGINE_API, seq, body);
@@ -5319,14 +5352,14 @@ function App() {
             setHoverTip(null);
         }
     };
-    const miniOn = pipActive;
+    const miniOn = pipActive && !detachedRadar;
     const viewedRadar = referenceMap && radarData?.map_source === "manual" && radarData.map?.id === referenceMap.map
         ? { ...radarData, shot: null, targets: radarData.targets.map((target) => ({ ...target, dist: null, rel: null, dy: null })) }
         : radarData;
     // 지도가 열려 있으면 카드 폭을 지도 크기 + 카드 안쪽 여백(14×2 + 테두리 2)에 맞춰 넓힌다(사용자가 더 넓혔으면 그대로)
     // 설정이 열려 있으면 최소 360px — 긴 라벨·셀렉트·버튼 묶음이 좁은 카드에서 서로 밀어내지 않게(11-02 점검)
     // 미니맵 모드는 지도 크기 그대로(카드 기본 폭·사용자가 넓힌 폭 무시 — '어느 선 이하로 안 줄어든다' 피드백)
-    const cardW = miniOn ? `${miniSize}px` : `${Math.min(CARD_W_MAX, Math.max(cardWidth ?? Math.round((280 * region.fontSize) / FONT_DEFAULT), radarActive && !showSettings ? (radarWidth > 0 ? radarWidth : radarSize) + 30 : 0, showSettings ? 360 : 0, reference && !wideMode ? 410 : 0))}px`;
+    const cardW = miniOn ? `${miniSize}px` : `${Math.min(CARD_W_MAX, Math.max(cardWidth ?? Math.round((280 * region.fontSize) / FONT_DEFAULT), cardRadar && !showSettings ? (radarWidth > 0 ? radarWidth : radarSize) + 30 : 0, showSettings ? 360 : 0, reference && !wideMode ? 410 : 0))}px`;
     const overlayClasses = currentWebUi()?.overlay_classes(wideMode, wideMapSide, portrait, pipActive, dodging, wideSettling) ?? "overlay";
     const fleaPrices = overlayFleaPrices(result);
     const priceTier = result?.item_name
@@ -5609,10 +5642,18 @@ function App() {
                 element("div", { className: "settings-sub" }, t.subGameLanguage),
                 element("div", { className: "settings-row" },
                     element("label", null, t.gameMode),
-                    element("select", { value: region.gameMode, onChange: (e) => updateRegion("gameMode", e.target.value) },
+                    element("select", { value: region.gameMode, onChange: (e) => {
+                            const mode = e.target.value;
+                            if (result?.live_game_mode && mode !== result.live_game_mode) setModeFollowing(false);
+                            setAutoSwitch(null);
+                            updateRegion("gameMode", mode);
+                        } },
                         element("option", { value: "regular" }, t.gameModePvp),
                         element("option", { value: "pve" }, t.gameModePve),
                         element("option", { value: "pvp-season" }, t.gameModeSeason))),
+                element("div", { className: "settings-row", title: t.autoModeSub },
+                    element("label", null, t.autoModeLabel),
+                    element("input", { type: "checkbox", checked: autoMode, onChange: (e) => setModeFollowing(e.target.checked) })),
                 element("div", { className: "settings-row", title: t.playerLevelHint },
                     element("label", { htmlFor: "player-level-input" }, t.playerLevel),
                     element("input", { id: "player-level-input", className: "player-level-input", type: "number", min: PLAYER_LEVEL_MIN, max: PLAYER_LEVEL_MAX, placeholder: "1\u201379", value: playerLevelDraft, onChange: (e) => updatePlayerLevelInput(e.target.value), onBlur: commitPlayerLevelBlur })),
@@ -5754,6 +5795,13 @@ function App() {
                         wide: wideMode, wideSide: wideMapSide, miniSnap, miniAutoHide, miniWithWide, radarEnabled,
                         folder: radarFolder, folderMessage: radarFolderMsg,
                     }, onAction: handleMapSettings }),
+                element("div", { className: "settings-row", title: wideMode ? t.mapWindowWideNote : t.mapWindowHint },
+                    element("label", null, t.mapWindow),
+                    element("input", { type: "checkbox", checked: detachedMap, onChange: (event) => {
+                            const enabled = event.target.checked;
+                            localStorage.setItem("tarkov.radar.detached", String(enabled));
+                            setDetachedMap(enabled);
+                        } })),
                 element(WasmPanel, { name: "screenshot-settings", data: {
                         t: panelStrings(t, ["radarAutoShot", "radarManualShot"], ["radarShotKeysFailed"]),
                         status: autoShot, saving: screenshotKeysSaving, failed: screenshotKeysFailed,
@@ -6077,7 +6125,7 @@ function App() {
                         }
                     } });
             })(),
-            !showSettings && radarActive && (element(RadarPanel, { party: party, partyRecommendations, data: viewedRadar, loading: radarLoading, t: t, lang: region.lang, showScav: radarShowScav, onToggleScav: (v) => {
+            !showSettings && cardRadar && (element(RadarPanel, { party: party, partyRecommendations, data: viewedRadar, loading: radarLoading, t: t, lang: region.lang, showScav: radarShowScav, onToggleScav: (v) => {
                     setRadarShowScav(v);
                     localStorage.setItem(RADAR_SCAV_KEY, String(v));
                 }, onPickMap: (id) => {
@@ -6092,7 +6140,7 @@ function App() {
                     }
                     catch { }
                     void loadRadar();
-                }, onClose: () => { setReferenceMap(null); setRadarActive(false); }, size: radarSize, mini: miniOn, onMini: pickRadarMini, miniSize: miniSize, onMiniSize: pickMiniSize, mapAlpha: mapAlpha, onMapAlpha: pickMapAlpha, textScale: mapTextScale, onTextScale: pickMapTextScale, dragRegion: !pinned, highlightKey: keyLocks ? result?.item_id ?? null : null, keySpawnGroups, keyPins, onUnpinKey: removeKeyPin, referencePoint: referencePoint, onReference: openMapReference, onSize: (px) => {
+                }, onClose: () => { setReferenceMap(null); setRadarActive(false); }, size: radarSize, mini: miniOn, onMini: pickRadarMini, miniSize: miniSize, onMiniSize: pickMiniSize, mapAlpha: mapAlpha, onMapAlpha: pickMapAlpha, textScale: mapTextScale, onTextScale: pickMapTextScale, dragRegion: !pinned, highlightKey: keyLocks ? result?.item_id ?? null : null, keySpawnGroups, keyPins: displayedKeyPins, onUnpinKey: removeKeyPin, referencePoint: referencePoint, onReference: openMapReference, onSize: (px) => {
                     setRadarSize(px);
                     try {
                         localStorage.setItem(RADAR_SIZE_KEY, String(px));
@@ -6148,7 +6196,7 @@ function App() {
                         const why = error === t.sidecarMissing ? "sidecarMissing" : error === t.sidecarDead ? "sidecarDead" : error.startsWith(t.connError) ? "connError" : "other";
                         openStatusPage(region.lang, "status_err", why);
                     }, title: t.statusPageHint }, t.statusPageCheck))),
-            !showSettings && !radarActive && (tourStep === null || result?.item_name == null) && status === "success" && result && (element("div", { className: priceTier ? `result price-${priceTier}` : "result" },
+            !showSettings && !cardRadar && (tourStep === null || result?.item_name == null) && status === "success" && result && (element("div", { className: priceTier ? `result price-${priceTier}` : "result" },
                 element("div", { className: "item-row" },
                     result.icon && (element("img", { className: "item-icon", src: result.icon, alt: "", loading: "lazy", onError: (e) => {
                             e.currentTarget.style.display =
@@ -6350,6 +6398,15 @@ function App() {
                                     dailyAdd("nbx"); // 하루 요약: 옛 버전 안내를 닫은 횟수
                                 } }, "\u2715"))),
                         staleNote(result, t),
+                        autoSwitch && region.gameMode === autoSwitch.to && (element("div", { className: "price-modehint" },
+                            t.autoModeSwitched.replace("{mode}", autoSwitch.to === "pve" ? t.gameModePve : autoSwitch.to === "pvp-season" ? t.gameModeSeason : t.gameModePvp), " ",
+                            element("button", { type: "button", className: "reset-btn", onClick: () => {
+                                    setModeFollowing(false);
+                                    setModeHintSwitched(autoSwitch.from);
+                                    setModeHintClosed(true);
+                                    updateRegion("gameMode", autoSwitch.from);
+                                    setAutoSwitch(null);
+                                } }, t.autoModeUndo))),
                         modeMismatch && result.live_game_mode && (() => {
                             const name = (g) => (g === "pve" ? t.gameModePve : g === "pvp-season" ? t.gameModeSeason : t.gameModePvp);
                             const live = result.live_game_mode;
@@ -6865,6 +6922,6 @@ function App() {
                     }
                     catch { }
                     void loadRadar();
-                }, onClose: toggleWide, size: paneSize, highlightKey: keyLocks ? result?.item_id ?? null : null, keySpawnGroups, keyPins, onUnpinKey: removeKeyPin, referencePoint: referencePoint, onReference: openMapReference, onSize: () => { }, fill: true, autoShot: autoShot, onToggleAutoShot: toggleAutoShot })))));
+                }, onClose: toggleWide, size: paneSize, highlightKey: keyLocks ? result?.item_id ?? null : null, keySpawnGroups, keyPins: displayedKeyPins, onUnpinKey: removeKeyPin, referencePoint: referencePoint, onReference: openMapReference, onSize: () => { }, fill: true, autoShot: autoShot, onToggleAutoShot: toggleAutoShot })))));
 }
 export default App;

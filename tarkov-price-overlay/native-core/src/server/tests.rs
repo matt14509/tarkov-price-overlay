@@ -86,6 +86,45 @@ async fn progress_and_identity_preserve_existing_state() {
 }
 
 #[tokio::test]
+async fn season_map_keeps_its_exits_and_fills_only_missing_containers() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = fixture_app(directory.path());
+    let regular_map = json!({
+        "normalizedName": "customs", "name": "Customs",
+        "extracts": [{"name": "Trailer Park", "faction": "pmc", "position": {"x": 10, "y": 1, "z": 20}}],
+        "lootContainers": [{"lootContainer": "drawer", "position": {"x": -311.1, "y": 0.4, "z": -70.6}}]
+    });
+    let mut seasonal_map = regular_map.clone();
+    seasonal_map["extracts"].as_array_mut().unwrap().push(json!({
+        "name": "Season exit", "faction": "pmc", "position": {"x": 30, "y": 1, "z": 50}
+    }));
+    for (path, document) in [
+        ("regular/maps", json!({"maps": {"customs": regular_map}, "lootContainers": {"drawer": {"normalizedName": "drawer"}}})),
+        ("pvp-season/maps", json!({"maps": {"customs": seasonal_map}})),
+        ("regular/maps_en", json!({"Trailer Park": "Trailer Park", "Season exit": "Season exit"})),
+        ("pvp-season/maps_en", json!({})),
+        ("regular/items", json!({"items": {}})),
+        ("regular/items_en", json!({})),
+        ("pvp-season/items", json!({"items": {}})),
+        ("pvp-season/items_en", json!({})),
+    ] {
+        write_doc(directory.path(), path, document);
+    }
+    let desktop = Some("http://tauri.localhost");
+    let (status, regular) = request(&app, "GET", "/radar/map?map=customs&lang=en", desktop, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, season) = request(&app, "GET", "/radar/map?map=customs&lang=en&game_mode=pvp-season", desktop, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(regular["extracts"].as_array().unwrap().len(), 1);
+    assert_eq!(season["extracts"].as_array().unwrap().len(), 2);
+    assert_eq!(season["extracts"][0]["rule"]["gear"], "gps");
+    assert!(regular["extracts"][0]["rule"].is_null());
+    let loot = season["loot"].as_array().unwrap();
+    assert_eq!(loot.iter().filter(|row| row[4] == "drawer").count(), 1);
+    assert!(loot.iter().any(|row| row[4] == "technical-supply-crate" || row[4] == "toolbox"));
+}
+
+#[tokio::test]
 async fn radar_reference_and_map_routes_use_the_same_saved_documents() {
     let directory = tempfile::tempdir().unwrap();
     let app = fixture_app(directory.path());
@@ -120,7 +159,7 @@ async fn radar_reference_and_map_routes_use_the_same_saved_documents() {
 }
 
 #[tokio::test]
-async fn key_spawns_use_loose_items_and_ignore_key_piles() {
+async fn key_spawns_prefer_loose_items_and_label_mixed_piles() {
     let directory = tempfile::tempdir().unwrap();
     let app = fixture_app(directory.path());
     let mut items = serde_json::Map::new();
@@ -142,7 +181,10 @@ async fn key_spawns_use_loose_items_and_ignore_key_piles() {
     assert_eq!(result["spawns"][0]["floor"], "Second_Floor");
     assert_eq!(result["spawns"].as_array().unwrap().len(), 1);
     assert_eq!(result["others"][0]["id"], "customs");
-    assert_eq!(request(&app, "GET", "/radar/keyspawns?item_id=key1&map=customs", desktop, Value::Null).await.1["reason"], "no_coords");
+    assert_eq!(result["mixed"], false);
+    let mixed = request(&app, "GET", "/radar/keyspawns?item_id=key1&map=customs", desktop, Value::Null).await.1;
+    assert_eq!(mixed["mixed"], true);
+    assert_eq!(mixed["others"][0]["id"], "streets-of-tarkov");
     assert_eq!(request(&app, "GET", "/radar/keyspawns?item_id=gun&map=customs", desktop, Value::Null).await.1["reason"], "not_key");
 }
 

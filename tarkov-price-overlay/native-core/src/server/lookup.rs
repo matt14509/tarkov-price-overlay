@@ -35,6 +35,8 @@ pub struct CaptureRequest {
     #[serde(default)]
     auto: bool,
     #[serde(default)]
+    pub auto_game_mode: bool,
+    #[serde(default)]
     shared: bool,
     #[serde(default)]
     corrections: HashMap<String, String>,
@@ -42,6 +44,20 @@ pub struct CaptureRequest {
 }
 
 impl CaptureRequest {
+    pub fn follow_mode(&mut self, live: &str, catalogs: &Catalogs) -> Option<String> {
+        if !self.auto_game_mode || live == self.game_mode {
+            return None;
+        }
+        let key = CatalogKey::new(&self.lang, live);
+        if live == "pvp-season" {
+            catalogs.mark_active(key);
+            if catalogs.load(key).and_then(|catalog| catalog.market_age()).is_none_or(|age| age >= 48 * 3600) {
+                return None;
+            }
+        }
+        Some(std::mem::replace(&mut self.game_mode, live.to_owned()))
+    }
+
     pub fn quest_mode(&self) -> dact_native::quest_tracker::Mode {
         dact_native::quest_tracker::Mode::request(&self.game_mode)
     }

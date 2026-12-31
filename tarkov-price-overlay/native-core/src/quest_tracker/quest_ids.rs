@@ -17,6 +17,10 @@ pub const QUEST_ALIASES: &[(&str, &str)] = &[
     ("ffffffff0000000000000428", "6a8852bc184783d23e047902"),
     ("ffffffff0000000000000429", "6a88255e8636c03a2d09ba37"),
     ("ffffffff000000000000042a", "625d700cc48e6c62a440fab5"),
+    ("ffffffff0000000000000415", "6a8b8266f47489e5720a63b7"),
+    ("ffffffff0000000000000433", "6a76466e752258ce02073d07"),
+    ("ffffffff0000000000000501", "6b13eec0a832ab56bd9466c3"),
+    ("ffffffff0000000000000502", "6b13f16371f5d06a080fb627"),
 ];
 
 pub fn canonical_quest_id(id: &str) -> &str {

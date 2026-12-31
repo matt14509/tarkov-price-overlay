@@ -15,6 +15,8 @@ static USER: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str
 static BOSS_USER: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/boss_user.json")).expect("boss user"));
 static BORDER: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/hazard_border.json")).expect("hazard border"));
 static PAINT: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/hazard_paint.json")).expect("hazard paint"));
+static CONTAINER_FILL: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/containers_fill.json")).expect("container additions"));
+static SEASON_EXTRACTS: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/season_extract_rules.json")).expect("season extracts"));
 
 fn user(slug: &str) -> &Value {
     if std::env::var("TPO_MAP_USER").as_deref() == Ok("0") { &Value::Null } else { &USER["maps"][slug] }
@@ -563,8 +565,11 @@ fn feature_hazards(data: &MapData, map: &Value, slug: &str, lang: &str) -> Vec<V
 
 pub fn build(documents: &Documents, slug: &str, lang: &str, mode: &str) -> Option<Value> {
     let slug = event_base(slug);
-    let data = MapData::load(documents, lang);
-    let (_, map) = map_by_slug(data.maps(), slug)?;
+    let mode = crate::documents::mode(mode);
+    let data = MapData::for_mode(documents, lang, mode);
+    let image = crate::map_image::meta(slug);
+    let empty_map = json!({"normalizedName": slug});
+    let map = map_by_slug(data.maps(), slug).map(|(_, map)| map).or_else(|| image.as_ref().map(|_| &empty_map))?;
     static BTR_MODEL: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../../data/btr_model.json")).expect("BTR routes"));
     let switches: BTreeMap<_, _> = rows(&map["switches"]).filter_map(|row| Some((row["id"].as_str()?, position(&row["position"])?))).collect();
     let mut extracts = Vec::new();
@@ -575,7 +580,34 @@ pub fn build(documents: &Documents, slug: &str, lang: &str, mode: &str) -> Optio
             let raw = rows(&map["extracts"]).find(|row| position(&row["position"]) == Some(p));
             let key = raw.and_then(|row| row["name"].as_str()).unwrap_or_default();
             let steps: Vec<_> = rows(&RULES["extract_conditions"]["SWITCHES"][format!("{}:{key}", base(slug))]).filter_map(|row| Some(json!({"id": row[0], "kind": row[1], "p": switches.get(row[0].as_str()?)?}))).collect();
-            let mut item = json!({"name": target["name"], "en": target["en"], "p": p, "faction": target["faction"], "switch": target["switch"], "outline": raw.map(|row| outline(&row["outline"])).unwrap_or_default()});
+            let mut item = json!({"name": target["name"], "en": target["en"], "p": p, "faction": target["faction"], "switch": target["switch"], "cond": target["cond"], "outline": raw.map(|row| outline(&row["outline"])).unwrap_or_default()});
+            if mode == "pvp-season" {
+                let english = target["en"].as_str().unwrap_or_default();
+                let alias = SEASON_EXTRACTS["same"][base(slug)][english].as_str().unwrap_or(english);
+                if let Some(rule) = rows(&SEASON_EXTRACTS["maps"][base(slug)]).find(|rule| rule["name"] == alias) {
+                    item["rule"] = rule.clone();
+                }
+                if alias != english && extracts.iter().any(|other: &Value| other["en"] == alias) {
+                    continue;
+                }
+                if alias == english {
+                    extracts.retain(|other| SEASON_EXTRACTS["same"][base(slug)][other["en"].as_str().unwrap_or_default()] != english);
+                }
+            }
+            if let Some(transfer) = raw.map(|row| &row["transferItem"]) {
+                if let Some((item_id, amount)) = id(&transfer["item"]).zip(transfer["count"].as_u64()).filter(|(_, amount)| *amount > 0) {
+                    if let Some(currency) = RULES["extract_conditions"]["MONEY_IDS"][item_id].as_str() {
+                        item["rule"]["pay"] = json!({"currency": currency, "amount": amount});
+                    } else {
+                        let items = documents.mode(mode, "items");
+                        let local = documents.mode(mode, &format!("items_{lang}"));
+                        let english = documents.mode(mode, "items_en");
+                        if let Some(name) = loc(&local, &english, &items["items"][item_id]["name"]) {
+                            item["rule"]["need"] = json!({"name": name, "n": amount});
+                        }
+                    }
+                }
+            }
             if !steps.is_empty() {
                 item["sw"] = json!(steps);
             }
@@ -593,12 +625,22 @@ pub fn build(documents: &Documents, slug: &str, lang: &str, mode: &str) -> Optio
         Some(json!({"id": id, "p": p, "name": name, "exits": exits}))
     }).collect();
     let mut locks: Vec<_> = rows(&map["locks"]).filter_map(|row| Some(json!({"p": position(&row["position"])?, "type": row["lockType"].as_str().unwrap_or("door"), "key": id(&row["key"])}))).collect();
-    let containers: Vec<_> = rows(&map["lootContainers"]).filter_map(|row| position(&row["position"])).collect();
-    let loot: Vec<_> = rows(&map["lootContainers"]).filter_map(|row| {
+    let mut loot: Vec<_> = rows(&map["lootContainers"]).filter_map(|row| {
         let [x, y, z] = position(&row["position"])?;
         let kind = id(&row["lootContainer"]).and_then(|id| data.document["lootContainers"][id]["normalizedName"].as_str()).unwrap_or_default();
         Some(json!([x, y, z, RULES["radar"]["LOOT_GROUPS"][kind].as_str().unwrap_or("b"), kind]))
     }).collect();
+    let original = loot.len();
+    for candidate in rows(&CONTAINER_FILL["maps"][base(slug)]) {
+        let Some(([x, y, z], kind)) = array_point(&candidate["p"]).zip(candidate["k"].as_str()) else { continue };
+        if loot[..original].iter().any(|row| {
+            array_point(row).is_some_and(|p| distance(p, [x, y, z]) <= if row[4] == kind { 15.0 } else { 5.0 })
+        }) {
+            continue;
+        }
+        loot.push(json!([x, y, z, RULES["radar"]["LOOT_GROUPS"][kind].as_str().unwrap_or("b"), kind]));
+    }
+    let containers: Vec<_> = loot.iter().filter_map(array_point).collect();
     let kinds: BTreeSet<_> = loot.iter().filter_map(|row| row[4].as_str()).collect();
     let loot_names: BTreeMap<_, _> = rows(&data.document["lootContainers"]).filter_map(|row| {
         let kind = row["normalizedName"].as_str().filter(|kind| kinds.contains(kind))?;
@@ -663,7 +705,7 @@ pub fn build(documents: &Documents, slug: &str, lang: &str, mode: &str) -> Optio
     let points: Vec<_> = extracts.iter().chain(transits.iter()).chain(hazards.iter()).chain(locks.iter()).filter_map(|row| array_point(&row["p"])).chain(containers.iter().copied()).chain(spawns.iter().filter_map(array_point)).chain(weapons.iter().copied()).chain(switches.values().copied()).collect();
     let bounds = (!points.is_empty()).then(|| json!({"minx": points.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min), "maxx": points.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max), "minz": points.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min), "maxz": points.iter().map(|p| p[2]).fold(f64::NEG_INFINITY, f64::max)}));
     let tank: Vec<_> = if slug == "reserve" { rows(&RULES["radar"]["_RESERVE_TANK_BATTERY_SPOTS"]).map(|row| json!([row[0], row[1], row[2], row[if lang == "ru" { 4 } else { 3 }]])).collect() } else { Vec::new() };
-    Some(json!({"slug": slug, "name": data.map_name(map), "rot": map["coordinateToCardinalRotation"], "bounds": bounds, "img": crate::map_image::meta(slug), "extracts": apply_user(extracts, slug, "extracts", lang), "transits": apply_user(transits, slug, "transits", lang), "hazards": hazards, "locks": locks, "containers": containers, "loot": loot, "loot_names": loot_names, "loose": loose, "bp_docs": docs, "tank_battery": tank, "spawn_groups": spawn_groups(map), "raid_min": map["raidDuration"], "spawns": spawns, "weapons": weapons, "switches": switch_details, "btr": btr, "btr_model": BTR_MODEL["maps"][base(slug)], "bosses": bosses, "cultists": cultists, "zones": label_zones(map, lang)}))
+    Some(json!({"slug": slug, "name": data.map_name(map), "rot": map["coordinateToCardinalRotation"], "bounds": bounds, "img": image, "extracts": apply_user(extracts, slug, "extracts", lang), "transits": apply_user(transits, slug, "transits", lang), "hazards": hazards, "locks": locks, "containers": containers, "loot": loot, "loot_names": loot_names, "loose": loose, "bp_docs": docs, "tank_battery": tank, "spawn_groups": spawn_groups(map), "raid_min": map["raidDuration"], "spawns": spawns, "weapons": weapons, "switches": switch_details, "btr": btr, "btr_model": BTR_MODEL["maps"][base(slug)], "bosses": bosses, "cultists": cultists, "zones": label_zones(map, lang)}))
 }
 
 #[derive(Deserialize)]
@@ -680,7 +722,7 @@ pub async fn get(State(app): State<App>, Query(query): Query<FeaturesQuery>) -> 
     result.map(|value| Json((*value).clone())).ok_or_else(|| error(StatusCode::NOT_FOUND, "unknown_map"))
 }
 
-type MapKey = (String, String, bool);
+type MapKey = (String, String, &'static str);
 type MapDocument = (std::time::Instant, std::sync::Arc<Value>);
 
 #[derive(Default)]
@@ -690,7 +732,7 @@ pub struct Cache {
 
 impl Cache {
     pub fn get(&self, documents: &Documents, slug: &str, lang: &str, mode: &str) -> Option<std::sync::Arc<Value>> {
-        let key = (event_base(slug).to_owned(), lang.to_owned(), mode == "pve");
+        let key = (event_base(slug).to_owned(), lang.to_owned(), crate::documents::mode(mode));
         let mut cache = self.maps.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((at, document)) = cache.get(&key) {
             if at.elapsed() < std::time::Duration::from_secs(6 * 3600) {

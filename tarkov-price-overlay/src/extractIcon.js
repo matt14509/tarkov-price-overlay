@@ -36,6 +36,38 @@ export function isExtractVisible(faction, showPmc, showScav) {
 export function extractBadgeSize(mini) {
     return mini ? { w: 12, h: 15 } : { w: 16, h: 20 };
 }
+
+export function extractTags(exit, t) {
+    const rule = exit.rule ?? {};
+    const tags = [];
+    if (rule.untar) tags.push("UN");
+    if (rule.gear === "gps") tags.push("GPS");
+    if (rule.gear === "nopack") tags.push(t.exTagNoPack);
+    if (rule.gear === "climb") tags.push(t.exTagClimb);
+    if (rule.skill) tags.push(`${t[`exSkill${rule.skill.name}`] ?? rule.skill.name} ${rule.skill.level}`);
+    if (rule.solo) tags.push(`${t.exTagSolo}${rule.solo === "unsure" ? "?" : ""}`);
+    if (rule.late_min != null) tags.push(t.exTagMin.replace("{n}", rule.late_min));
+    else if (rule.late) tags.push(t.exTagTime);
+    if (rule.need) tags.push(t.exTagItem);
+    if (exit.switch) tags.push("⚡");
+    if (rule.pay) tags.push(`${rule.pay.currency}${rule.pay.amount.toLocaleString()}`);
+    return tags.length ? ` (${tags.join("·")}${rule.unsure ? "?" : ""})` : "";
+}
+
+export function extractRulesText(rule, t) {
+    const lines = [];
+    if (rule.untar) lines.push(t.exRuleUntar);
+    if (rule.late_min != null) lines.push(t.exRuleLate.replace("{n}", rule.late_min));
+    else if (rule.late) lines.push(t.exRuleLateAny);
+    if (rule.solo) lines.push(rule.solo === "unsure" ? `${t.exRuleSolo} (${t.exRuleUnsure})` : t.exRuleSolo);
+    if (rule.skill) lines.push(t.exRuleSkill.replace("{name}", t[`exSkill${rule.skill.name}`] ?? rule.skill.name).replace("{n}", rule.skill.level));
+    if (rule.gear === "gps") lines.push(t.exRuleGps);
+    if (rule.gear === "nopack") lines.push(t.exRuleNoPack);
+    if (rule.gear === "climb") lines.push(t.exRuleClimb);
+    if (rule.pay) lines.push(t.exRulePay.replace("{n}", `${rule.pay.currency}${rule.pay.amount.toLocaleString()}`));
+    if (rule.need) lines.push(t.exRuleNeed.replace("{name}", `${rule.need.name}${rule.need.n > 1 ? ` ×${rule.need.n}` : ""}`));
+    return lines.length ? `${lines.join(" · ")}${rule.unsure ? ` (${t.exRuleUnsure})` : ""}` : "";
+}
 export const EXTRACT_SHIELD = {
     viewBox: "0 0 24 28",
     outerFill: "#ffffff",

@@ -407,7 +407,7 @@ fn state(app: &App, query: RadarQuery) -> Value {
         result["light"] = json!(true);
         return result;
     }
-    let data = MapData::load(&app.documents, lang);
+    let data = MapData::for_mode(&app.documents, lang, game_mode);
     result["maps"] = json!(data.list());
     let task_loc = app.documents.task_locale(game_mode, lang);
     let mut chapters: Vec<_> = rows(&crate::story::DOCUMENT["chapters"]).collect();
@@ -434,7 +434,7 @@ fn state(app: &App, query: RadarQuery) -> Value {
     }
     result["active_quests"] = json!(active.len());
     let tasks_doc = app.documents.mode(game_mode, "tasks");
-    let tasks = maps::tasks(&tasks_doc);
+    let tasks = maps::tasks(&tasks_doc, game_mode);
     if tasks_doc["tasks"].is_object() {
         result["quest_keys"] = json!(maps::quest_key_ids(&tasks, &active));
     }
@@ -517,8 +517,9 @@ fn is_key(item: &Value) -> bool {
     rows(&item["types"]).any(|kind| kind == "keys") || item["types"].as_str().is_some_and(|kind| kind == "keys")
 }
 
-fn key_spawn_points(data: &MapData, items: &Value, item_id: &str) -> BTreeMap<String, Vec<Point>> {
+fn key_spawn_points(data: &MapData, items: &Value, item_id: &str) -> (BTreeMap<String, Vec<Point>>, bool) {
     let mut found = BTreeMap::<String, Vec<Point>>::new();
+    let mut mixed = BTreeMap::<String, Vec<Point>>::new();
     let mut seen = BTreeSet::new();
     for map in rows(data.maps()) {
         let Some(slug) = map["normalizedName"].as_str() else { continue };
@@ -526,17 +527,18 @@ fn key_spawn_points(data: &MapData, items: &Value, item_id: &str) -> BTreeMap<St
         if !maps::display_map(slug) { continue; }
         for slot in rows(&map["lootLoose"]) {
             let ids: BTreeSet<_> = rows(&slot["items"]).filter_map(|item| crate::documents::id(item).or_else(|| crate::documents::id(&item["item"])) ).collect();
-            if !ids.contains(item_id) || ids.iter().filter(|&&id| is_key(&items[id])).count() >= 20 {
+            if !ids.contains(item_id) {
                 continue;
             }
             let Some(point) = maps::point(&slot["position"]) else { continue };
             let point = point.map(|value| (value * 100.0).round() / 100.0);
             if seen.insert((slug, point.map(|value| (value * 2.0).round_ties_even() as i64))) {
-                found.entry(slug.to_owned()).or_default().push(point);
+                let matches = if ids.iter().filter(|&&id| is_key(&items[id])).count() >= 20 { &mut mixed } else { &mut found };
+                matches.entry(slug.to_owned()).or_default().push(point);
             }
         }
     }
-    found
+    if found.is_empty() { (mixed, true) } else { (found, false) }
 }
 
 fn key_spawn_row(slug: &str, point: Point, shot: &Value) -> Value {
@@ -558,10 +560,11 @@ pub async fn key_spawns(State(app): State<App>, Query(query): Query<KeysQuery>) 
         if !is_key(&items[&query.item_id]) { response["reason"] = json!("not_key"); return response; }
         let english = app.documents.get("regular/items_en");
         response["short"] = json!(loc(&english, &english, &items[&query.item_id]["shortName"]));
-        let data = MapData::load(&app.documents, language(&query.lang));
-        let points = key_spawn_points(&data, items, &query.item_id);
+        let data = MapData::for_mode(&app.documents, language(&query.lang), &query.game_mode);
+        let (points, mixed) = key_spawn_points(&data, items, &query.item_id);
         response["total"] = json!(points.values().map(Vec::len).sum::<usize>());
         if points.is_empty() { response["reason"] = json!("no_coords"); return response; }
+        response["mixed"] = json!(mixed);
         let radar = if query.map.is_none() { state(&app, RadarQuery { lang: query.lang.clone(), game_mode: query.game_mode.clone(), ..RadarQuery::default() }) } else { Value::Null };
         let map = query.map.as_deref().filter(|slug| !slug.is_empty()).or_else(|| radar["map"]["id"].as_str());
         let map_name = |slug: &str| {
@@ -592,8 +595,8 @@ fn active_party_quests(app: &App, game_mode: &str) -> BTreeSet<String> {
 }
 
 fn party_map_tasks(app: &App, game_mode: &str, lang: &str, active: &BTreeSet<String>) -> BTreeMap<String, (String, BTreeMap<String, String>)> {
-    let data = MapData::load(&app.documents, lang);
-    let tasks = maps::tasks(&app.documents.mode(game_mode, "tasks"));
+    let data = MapData::for_mode(&app.documents, lang, game_mode);
+    let tasks = maps::tasks(&app.documents.mode(game_mode, "tasks"), game_mode);
     let local = app.documents.task_locale(game_mode, lang);
     let english = app.documents.task_locale(game_mode, "en");
     let mut result = BTreeMap::new();
@@ -691,7 +694,7 @@ pub async fn candidates(State(app): State<App>, Query(query): Query<CandidatesQu
         let status = app.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).all_status(Mode::request(mode));
         let manual = app.progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner).manual(Mode::request(mode));
         let data = MapData::load(&app.documents, lang);
-        let tasks = maps::tasks(&app.documents.mode(mode, "tasks"));
+        let tasks = maps::tasks(&app.documents.mode(mode, "tasks"), mode);
         let active: BTreeSet<String> = tasks.keys().filter(|id| !status.get(*id).is_some_and(|value| matches!(value.as_str(), "completed" | "failed"))).cloned().collect();
         if query.map.is_empty() {
             let locale = app.documents.task_locale(mode, lang);

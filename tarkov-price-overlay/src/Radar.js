@@ -557,7 +557,12 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
                     rustUi().system_json(ENGINE_API, "clear_story", null).catch(() => { });
                 } }, t.radarStorySiteShow))),
         keyPins.length > 0 && element("div", { className: "key-locks key-spawns" },
-            ...keyPins.map((pin) => element("button", { key: pin.id, className: "link-btn", title: t.keySpawnUnpin, onClick: () => onUnpinKey?.(pin.id) }, `${pin.short || pin.name} ×`))),
+            ...keyPins.map((pin) => {
+                const list = pin.spawnMaps?.map((map) => map.name).join(", ");
+                const hint = list && pin.mixed ? t.keySpawnsPileOther.replace("{list}", list) : list;
+                return element("button", { key: pin.id, className: "link-btn", title: hint ? `${hint} · ${t.keySpawnUnpin}` : t.keySpawnUnpin,
+                    onClick: () => onUnpinKey?.(pin.id) }, `${pin.short || pin.name} ×`);
+            })),
         fill ? (element("div", { className: `radar-maprow${leftW != null ? " capw" : ""}` },
             element("div", { className: "radar-leftcol", style: leftW != null ? { flex: "0 0 auto", width: leftW } : undefined },
                 element(RadarMap, { data: data, lang: lang, t: t, showScav: showScav, onToggleScav: onToggleScav, layers: layers, onToggleLayer: toggleLayer, hiddenQuests: hiddenSet, arrowFocusIds: arrowFocusIds, onToggleArrowFocus: toggleArrowFocus, onClearArrowFocus: clearArrowFocus, size: wideSize, fixed: fixed, highlightKey: highlightKey, keySpawnGroups, bigMe: bigMe, mapAlpha: mapAlpha / 100, friends: friendsHere, partyQuests: partyQuests, referencePoint: referencePoint, onReference: onReference, showQuestContent: showQuestContent, onSize: pickWideCap, sizeRange: [WIDE_MAP_CAP_MIN, fitSize ?? wideSize], onWidth: pickWideCapW, widthRange: [WIDE_MAP_CAPW_MIN, fitW ?? WIDE_MAP_CAPW_MIN], onSizeReset: resetWideMap, extraTools: sideBtns, partyPanel: partyPanel, hideBottom: hideBottom, onToggleBottom: () => togglePanel(setHideBottom, true), hideSide: hideSide, onToggleSide: () => togglePanel(setHideSide, false), mapAge: hideSide ? mapAge : null, onMapClose: hideSide ? onClose : undefined, autoShot: autoShot ?? data.auto_shot ?? null, onToggleAutoShot: onToggleAutoShot }),

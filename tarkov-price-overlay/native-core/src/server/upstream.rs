@@ -49,7 +49,9 @@ pub fn fetch(key: CatalogKey) -> Result<Snapshot, String> {
     let mut task_names = names("tasks");
     if let Some(entries) = tasks["tasks"].as_object_mut() {
         for (id, fallback) in crate::documents::MISSING_TASKS["tasks"].as_object().into_iter().flatten() {
-            entries.entry(id.clone()).or_insert_with(|| fallback.clone());
+            if crate::maps::task_available(fallback, key.mode) {
+                entries.entry(id.clone()).or_insert_with(|| fallback.clone());
+            }
         }
         for (language, translations) in [(key.lang, &mut task_names.local), ("en", &mut task_names.english)] {
             if !translations.is_object() { *translations = json!({}); }

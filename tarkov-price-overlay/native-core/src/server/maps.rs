@@ -75,6 +75,17 @@ impl MapData {
         Self { document: documents.get("regular/maps"), local: documents.get(&format!("regular/maps_{lang}")), english: documents.get("regular/maps_en") }
     }
 
+    pub fn for_mode(documents: &Documents, lang: &str, mode: &str) -> Self {
+        if crate::documents::mode(mode) != "pvp-season" {
+            return Self::load(documents, lang);
+        }
+        Self {
+            document: documents.mode("pvp-season", "maps"),
+            local: documents.mode("pvp-season", &format!("maps_{lang}")),
+            english: documents.mode("pvp-season", "maps_en"),
+        }
+    }
+
     pub fn maps(&self) -> &Value {
         &self.document["maps"]
     }
@@ -88,12 +99,23 @@ impl MapData {
             let slug = map["normalizedName"].as_str().filter(|slug| display_map(slug))?;
             Some(json!({"id": slug, "name": self.map_name(map)}))
         }).collect();
+        if maps.is_empty() {
+            maps.extend(crate::map_image::known_maps().filter(|slug| display_map(slug)).map(|slug| {
+                let name = slug.replace('-', " ");
+                json!({"id": slug, "name": name})
+            }));
+        }
         maps.sort_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
         maps
     }
 }
 
-pub fn tasks(document: &Value) -> Map<String, Value> {
+pub fn task_available(task: &Value, mode: &str) -> bool {
+    let mut modes = rows(&task["gameModes"]).filter_map(Value::as_str).peekable();
+    modes.peek().is_none() || modes.any(|value| crate::documents::mode(value) == mode)
+}
+
+pub fn tasks(document: &Value, mode: &str) -> Map<String, Value> {
     let mut tasks = document["tasks"].as_object().cloned().unwrap_or_default();
     for chapter in rows(&document["story"]) {
         for task in rows(&chapter["tasks"]) {
@@ -122,16 +144,20 @@ pub fn tasks(document: &Value) -> Map<String, Value> {
             }
         }
     }
+    tasks.retain(|_, task| task_available(task, mode));
     tasks
 }
 
 pub fn quest_key_ids(tasks: &Map<String, Value>, active: &BTreeSet<String>) -> BTreeSet<String> {
+    static OPTIONAL: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/optional_keys.json")).expect("optional keys"));
     let mut keys = BTreeSet::new();
-    for task in active.iter().filter_map(|task_id| tasks.get(task_id)) {
-        for key in rows(&task["objectives"]).flat_map(|o| rows(&o["requiredKeys"])).flat_map(rows)
+    for (task_id, task) in active.iter().filter_map(|task_id| tasks.get(task_id).map(|task| (task_id, task))) {
+        for key in rows(&task["objectives"]).filter(|objective| objective["optional"] != true).flat_map(|o| rows(&o["requiredKeys"])).flat_map(rows)
             .chain(rows(&task["neededKeys"]).flat_map(|group| rows(&group["keys"]))) {
             if let Some(key_id) = id(key) {
-                keys.insert(key_id.to_owned());
+                if !rows(&OPTIONAL["keys"]).any(|row| row["task"] == *task_id && row["key"] == key_id) {
+                    keys.insert(key_id.to_owned());
+                }
             }
         }
     }

@@ -15,6 +15,10 @@ const TTL: Duration = Duration::from_secs(7 * 86400);
 static METADATA: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/td_maps.json")).expect("map image metadata"));
 static CLIENT: LazyLock<reqwest::blocking::Client> = LazyLock::new(|| reqwest::blocking::Client::builder().connect_timeout(Duration::from_secs(8)).timeout(Duration::from_secs(60)).user_agent("tarkov-price-overlay radar").build().expect("HTTP client"));
 
+pub fn known_maps() -> impl Iterator<Item = &'static str> {
+    METADATA["maps"].as_object().into_iter().flatten().map(|(slug, _)| slug.as_str())
+}
+
 pub fn meta(slug: &str) -> Option<Value> {
     let data = METADATA["maps"].get(maps::base(slug))?;
     let author = data["author"].as_str().unwrap_or("tarkov.dev");

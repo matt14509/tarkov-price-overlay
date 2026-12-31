@@ -1,5 +1,20 @@
 import { assert, test } from "./harness.js";
 import * as mod from "../src/extractIcon.js";
+import { cssPixelScale } from "../src/cssScale.js";
+
+test("uses the WebView pixel ratio for click area coordinates", () => {
+  assert.equal(cssPixelScale(1400, 1000, 1.25), 1.4);
+  assert.equal(cssPixelScale(1249, 1000, 1.25), 1.25);
+  assert.equal(cssPixelScale(1250, 0, 1.25), 1.25);
+});
+
+test("displays short and detailed requirements for seasonal extracts", () => {
+  const t = { exTagNoPack: "Без рюкзака", exTagMin: "{n} мин", exRuleNoPack: "Снять рюкзак",
+    exRuleLate: "Через {n} мин", exRulePay: "Оплата {n}", exRuleUnsure: "уточняется" };
+  const rule = { gear: "nopack", late_min: 10, pay: { currency: "€", amount: 150 }, unsure: true };
+  assert.equal(mod.extractTags({ rule }, t), " (Без рюкзака·10 мин·€150?)");
+  assert.equal(mod.extractRulesText(rule, t), "Через 10 мин · Снять рюкзак · Оплата €150 (уточняется)");
+});
 
 test("extractFactionTheme maps pmc, scav, and shared to distinct tarkov.dev colors", () => {
   const pmc = mod.extractFactionTheme("pmc");

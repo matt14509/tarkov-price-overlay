@@ -151,22 +151,6 @@ pub fn MapMarkers(props: &Props<Markers>) -> Html {
                     <text y="-10" text-anchor="middle" font-size="10" fill={spawn.color.clone()} stroke="#111" stroke-width="2" paint-order="stroke">{ &spawn.label }</text>
                 </g>
             })}
-            {for props.data.quests.iter().enumerate().map(|(index, quest)| html! {
-                <g key={format!("q{index}")} class="radar-quest-marker" onclick={pick(&quest.target)}>
-                    <g opacity={((if quest.floor.is_some() { 0.3 } else { 1.0 }) * (if quest.stale { 0.5 } else { 1.0 })).to_string()}>
-                        <circle cx={quest.x.to_string()} cy={quest.y.to_string()} r="9" fill="transparent" />
-                        if quest.alternative {
-                            <circle cx={quest.x.to_string()} cy={quest.y.to_string()} r="4" fill="#000" fill-opacity="0.35" stroke="#f0c040" stroke-width="1.8" />
-                        } else {
-                            <circle cx={quest.x.to_string()} cy={quest.y.to_string()} r="5" fill={quest_color(quest.story)} stroke="#000" stroke-width="0.8" />
-                        }
-                        { quest.label.as_ref().map(MapLabel::view) }
-                    </g>
-                    if let Some(floor) = &quest.floor {
-                        <text x={(quest.x + 7.0).to_string()} y={(quest.y - 5.0).to_string()} class="radar-qfloor">{ floor }</text>
-                    }
-                </g>
-            })}
             {for props.data.party_quests.iter().map(|quest| html! {
                 <g key={format!("party-{}", quest.target.party_quest.as_deref().unwrap_or_default())} class="radar-party-quest"
                     transform={format!("translate({} {})", quest.x, quest.y)}
@@ -187,6 +171,22 @@ pub fn MapMarkers(props: &Props<Markers>) -> Html {
                         <circle cx={friend.x.to_string()} cy={friend.y.to_string()} r="5.5" fill={friend.color.clone()} stroke="#000" stroke-width="1.2" class="radar-friend-dot" />
                         <text x={(friend.x + 8.0).to_string()} y={(friend.y + 3.5).to_string()} class="radar-friendlabel" fill={friend.color.clone()}>{ &friend.target.name }</text>
                     </g>
+            })}
+            {for props.data.quests.iter().enumerate().map(|(index, quest)| html! {
+                <g key={format!("q{index}")} class="radar-quest-marker" onclick={pick(&quest.target)}>
+                    <g opacity={((if quest.floor.is_some() { 0.3 } else { 1.0 }) * (if quest.stale { 0.5 } else { 1.0 })).to_string()}>
+                        <circle cx={quest.x.to_string()} cy={quest.y.to_string()} r="9" fill="transparent" />
+                        if quest.alternative {
+                            <circle cx={quest.x.to_string()} cy={quest.y.to_string()} r="4" fill="#000" fill-opacity="0.35" stroke="#f0c040" stroke-width="1.8" />
+                        } else {
+                            <circle cx={quest.x.to_string()} cy={quest.y.to_string()} r="5" fill={quest_color(quest.story)} stroke="#000" stroke-width="0.8" />
+                        }
+                        { quest.label.as_ref().map(MapLabel::view) }
+                    </g>
+                    if let Some(floor) = &quest.floor {
+                        <text x={(quest.x + 7.0).to_string()} y={(quest.y - 5.0).to_string()} class="radar-qfloor">{ floor }</text>
+                    }
+                </g>
             })}
             if let Some(player) = &props.data.player {
                 {{

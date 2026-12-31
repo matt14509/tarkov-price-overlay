@@ -55,7 +55,7 @@ import { remapDone } from "./planDone.js";
 import { LOOT_DEFAULT, LOOT_GROUP_ICON, LOOT_ICON_PATH, RICH_LOOSE_PRICE_OPTIONS, STASH_KIND_COLOR, TANK_BATTERY_STYLE, countRichContainers, countStashKinds, bpDocSummary, filterRichLoose, formatLoosePriceShort, isRichLootContainer, loadRichLooseMin, lootBadgeSize, lootIconOf, lootInDrawOrder, lootRowColor, lootRowVisible, richLooseStyle, saveRichLooseMin, } from "./lootIcons.js";
 import { computeQuestArrows } from "./questArrows.js";
 import { activeArrowFocusSet, filterQuestsForArrows, questArrowId, uniqueArrowQuests } from "./questArrowFocus.js";
-import { EXTRACT_SHIELD, extractBadgeSize, extractFactionTheme, isExtractVisible } from "./extractIcon.js";
+import { EXTRACT_SHIELD, extractBadgeSize, extractFactionTheme, isExtractVisible, extractRulesText, extractTags } from "./extractIcon.js";
 import { clusterPmcSpawns, PMC_SPAWN_STYLE, pmcSpawnRadius } from "./pmcSpawns.js";
 import { PMC_SPAWN_CAPTURE_WINDOW_SEC, computePmcThreats } from "./pmcThreat.js";
 import { nearbyLootDoors, RICH_LOOT_KEYS } from "./lootAccess.js";
@@ -1178,7 +1178,7 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
             const th = extractFactionTheme(x.faction);
             cands.push({
                 key: `ex${i}`,
-                text: `${x.name}${x.switch ? " ⚡" : ""}`,
+                text: `${x.name}${extractTags(x, t)}`,
                 p: x.p,
                 off: Math.round(badge.w / 2) + 3,
                 pr: x.faction === "scav" ? 2 : 1,
@@ -1347,9 +1347,11 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     const lootKey = sel?.lootKind ? RICH_LOOT_KEYS[sel.lootKind] : undefined;
     const lootDoors = sel?.lootKind && !lootKey ? nearbyLootDoors(sel.p, doc?.locks ?? [], lootFloorAt) : [];
     const focusedLootDoor = sel?.lootDoorIndex == null ? undefined : lootDoors[sel.lootDoorIndex]?.lock;
+    const selectedExit = sel && doc?.extracts.find((exit) => exit.name === sel.name && exit.p.every((value, axis) => value === sel.p[axis]));
     const selInfo = sel && !mini && (!sel.questId || showQuestContent) && (!sel.document || layers.documents) && (!sel.partyQuest || selectedPartyQuest) ? element(WasmPanel, { name: "map-selection", data: {
             t: panelStrings(t, ["radarArrow", "radarMyKey", "radarLoot"], ["radarLabelDel", "radarPlanAdd", "refTitle"]),
             floating: Boolean(hideBottom), name: selectedPartyQuest?.name ?? sel.name, english: sel.en, position: sel.p, player: me ? [me.x, me.y, me.z] : null,
+            detail: selectedExit?.rule ? extractRulesText(selectedExit.rule, t) : null,
             switches: sel.sw?.map((step) => swKind(step.kind, t)) ?? [], flat: Boolean(sel.document),
             removeLabel: slug ? sel.labelIdx : null,
             arrow: sel.questId && onToggleArrowFocus ? { id: sel.questId, focused: arrowFocusSet.has(sel.questId) } : null,
@@ -1591,8 +1593,9 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
                     const keySpawns = keySpawnGroups.filter((group) => group.map === slug).flatMap((group) => group.spawns.map((spot) => {
                         const floor = spot.floor ?? autoFloor(floorLayers, spot.p[0], spot.p[1], spot.p[2]);
                         const other = floorLayers.length > 0 && floor !== viewFloor;
+                        const name = group.mixed ? `${group.name} · ${t.keySpawnsPileLine.replace("{map}", doc.name ?? slug).replace("{n}", group.spawns.length)}` : group.name;
                         return { ...toScreen(spot.p[0], spot.p[2]), color: group.color, label: group.short || group.name, other,
-                            target: { name: `${group.name}${other ? ` · ${floorName(floor)}` : ""}`, p: spot.p, floor: other ? floor ?? "base" : null } };
+                            target: { name: `${name}${other ? ` · ${floorName(floor)}` : ""}`, p: spot.p, floor: other ? floor ?? "base" : null } };
                     }));
                     return element(WasmPanel, { svg: true, name: "map-markers", data: {
                             documents, quests, keySpawns, friends: players, partyQuests: partyMarkers, player: me ? { ...toScreen(me.x, me.z), heading: heading == null ? null : heading - eff, big: Boolean(bigMe), arrowRadius, arrows } : null,
