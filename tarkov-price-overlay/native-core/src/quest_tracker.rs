@@ -163,6 +163,7 @@ struct Entry {
 type Statuses = BTreeMap<Mode, BTreeMap<String, Entry>>;
 type Times = BTreeMap<Mode, i64>;
 type RestartHits = BTreeMap<Mode, HashMap<String, (i64, i64)>>;
+const SEASON_STARTS: &[i64] = &[1_798_268_400]; // Season 2, 2026-12-26 07:00 UTC.
 
 fn per_mode<T: Default>() -> BTreeMap<Mode, T> {
     MODES.into_iter().map(|mode| (mode, T::default())).collect()
@@ -461,6 +462,23 @@ impl Tracker {
         Ok(())
     }
 
+    fn apply_season_start(&mut self, now: i64) -> io::Result<()> {
+        let mode = Mode::Season;
+        let Some(start) = SEASON_STARTS.iter().copied().filter(|start| *start <= now).max() else { return Ok(()) };
+        if start <= self.saved.ignore_before[&mode] || start <= self.saved.reset_by_mode[&mode] {
+            return Ok(());
+        }
+        if !self.saved.status_by_mode[&mode].is_empty() {
+            self.pre_wipe()?;
+        }
+        self.saved.status_by_mode.get_mut(&mode).unwrap().retain(|_, event| event.ts >= start);
+        self.saved.ignore_before.insert(mode, start);
+        self.saved.reset_by_mode.insert(mode, start);
+        self.restart_hits.get_mut(&mode).unwrap().clear();
+        self.offsets.clear();
+        self.save()
+    }
+
     pub fn scan(&mut self) -> io::Result<usize> {
         if self.dirty {
             self.save()?;
@@ -468,11 +486,12 @@ impl Tracker {
         if !self.saved.enabled {
             return Ok(0);
         }
+        let now = Utc::now().timestamp();
+        self.apply_season_start(now)?;
         let Some(install) = self.effective_install() else {
             return Ok(0);
         };
         let folders = game_paths::list_log_folders(&install);
-        let now = Utc::now().timestamp();
         self.scan_prestige(&folders, now)?;
         let mut count = 0;
         for folder in folders {
@@ -575,6 +594,26 @@ mod tests {
         unknown.clear();
         assert_eq!(classify("Arena|x", &mut unknown), Mode::Unknown);
         assert_eq!(unknown, BTreeSet::from(["Arenax".to_owned()]));
+    }
+
+    #[test]
+    fn season_rollover_keeps_current_events_and_other_modes() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut tracker = Tracker::new(directory.path());
+        let start = SEASON_STARTS[0];
+        let entry = |ts| Entry { status: "completed".into(), ts };
+        tracker.saved.status_by_mode.get_mut(&Mode::Season).unwrap()
+            .extend([("old".to_owned(), entry(start - 1)), ("current".to_owned(), entry(start))]);
+        tracker.saved.status_by_mode.get_mut(&Mode::Pvp).unwrap().insert("old".into(), entry(start - 1));
+        tracker.apply_season_start(start - 1).unwrap();
+        assert!(tracker.all_status(Mode::Season).contains_key("old"));
+        tracker.apply_season_start(start).unwrap();
+        assert_eq!(tracker.all_status(Mode::Season).keys().collect::<Vec<_>>(), vec!["current"]);
+        assert!(tracker.all_status(Mode::Pvp).contains_key("old"));
+        let mut restored = Tracker::new(directory.path());
+        restored.import_started(Mode::Season, ["imported".into()]).unwrap();
+        restored.apply_season_start(start + 1).unwrap();
+        assert!(restored.all_status(Mode::Season).contains_key("imported"));
     }
 
     #[test]

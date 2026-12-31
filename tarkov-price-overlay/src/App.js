@@ -28,7 +28,7 @@ import { CARD_FONT_BUMP_KEY, CARD_FONT_DEFAULT, cardFontOptions, resolveCardFont
 import { PLAYER_LEVEL_MAX, PLAYER_LEVEL_MIN, loadPlayerLevel, parsePlayerLevelInput, savePlayerLevel } from "./fleaLevel.js";
 import { itemPriceColorTier } from "./priceColor.js";
 import { sameAutoShot } from "./autoShot.js";
-import { MINI_LABEL } from "./MiniWindow.js";
+import { MINI_LABEL, detachedMapBounds } from "./MiniWindow.js";
 import { sellAdvice, stillNeeded, WEAK_ALTERNATIVES } from "./sellAdvice.js";
 import { isPermissionGranted, requestPermission, sendNotification } from "./desktop.js";
 import { loadAlarms, saveAlarms, upsertAlarm, removeAlarm } from "./priceAlarm.js";
@@ -726,7 +726,7 @@ function App() {
         const from = result?.mode_followed_from;
         const to = result?.live_game_mode;
         if (autoMode && from === region.gameMode && to && from !== to) {
-            setAutoSwitch({ from, to });
+            setAutoSwitch({ from, to, result });
             setRegion((r) => ({ ...r, gameMode: to }));
         }
     }, [result, region.gameMode, autoMode]);
@@ -734,7 +734,7 @@ function App() {
     const [modeHintClosed, setModeHintClosed] = viewState(false);
     const [modeHintSwitched, setModeHintSwitched] = viewState(null);
     const modeHintCountedRef = viewRef(false);
-    const modeMismatch = !!result?.live_game_mode && result.live_game_mode !== region.gameMode && !modeHintClosed;
+    const modeMismatch = !!result?.live_game_mode && result.live_game_mode !== region.gameMode && !result.mode_followed_from && !modeHintClosed;
     viewEffect(() => {
         if (modeMismatch && !modeHintCountedRef.current) {
             modeHintCountedRef.current = true;
@@ -1614,6 +1614,7 @@ function App() {
     // 세로 모니터(높이 > 폭)에서 나란히 모드 = 카드 위·지도 아래 전체 폭·목록은 지도 밑(11-04 피드백 "세로 서브모니터에서 공간 활용이 아쉽다")
     const [portrait, setPortrait] = viewState(false);
     const [sideH, setSideH] = viewState(0); // 세로 배치에서 대상 목록에 주는 높이(px)
+    const [sideWant, setSideWant] = viewState(null);
     const [paneSize, setPaneSize] = viewState(400); // 오른쪽 지도 패널의 지도 높이(패널 높이에서 머리글·칩·안내 줄을 뺀 값)
     // 맵 수동 선택은 이번 실행 동안만(다음 레이드는 로그로 다시 감지)
     const radarMapRef = viewRef(null);
@@ -1627,6 +1628,12 @@ function App() {
         }
     });
     const radarStoryRef = viewRef(radarStory);
+    const pickRadarStory = (id) => {
+        radarStoryRef.current = id;
+        setRadarStory(id);
+        try { localStorage.setItem(RADAR_STORY_KEY, id); } catch { }
+        void loadRadarRef.current();
+    };
     const [history, setHistory] = viewState(loadHistory);
     const [forcedMinVersion, setForcedMinVersion] = viewState(null);
     // 11-20 옛 버전 안내 칸: 공지 응답의 notice_below {version, ko, en, ru, zh} — 내 버전이 더 낮으면 조회 카드에 한 줄.
@@ -3004,6 +3011,8 @@ function App() {
             if (next && companionAutoHiddenRef.current) companionAutoShow("hotkey");
             setMiniWithWide(next);
             currentWebUi()?.save_map_preference("mini_with_wide", next);
+        } else if (detachedRadar) {
+            setRadarActive(false);
         } else if (pipActive && cardVisible) {
             miniReturnRef.current = false;
             setRadarActive(false);
@@ -3028,7 +3037,9 @@ function App() {
     mapModeRef.current = mapMode;
     const companionQuests = viewMemo(() => companionOn && party.showQuests ? partyQuestsForMap(party.questShares, companionMap, mapMode) : undefined, [companionOn, party.showQuests, party.questShares, companionMap, mapMode]);
     const miniPayloadRef = viewRef(null);
-    miniPayloadRef.current = { data: radarData, lang: region.lang, showScav: radarShowScav, snap: miniSnap && !detachedRadar, full: detachedRadar, fontSize: region.fontSize, opacity: region.opacity, bgOpacity: region.bgOpacity, partyQuests: companionQuests, keySpawnGroups, peek: peek.hidden && !detachedRadar };
+    miniPayloadRef.current = { data: radarData, lang: region.lang, showScav: radarShowScav, snap: miniSnap && !detachedRadar, full: detachedRadar,
+        fontSize: region.fontSize, opacity: region.opacity, bgOpacity: region.bgOpacity, partyQuests: companionQuests, friends: party.friends,
+        keySpawnGroups, keyPins: displayedKeyPins, story: radarStory, textScale: mapTextScale, loading: radarLoading, peek: peek.hidden && !detachedRadar };
     const sendMini = () => {
         if (miniPayloadRef.current)
             emitTo(MINI_LABEL, "mini-data", miniPayloadRef.current).catch(() => { });
@@ -3049,6 +3060,9 @@ function App() {
         companionAutoHiddenRef.current = false; // 켜고 끌 때(설정·나란히 전환)는 처음부터
         if (!companionOn) {
             invoke("hide_preview_rect", { label: MINI_LABEL }).catch(() => { });
+            TauriWindow.getByLabel(MINI_LABEL).then((win) => {
+                if (!companionOnRef.current) return win?.hide();
+            }).catch(() => { });
             return;
         }
         let dead = false;
@@ -3059,10 +3073,11 @@ function App() {
                 if (!mw || dead)
                     return;
                 const mons = await availableMonitors();
-                let target = null;
+                const saved = detachedRadar ? detachedMapBounds(mons) : null;
+                let target = saved;
                 try {
                     const r = JSON.parse(localStorage.getItem(RADAR_PIP_POS_KEY) || "null");
-                    if (r && Number.isFinite(r.x) && Number.isFinite(r.y) && mons.some((m) => r.x >= m.position.x && r.x < m.position.x + m.size.width && r.y >= m.position.y && r.y < m.position.y + m.size.height))
+                    if (!detachedRadar && r && Number.isFinite(r.x) && Number.isFinite(r.y) && mons.some((m) => r.x >= m.position.x && r.x < m.position.x + m.size.width && r.y >= m.position.y && r.y < m.position.y + m.size.height))
                         target = r;
                 }
                 catch { }
@@ -3072,13 +3087,21 @@ function App() {
                     const mon = (other(pm) ? pm : mons.find(other)) ?? pm ?? me;
                     if (mon) {
                         const sf = mon.scaleFactor;
-                        target = { x: mon.position.x + mon.size.width - Math.round(loadMiniSize() * sf) - Math.round(16 * sf), y: mon.position.y + Math.round(mon.size.height * 0.12) };
+                        const area = mon.workArea ?? mon;
+                        const width = Math.min(area.size.width, Math.round((detachedRadar ? 760 : loadMiniSize()) * sf));
+                        const height = Math.min(area.size.height, Math.round((detachedRadar ? 720 : loadMiniSize()) * sf));
+                        target = { x: Math.max(area.position.x, area.position.x + area.size.width - width - Math.round(16 * sf)),
+                            y: area.position.y + Math.min(area.size.height - height, Math.round(area.size.height * 0.12)), w: width, h: height };
                     }
                 }
                 if (dead)
                     return;
                 if (target)
                     await mw.setPosition(new PhysicalPosition(target.x, target.y));
+                if (detachedRadar && target?.w && target?.h) {
+                    await mw.setResizable(true);
+                    await mw.setSize(new PhysicalSize(target.w, target.h));
+                }
                 await invoke("show_overlay_passive", { label: MINI_LABEL });
                 sendMini();
                 dailyAdd("mww"); // 11-12 통계: 나란히 보기와 함께 미니맵을 띄운 횟수
@@ -3108,11 +3131,12 @@ function App() {
             dead = true;
             window.clearInterval(watch);
         };
-    }, [companionOn]);
+    }, [companionOn, detachedRadar]);
     viewEffect(() => {
         if (companionOn)
             sendMini();
-    }, [companionOn, detachedRadar, radarData, region.lang, radarShowScav, miniSnap, region.fontSize, region.opacity, region.bgOpacity, companionQuests, JSON.stringify(keySpawnGroups), peek.hidden]);
+    }, [companionOn, detachedRadar, radarData, region.lang, radarShowScav, miniSnap, region.fontSize, region.opacity, region.bgOpacity,
+        companionQuests, party.friends, JSON.stringify(keySpawnGroups), JSON.stringify(displayedKeyPins), radarStory, mapTextScale, radarLoading, peek.hidden]);
     viewEffect(() => {
         if (!IS_MAIN_WINDOW)
             return;
@@ -3142,6 +3166,22 @@ function App() {
                 localStorage.setItem(RADAR_SCAV_KEY, String(event.payload));
             }
         });
+        const story = listen("mini-story", ({ payload }) => {
+            if (typeof payload === "string" && (payload === "" || payload === "auto" || payload === "all" ||
+                miniPayloadRef.current?.data?.story_chapters?.some((chapter) => chapter.id === payload))) pickRadarStory(payload);
+        });
+        const unpin = listen("mini-unpin-key", ({ payload }) => {
+            if (typeof payload !== "string") return;
+            setKeyPins((pins) => {
+                const next = pins.filter((pin) => pin.id !== payload);
+                if (next.length === pins.length) return pins;
+                localStorage.setItem("tarkov.keySpawns.pinned", JSON.stringify(next));
+                return next;
+            });
+        });
+        const scale = listen("mini-text-scale", ({ payload }) => {
+            if (Number.isFinite(payload) && payload >= 80 && payload <= 200) pickMapTextScale(payload);
+        });
         const snapped = listen("mini-snapped", () => dailyAdd("msn")); // 미니맵 창이 모서리에 붙음(본 창 미니맵과 같은 키)
         // 11-20 미니맵 창(RadarMap 의 stat 등)이 센 하루 요약 — 본 창의 dailyAcc 에 더한다
         const dadd = listen("daily-add", (e) => {
@@ -3156,6 +3196,9 @@ function App() {
             scav.then((f) => f());
             snapped.then((f) => f());
             pickMap.then((f) => f());
+            story.then((f) => f());
+            unpin.then((f) => f());
+            scale.then((f) => f());
             dadd.then((f) => f());
         };
     }, []);
@@ -3342,7 +3385,7 @@ function App() {
         const read = () => {
             const p = window.innerHeight > window.innerWidth * 1.05;
             // 세로: 오른쪽 열(조작부+목록)이 지도 밑으로 — 11-05 조작부를 이 열로 옮겨 목록 몫이 줄어 0.28·360 → 0.33·520
-            const side = p ? Math.round(Math.min(window.innerHeight * 0.33, 520)) : 0;
+            const side = p ? currentWebUi()?.portrait_side_height(window.innerHeight, sideWant ?? undefined, wideMapSide === "top" ? 300 : 0) ?? 0 : 0;
             setPortrait(p);
             setSideH(side);
             // 210 → 150(11-05): 맵 선택·고정·불투명도·파티 등 조작부를 오른쪽 열로 옮겨 지도 아래엔 칩·층 줄만 남았다.
@@ -3353,7 +3396,7 @@ function App() {
         ro.observe(el);
         read();
         return () => ro.disconnect();
-    }, [wideMode]);
+    }, [wideMode, sideWant, wideMapSide]);
     const toggleWide = () => {
         setWideSettling(true);
         setWideMode((v) => {
@@ -6147,15 +6190,8 @@ function App() {
                     setReferenceMap(null);
                     radarMapRef.current = id;
                     void loadRadar();
-                }, story: radarStory, onPickStory: (id) => {
-                    radarStoryRef.current = id;
-                    setRadarStory(id);
-                    try {
-                        localStorage.setItem(RADAR_STORY_KEY, id);
-                    }
-                    catch { }
-                    void loadRadar();
-                }, onClose: () => { setReferenceMap(null); setRadarActive(false); }, size: radarSize, mini: miniOn, onMini: pickRadarMini, miniSize: miniSize, onMiniSize: pickMiniSize, mapAlpha: mapAlpha, onMapAlpha: pickMapAlpha, textScale: mapTextScale, onTextScale: pickMapTextScale, dragRegion: !pinned, highlightKey: keyLocks ? result?.item_id ?? null : null, keySpawnGroups, keyPins: displayedKeyPins, onUnpinKey: removeKeyPin, referencePoint: referencePoint, onReference: openMapReference, onSize: (px) => {
+                }, story: radarStory, onPickStory: pickRadarStory,
+                onClose: () => { setReferenceMap(null); setRadarActive(false); }, size: radarSize, mini: miniOn, onMini: pickRadarMini, miniSize: miniSize, onMiniSize: pickMiniSize, mapAlpha: mapAlpha, onMapAlpha: pickMapAlpha, textScale: mapTextScale, onTextScale: pickMapTextScale, dragRegion: !pinned, highlightKey: keyLocks ? result?.item_id ?? null : null, keySpawnGroups, keyPins: displayedKeyPins, onUnpinKey: removeKeyPin, referencePoint: referencePoint, onReference: openMapReference, onSize: (px) => {
                     setRadarSize(px);
                     try {
                         localStorage.setItem(RADAR_SIZE_KEY, String(px));
@@ -6414,15 +6450,17 @@ function App() {
                                     dailyAdd("nbx"); // 하루 요약: 옛 버전 안내를 닫은 횟수
                                 } }, "\u2715"))),
                         staleNote(result, t),
-                        autoSwitch && region.gameMode === autoSwitch.to && (element("div", { className: "price-modehint" },
-                            t.autoModeSwitched.replace("{mode}", autoSwitch.to === "pve" ? t.gameModePve : autoSwitch.to === "pvp-season" ? t.gameModeSeason : t.gameModePvp), " ",
+                        autoSwitch?.result === result && (autoSwitch.undone || region.gameMode === autoSwitch.to) && (() => {
+                            const name = (mode) => mode === "pve" ? t.gameModePve : mode === "pvp-season" ? t.gameModeSeason : t.gameModePvp;
+                            return element("div", { className: "price-modehint", "data-hint": "auto-mode" },
+                                autoSwitch.undone ? t.autoModeUndone.replace("{mode}", name(autoSwitch.from)) : element(fragment, null,
+                                    t.autoModeSwitched.replace("{mode}", name(autoSwitch.to)), " ",
                             element("button", { type: "button", className: "reset-btn", onClick: () => {
                                     setModeFollowing(false);
-                                    setModeHintSwitched(autoSwitch.from);
-                                    setModeHintClosed(true);
                                     updateRegion("gameMode", autoSwitch.from);
-                                    setAutoSwitch(null);
-                                } }, t.autoModeUndo))),
+                                    setAutoSwitch({ ...autoSwitch, undone: true });
+                                } }, t.autoModeUndo)));
+                        })(),
                         modeMismatch && result.live_game_mode && (() => {
                             const name = (g) => (g === "pve" ? t.gameModePve : g === "pvp-season" ? t.gameModeSeason : t.gameModePvp);
                             const live = result.live_game_mode;
@@ -6930,14 +6968,7 @@ function App() {
                     setReferenceMap(null);
                     radarMapRef.current = id;
                     void loadRadar();
-                }, story: radarStory, onPickStory: (id) => {
-                    radarStoryRef.current = id;
-                    setRadarStory(id);
-                    try {
-                        localStorage.setItem(RADAR_STORY_KEY, id);
-                    }
-                    catch { }
-                    void loadRadar();
-                }, onClose: toggleWide, size: paneSize, highlightKey: keyLocks ? result?.item_id ?? null : null, keySpawnGroups, keyPins: displayedKeyPins, onUnpinKey: removeKeyPin, referencePoint: referencePoint, onReference: openMapReference, onSize: () => { }, fill: true, autoShot: autoShot, onToggleAutoShot: toggleAutoShot })))));
+                }, story: radarStory, onPickStory: pickRadarStory,
+                onClose: toggleWide, size: paneSize, highlightKey: keyLocks ? result?.item_id ?? null : null, keySpawnGroups, keyPins: displayedKeyPins, onUnpinKey: removeKeyPin, referencePoint: referencePoint, onReference: openMapReference, onSize: () => { }, fill: true, onSideHeight: setSideWant, autoShot: autoShot, onToggleAutoShot: toggleAutoShot })))));
 }
 export default App;

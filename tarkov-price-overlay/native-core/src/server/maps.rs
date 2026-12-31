@@ -212,6 +212,7 @@ pub fn norm(value: &str) -> String {
 }
 
 pub fn extract_faction(slug: &str, english: &str) -> (bool, Option<&'static str>, String) {
+    let slug = base(slug);
     let Some(table) = EXTRACTS["maps"][slug].as_array().filter(|table| !table.is_empty()) else {
         return (true, None, String::new());
     };
@@ -219,7 +220,19 @@ pub fn extract_faction(slug: &str, english: &str) -> (bool, Option<&'static str>
     if key.is_empty() {
         return (false, None, key);
     }
-    for candidate in [key.as_str(), key.strip_prefix("the").unwrap_or_default()] {
+    let former_name = match (slug, key.as_str()) {
+        ("customs", "uncheckpoint") => "crossroads",
+        ("woods", "unroadblocksouth") => "unroadblock",
+        ("woods", "unroadblocknorth") => "northernunroadblock",
+        ("interchange", "uncheckpoint") => "emercomcheckpoint",
+        ("shoreline", "uncheckpoint") => "roadtocustoms",
+        ("lighthouse", "uncheckpointnorth") => "northerncheckpoint",
+        ("streets-of-tarkov", "unexpocheckpoint") => "expocheckpoint",
+        ("streets-of-tarkov", "unprimorskyvex") => "primorskyavetaxivex",
+        ("streets-of-tarkov", "cardinalparking") => "cardinalapartmentcomplexparking",
+        _ => "",
+    };
+    for candidate in [former_name, key.as_str(), key.strip_prefix("the").unwrap_or_default()] {
         if let Some(row) = table.iter().find(|row| row["name"].as_str().is_some_and(|name| norm(name) == candidate)) {
             return (true, row["faction"].as_str(), candidate.to_owned());
         }
@@ -244,10 +257,8 @@ fn display_extract<'a>(data: &'a MapData, key: &'a Value) -> &'a str {
     local.or(english).or_else(|| key.as_str()).unwrap_or_default()
 }
 
-pub fn exits(data: &MapData, slug: &str, origin: Point, heading: Option<f64>) -> Vec<Value> {
-    let Some((_, map)) = map_by_slug(data.maps(), slug) else {
-        return Vec::new();
-    };
+pub fn exits(data: &MapData, slug: &str, mode: &str, origin: Point, heading: Option<f64>) -> Vec<Value> {
+    let map = map_by_slug(data.maps(), slug).map_or(&Value::Null, |(_, map)| map);
     let mut result: Vec<Value> = Vec::new();
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     for extract in rows(&map["extracts"]) {
@@ -276,6 +287,25 @@ pub fn exits(data: &MapData, slug: &str, origin: Point, heading: Option<f64>) ->
         if !key.is_empty() {
             seen.insert(key, result.len());
         }
+        result.push(row);
+    }
+    let mode = crate::documents::mode(mode);
+    for extra in rows(&EXTRACTS["maps"][base(slug)]) {
+        let Some((name, position)) = extra["name"].as_str().zip(array_point(&extra["p"])) else { continue };
+        let mut modes = rows(&extra["modes"]).filter_map(Value::as_str).peekable();
+        if modes.peek().is_some() && !modes.any(|candidate| candidate == mode) {
+            continue;
+        }
+        let key = norm(name);
+        if result.iter().any(|row| row["en"].as_str().is_some_and(|existing| norm(existing) == key)) {
+            continue;
+        }
+        let mut row = target("extract", display_extract(data, &extra["name"]), position, origin, heading);
+        row["en"] = json!(name);
+        row["faction"] = json!(extra["faction"].as_str().unwrap_or("shared"));
+        row["cond"] = json!([]);
+        row["switch"] = json!(false);
+        row["paid"] = json!(false);
         result.push(row);
     }
     for transit in rows(&map["transits"]) {

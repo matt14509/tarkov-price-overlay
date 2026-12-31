@@ -575,17 +575,23 @@ pub fn build(documents: &Documents, slug: &str, lang: &str, mode: &str) -> Optio
     let switches: BTreeMap<_, _> = rows(&map["switches"]).filter_map(|row| Some((row["id"].as_str()?, position(&row["position"])?))).collect();
     let mut extracts = Vec::new();
     let mut transits = Vec::new();
-    for target in maps::exits(&data, slug, [0.0; 3], None) {
+    for target in maps::exits(&data, slug, mode, [0.0; 3], None) {
         let p = maps::point(&target)?;
         if target["kind"] == "extract" {
-            let raw = rows(&map["extracts"]).find(|row| position(&row["position"]) == Some(p));
+            let raw = rows(&map["extracts"]).find(|row| {
+                position(&row["position"]) == Some(p)
+                    && loc(&data.english, &Value::Null, &row["name"]).or_else(|| row["name"].as_str()) == target["en"].as_str()
+            });
             let key = raw.and_then(|row| row["name"].as_str()).unwrap_or_default();
             let steps: Vec<_> = rows(&RULES["extract_conditions"]["SWITCHES"][format!("{}:{key}", base(slug))]).filter_map(|row| Some(json!({"id": row[0], "kind": row[1], "p": switches.get(row[0].as_str()?)?}))).collect();
             let mut item = json!({"name": target["name"], "en": target["en"], "p": p, "faction": target["faction"], "switch": target["switch"], "cond": target["cond"], "outline": raw.map(|row| outline(&row["outline"])).unwrap_or_default()});
             if mode == "pvp-season" {
                 let english = target["en"].as_str().unwrap_or_default();
                 let alias = SEASON_EXTRACTS["same"][base(slug)][english].as_str().unwrap_or(english);
-                if let Some(rule) = rows(&SEASON_EXTRACTS["maps"][base(slug)]).find(|rule| rule["name"] == alias) {
+                let rules = &SEASON_EXTRACTS["maps"][base(slug)];
+                let (_, _, canonical) = maps::extract_faction(slug, alias);
+                if let Some(rule) = rows(rules).find(|rule| rule["name"].as_str().is_some_and(|name| maps::norm(name) == maps::norm(alias)))
+                    .or_else(|| (!canonical.is_empty()).then(|| rows(rules).find(|rule| rule["name"].as_str().is_some_and(|name| maps::extract_faction(slug, name).2 == canonical))).flatten()) {
                     item["rule"] = rule.clone();
                 }
                 if alias != english && extracts.iter().any(|other: &Value| other["en"] == alias) {

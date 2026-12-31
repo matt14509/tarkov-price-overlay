@@ -108,7 +108,7 @@ const BIGME_KEY = "tarkov.radar.bigMe"; // "1" = 내 위치 크게(11-04)
 const FIXED_KEY = "tarkov.radar.fixed"; // "1" = 지도 고정(내 화살표가 돈다) · "0" = 바라보는 쪽이 위. 기본 고정
 // 11-07 레이드 진영 자동: 이 레이드(raid_ts)에 칩을 이미 맞췄는가 — 지도를 다시 열면 패널이 새로 만들어지므로 모듈에 둔다
 let sideAppliedFor = null;
-export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onPickMap, onClose, size, onSize, width = 0, onWidth, fill, highlightKey, keySpawnGroups = [], keyPins = [], onUnpinKey, referencePoint, onReference, story, onPickStory, mini, onMini, miniSize = RADAR_MINI_DEFAULT, onMiniSize, mapAlpha = 100, onMapAlpha, textScale = 100, onTextScale, dragRegion, party, partyRecommendations = [], companionQuests, onMiniClose, autoShot, onToggleAutoShot }) {
+export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onPickMap, onClose, size, onSize, width = 0, onWidth, fill, detached, onSideHeight, highlightKey, keySpawnGroups = [], keyPins = [], onUnpinKey, referencePoint, onReference, story, onPickStory, mini, onMini, miniSize = RADAR_MINI_DEFAULT, onMiniSize, mapAlpha = 100, onMapAlpha, textScale = 100, onTextScale, dragRegion, party, partyRecommendations = [], companionQuests, companionFriends, onMiniClose, autoShot, onToggleAutoShot }) {
     const [showParty, setShowParty] = viewState(false);
     const [showHelp, setShowHelp] = viewState(false); // 지도 사용법 — 나란히에선 파티 창과 같은 자리에 떠서 하나를 열면 다른 하나를 닫는다(12-04)
     // 나란히(fill): 지도 높이를 '패널 − 고정값'이 아니라 실제로 그려진 나머지(머리글·경고·칩·아래 조작부·세로면 목록 열) 높이를
@@ -116,10 +116,12 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
     const radarRef = viewRef(null);
     const siteSeen = viewRef(false); // 11-10 사이트 스토리 체크 줄 노출 지표(ssh)는 패널을 연 동안 한 번만
     const [fitSize, setFitSize] = viewState(null);
+    const heightKey = detached ? `${WIDE_MAP_CAP_KEY}.detached` : WIDE_MAP_CAP_KEY;
+    const widthKey = detached ? `${WIDE_MAP_CAPW_KEY}.detached` : WIDE_MAP_CAPW_KEY;
     // 11-17 나란히 보기 지도 크기 −/＋: 패널에 맞는 크기(fitSize)가 최대, 사용자가 줄인 높이(px)를 따로 기억한다(0 = 최대)
     const [wideCap, setWideCap] = viewState(() => {
         try {
-            const n = parseInt(localStorage.getItem(WIDE_MAP_CAP_KEY) ?? "", 10);
+            const n = parseInt(localStorage.getItem(heightKey) ?? "", 10);
             return Number.isFinite(n) && n > 0 ? n : 0;
         }
         catch {
@@ -131,7 +133,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
         const v = px >= max - 9 ? 0 : Math.max(WIDE_MAP_CAP_MIN, px); // 막대는 10px 단위라 최대값에 딱 닿지 않는다 — 한 칸 안이면 최대(0)
         setWideCap(v);
         try {
-            localStorage.setItem(WIDE_MAP_CAP_KEY, String(v));
+            localStorage.setItem(heightKey, String(v));
         }
         catch { }
     };
@@ -140,7 +142,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
     const [fitW, setFitW] = viewState(null);
     const [wideCapW, setWideCapW] = viewState(() => {
         try {
-            const n = parseInt(localStorage.getItem(WIDE_MAP_CAPW_KEY) ?? "", 10);
+            const n = parseInt(localStorage.getItem(widthKey) ?? "", 10);
             return Number.isFinite(n) && n > 0 ? n : 0;
         }
         catch {
@@ -152,7 +154,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
         const v = px >= max - 4 ? 0 : Math.max(WIDE_MAP_CAPW_MIN, px);
         setWideCapW(v);
         try {
-            localStorage.setItem(WIDE_MAP_CAPW_KEY, String(v));
+            localStorage.setItem(widthKey, String(v));
         }
         catch { }
     };
@@ -160,8 +162,8 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
         setWideCap(0);
         setWideCapW(0);
         try {
-            localStorage.setItem(WIDE_MAP_CAP_KEY, "0");
-            localStorage.setItem(WIDE_MAP_CAPW_KEY, "0");
+            localStorage.setItem(heightKey, "0");
+            localStorage.setItem(widthKey, "0");
         }
         catch { }
     };
@@ -189,6 +191,16 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
         const el = radarRef.current;
         if (!fill || !el)
             return;
+        const side = el.querySelector(".radar-side-in");
+        if (onSideHeight) {
+            const parts = side && [...side.children].flatMap((child) => child.classList.contains("wasm-panel") ? [...child.children] : [child]);
+            const total = parts?.reduce((height, part) => {
+                const rows = part.classList.contains("radar-fit") ? part.querySelectorAll("[data-row='1']") : null;
+                const last = rows?.[rows.length - 1];
+                return height + (rows ? (last ? last.offsetTop + last.offsetHeight : 0) : part.offsetHeight);
+            }, 0);
+            onSideHeight(parts ? Math.ceil(total + Math.max(0, parts.length - 1) * 6 + 4) : null);
+        }
         const wrap = el.querySelector(".radar-mapwrap");
         if (!wrap)
             return;
@@ -209,7 +221,7 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
         }
         const extra = Math.max(0, bottom - top - wrap.offsetHeight);
         let avail = el.clientHeight;
-        const pane = el.closest(".wide-pane");
+        const pane = el.closest(".wide-pane, .detached-map-body");
         if (pane) {
             const cs = getComputedStyle(pane);
             const inner = pane.getBoundingClientRect().bottom - parseFloat(cs.paddingBottom || "0") - parseFloat(cs.borderBottomWidth || "0");
@@ -229,6 +241,9 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
         if (!fill || !el)
             return;
         const ro = new ResizeObserver(() => measureFit());
+        const side = el.querySelector(".radar-side-in");
+        const sideObserver = side && new MutationObserver(() => measureFit());
+        sideObserver?.observe(side, { childList: true, subtree: true, characterData: true });
         ro.observe(el);
         const under = el.querySelector(".radar-under");
         if (under)
@@ -237,11 +252,14 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
         const block = el.querySelector(".radar-mapblock");
         if (block)
             ro.observe(block);
-        return () => ro.disconnect();
+        return () => {
+            ro.disconnect();
+            sideObserver?.disconnect();
+        };
     });
     // 이 맵에 있는 친구(위치가 있는 사람만) — 지도에 그린다. 다른 맵 친구는 파티 패널 목록에만
     const mapId = data?.map?.id ?? null;
-    const friendsHere = party && mapId ? party.friends.filter((f) => f.map === mapId && f.x != null) : [];
+    const friendsHere = mapId ? (party?.friends ?? companionFriends ?? []).filter((f) => f.map === mapId && f.x != null) : [];
     const questMode = data?.quest_mode ?? data?.setting_mode ?? "regular";
     const showQuestContent = data?.raid_side !== "scav" || data.raid?.state === "out" || data.raid?.state === "menu";
     const partyQuests = showQuestContent
@@ -557,11 +575,14 @@ export function RadarPanel({ data, loading, t, lang, showScav, onToggleScav, onP
                     rustUi().system_json(ENGINE_API, "clear_story", null).catch(() => { });
                 } }, t.radarStorySiteShow))),
         keyPins.length > 0 && element("div", { className: "key-locks key-spawns" },
+            keyPins.length >= 8 && element("span", null, `${keyPins.length}/8`),
             ...keyPins.map((pin) => {
+                const count = pin.spawns?.length ?? 0;
                 const list = pin.spawnMaps?.map((map) => map.name).join(", ");
                 const hint = list && pin.mixed ? t.keySpawnsPileOther.replace("{list}", list) : list;
+                const where = count ? ` ${count}` : list ? ` → ${pin.spawnMaps.slice(0, 2).map((map) => map.name).join(" · ")}` : "";
                 return element("button", { key: pin.id, className: "link-btn", title: hint ? `${hint} · ${t.keySpawnUnpin}` : t.keySpawnUnpin,
-                    onClick: () => onUnpinKey?.(pin.id) }, `${pin.short || pin.name} ×`);
+                    onClick: () => onUnpinKey?.(pin.id) }, `${pin.short || pin.name}${where} ×`);
             })),
         fill ? (element("div", { className: `radar-maprow${leftW != null ? " capw" : ""}` },
             element("div", { className: "radar-leftcol", style: leftW != null ? { flex: "0 0 auto", width: leftW } : undefined },

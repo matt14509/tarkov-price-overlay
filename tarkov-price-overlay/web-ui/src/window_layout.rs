@@ -92,6 +92,13 @@ pub fn wide_side_reserve(vertical: bool, hidden: bool, width: f64) -> f64 {
     if vertical || hidden { 0.0 } else { width }
 }
 
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn portrait_side_height(window_height: f64, requested: Option<f64>, minimum: f64) -> f64 {
+    let maximum = (window_height * 0.33).min(520.0).round();
+    let Some(requested) = requested.filter(|height| height.is_finite()) else { return maximum };
+    requested.ceil().max(minimum.min(maximum)).min(maximum)
+}
+
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use super::*;
@@ -150,6 +157,10 @@ mod tests {
         assert_eq!(wide_side_reserve(false, false, 312.0), 312.0);
         assert_eq!(wide_side_reserve(true, false, 312.0), 0.0);
         assert_eq!(wide_side_reserve(false, true, 312.0), 0.0);
+        assert_eq!(portrait_side_height(1080.0, None, 0.0), 356.0);
+        assert_eq!(portrait_side_height(1080.0, Some(42.3), 0.0), 43.0);
+        assert_eq!(portrait_side_height(1080.0, Some(42.3), 300.0), 300.0);
+        assert_eq!(portrait_side_height(2160.0, Some(875.0), 0.0), 520.0);
     }
 
     #[test]

@@ -438,7 +438,7 @@ fn state(app: &App, query: RadarQuery) -> Value {
     if tasks_doc["tasks"].is_object() {
         result["quest_keys"] = json!(maps::quest_key_ids(&tasks, &active));
     }
-    let mut targets = maps::exits(&data, slug, origin, heading);
+    let mut targets = maps::exits(&data, slug, game_mode, origin, heading);
     let mut text_quests = crate::repeatable::radar(app, active_mode, &statuses, slug);
     if !active.is_empty() {
         let names = maps::key_names(&app.documents, game_mode, lang, &tasks);

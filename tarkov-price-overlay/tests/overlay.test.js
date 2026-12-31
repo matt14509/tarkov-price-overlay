@@ -37,18 +37,22 @@ test("overlay startup, settings, OCR result, history, radar and minimap use Rust
         for (const fn of listeners.get(name) ?? []) fn({ payload });
     };
     const noop = async () => {};
+    let deskPosition = { x: 0, y: 0 };
+    let deskSize = { width: 800, height: 600 };
     const desktopWindow = {
         listen, emit, onFocusChanged: async () => () => {}, onMoved: async () => () => {},
         onResized: async () => () => {}, onScaleChanged: async () => () => {},
-        outerPosition: async () => ({ x: 0, y: 0 }), outerSize: async () => ({ width: 800, height: 600 }),
+        outerPosition: async () => deskPosition, outerSize: async () => deskSize,
         innerSize: async () => ({ width: innerWidth, height: innerHeight }),
-        scaleFactor: async () => 1, setSize: noop, setResizable: noop, setPosition: noop, show: noop, hide: noop, setFocus: noop,
+        scaleFactor: async () => 1, setSize: async (size) => { deskSize = size; }, setResizable: noop,
+        setPosition: async (position) => { deskPosition = position; }, show: noop, hide: noop, setFocus: noop,
         isVisible: async () => true, isMinimized: async () => false, isMaximized: async () => false, startDragging: noop,
     };
     class Position { constructor(x, y) { this.x = x; this.y = y; } }
     class Size { constructor(width, height) { this.width = width; this.height = height; } }
     const fleaGapCalls = [];
     const releaseSwitches = [];
+    let followPriceMode = false;
     window.__TAURI__ = {
         app: { getVersion: async () => "1.4.2" },
         core: { invoke: async (name, args) => {
@@ -88,6 +92,7 @@ test("overlay startup, settings, OCR result, history, radar and minimap use Rust
                 flea_last_offer_count: 12, flea_min_level: 15, flea_change_48h_pct: 1, trader_price: 50000,
                 sell_for: [{ name: "Trader", price: 50000 }], barters_for: [], barters_using: [], buy_for: [],
                 used_in_tasks: [], repeatable_tasks_by_mode: { pvp: [{ name: "Deliver the sample", count: 2, fir: true, task_status: "started" }] },
+                ...(followPriceMode ? { mode_followed_from: "regular", live_game_mode: "pve" } : {}),
                 crafts_for: [], crafts_using: [], needed_for_hideout: [], caliber: null, caliber_display: null,
                 matched_from: "Test item", mon: [1920, 1080] },
         };
@@ -133,18 +138,39 @@ test("overlay startup, settings, OCR result, history, radar and minimap use Rust
         const pin = await until(() => [...root.querySelectorAll(".key-spawns button")].find((button) => button.textContent === "Pin key spots"), "Key spawn pin did not render");
         pin.click();
         await until(() => JSON.parse(localStorage.getItem("tarkov.keySpawns.pinned") || "[]").some((entry) => entry.id === "test-item"), "Key spawn pin was not saved");
+        followPriceMode = true;
+        await wait(200);
+        await emit("hotkey-lookup", { x: 540, y: 500 });
+        const undo = await until(() => root.querySelector('[data-hint="auto-mode"] button'), "PVE price mode did not follow the live mode");
+        undo.click();
+        await until(() => root.querySelector('[data-hint="auto-mode"]')?.textContent.includes("automatic switching is now off"), "Undo did not explain that automatic switching was disabled");
+        assert.equal(localStorage.getItem("tarkov.autoGameMode"), "false");
+        followPriceMode = false;
         root.querySelector('[data-tour="hist"]').click();
         await until(() => root.querySelector('[data-panel="history"] .history-row[title="Test item"]'), "History did not show the lookup");
         root.querySelector('[data-tour="map"]').click();
         await until(() => root.querySelector('[data-panel="map-picker"]')?.textContent.includes("Customs"), "Radar map selector did not render");
         unmount();
         unmount = undefined;
-        const { MiniWindow } = await import("../src/MiniWindow.js");
+        const { MiniWindow, detachedMapBounds } = await import("../src/MiniWindow.js");
         unmount = mount(root, element(MiniWindow));
         await emit("mini-data", { data: null, lang: "en", showScav: true, snap: false, fontSize: 15, opacity: 100, bgOpacity: 85 });
         await until(() => root.querySelector('[data-panel="mini-controls"]'), "Minimap controls did not mount");
         await emit("mini-data", { data: null, lang: "en", full: true, snap: false, fontSize: 15, opacity: 100, bgOpacity: 85 });
-        await until(() => root.querySelector('.detached-map-bar button'), "Detached map controls did not mount");
+        const fill = await until(() => root.querySelector('.detached-map-bar button'), "Detached map controls did not mount");
+        deskPosition = { x: 130, y: 160 };
+        deskSize = { width: 690, height: 640 };
+        fill.click();
+        await until(() => detachedMapBounds([monitor])?.w === 1920, "Filling the work area did not save window bounds");
+        assert.deepEqual(detachedMapBounds([monitor]), { x: 0, y: 0, w: 1920, h: 1080 });
+        unmount();
+        unmount = mount(root, element(MiniWindow));
+        await emit("mini-data", { data: null, lang: "en", full: true, snap: false, fontSize: 15, opacity: 100, bgOpacity: 85 });
+        const restore = await until(() => root.querySelector(".detached-map-bar button"), "Detached map did not reopen");
+        restore.click();
+        await until(() => detachedMapBounds([monitor])?.w === 690, "Reopened map did not restore its pre-fill bounds");
+        assert.deepEqual(detachedMapBounds([monitor]), { x: 130, y: 160, w: 690, h: 640 });
+        assert.equal(detachedMapBounds([monitor], { x: -6000, y: 0, w: 690, h: 640 }), null);
         const ui = rustUi();
         ui.telemetry_set_enabled(true);
         ui.telemetry_report("regression_test", "local-only");

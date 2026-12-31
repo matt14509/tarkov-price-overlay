@@ -118,6 +118,12 @@
         "faction": "shared"
       },
       {
+        "name": "Road to Military Base V-Ex",
+        "faction": "pmc",
+        "p": [-99.2, -11.7, -809.5],
+        "modes": ["pve"]
+      },
+      {
         "name": "Scav Hideout at the Grotto",
         "faction": "scav"
       },
@@ -132,6 +138,12 @@
       {
         "name": "Southern Road Landslide",
         "faction": "scav"
+      },
+      {
+        "name": "UN Road to Reserve V-Ex",
+        "faction": "pmc",
+        "p": [-99.2, -11.7, -809.5],
+        "modes": ["pvp-season"]
       }
     ],
     "reserve": [

@@ -127,6 +127,9 @@ html, body, #root {
   max-height: calc(100vh - 24px);
   overflow-y: auto;
 }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-thumb { background: #625333; border-radius: 4px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 .card::-webkit-scrollbar {
   width: 6px;
 }
@@ -2450,9 +2453,17 @@ html, body, #root {
 .radar-mini .radar-raidleft { top: 6px; right: 6px; }
 .radar-mini-map-picker { position: absolute; z-index: 12; top: 4px; left: 4px; max-width: 65%; }
 .radar-mini-map-picker select { width: 100%; max-width: 175px; }
-.detached-map { width: 100vw; height: 100vh; padding: 6px 8px; box-sizing: border-box; overflow: auto; background: #111418; }
+.detached-map { display: flex; flex-direction: column; width: 100vw; height: 100vh; padding: 6px 8px; box-sizing: border-box; overflow: hidden; background: #111418; }
 .detached-map-bar { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
 .detached-map-bar b { flex: 1; cursor: move; }
+.detached-map-body { display: flex; flex: 1 1 auto; min-height: 0; overflow: auto; }
+.detached-map-body > .radar { flex: 1 1 auto; min-width: 0; min-height: 0; }
+.detached-map.portrait .radar-maprow { flex-direction: column; align-items: stretch; }
+.detached-map.portrait .radar-side { flex: 0 0 auto; height: var(--side-h, 28vh); }
+.detached-map-body, .radar-side-ctl { scrollbar-width: thin; scrollbar-color: #625333 transparent; }
+.overlay.wide.stack.map-top.portrait:not(:has(.radar-side)) { --card-h: min(calc(var(--side-h, 28vh) * 0.7), 276px); }
+.overlay.wide.stack.map-top.portrait:not(:has(.radar-side)) .wide-pane { height: calc(100vh - 36px - var(--card-h)); }
+.overlay.wide.stack.map-top.portrait:not(:has(.radar-side)) > .card:not(.wide-pane) { left: 12px; bottom: 12px; max-height: var(--card-h) !important; }
 .radar-map-rule { margin-top: 3px; color: var(--accent, #f2cc69); }
 .radar-building-entrance { stroke: #ffda60; stroke-width: 3; stroke-linecap: round; }
 .radar-untar-marker { cursor: pointer; }

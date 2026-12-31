@@ -129,6 +129,55 @@ async fn season_map_keeps_its_exits_and_fills_only_missing_containers() {
 }
 
 #[tokio::test]
+async fn release_147_map_features_include_supplemental_exits_and_the_rerouting_report() {
+    let directory = tempfile::tempdir().unwrap();
+    let woods = "5704e3c2d2720bac5b8b4567";
+    let shore = "5704e554d2720bac5b8b456e";
+    let rerouting = "6b13eec0a832ab56bd9466c3";
+    let maps = json!({"maps": {
+        woods: {"normalizedName": "woods", "name": "Woods"},
+        "lighthouse-id": {"normalizedName": "lighthouse", "name": "Lighthouse", "extracts": [
+            {"name": "Northern Checkpoint", "position": {"x": 20, "y": 0, "z": 30}},
+            {"name": "UN Checkpoint North", "position": {"x": 20, "y": 0, "z": 30}}
+        ]},
+        shore: {"normalizedName": "shoreline", "name": "Shoreline", "extracts": [
+            {"name": "Path to Lighthouse", "position": {"x": 5, "y": 0, "z": 15}},
+            {"name": "Climber's Trail", "position": {"x": 7, "y": 0, "z": 17}},
+            {"name": "Railway Bridge", "position": {"x": 9, "y": 0, "z": 19}}
+        ]}
+    }});
+    for mode in ["regular", "pve", "pvp-season"] {
+        for (name, doc) in [("maps", &maps), ("maps_en", &json!({})), ("tasks", &json!({"tasks": {}})), ("tasks_en", &json!({}))] {
+            write_doc(directory.path(), &format!("{mode}/{name}"), doc.clone());
+        }
+    }
+    let app = fixture_app(directory.path());
+    let desktop = Some("http://tauri.localhost");
+    let season = request(&app, "GET", "/radar/map?map=lighthouse&lang=en&game_mode=pvp-season", desktop, Value::Null).await.1;
+    let extracts = season["extracts"].as_array().unwrap();
+    let vehicle = extracts.iter().find(|exit| exit["en"] == "UN Road to Reserve V-Ex").unwrap();
+    assert_eq!(vehicle["p"], json!([-99.2, -11.7, -809.5]));
+    assert_eq!(vehicle["rule"]["untar"], true);
+    assert_eq!(extracts.iter().filter(|exit| exit["rule"]["untar"] == true).count(), 2);
+    for (mode, name) in [("regular", None), ("pve", Some("Road to Military Base V-Ex"))] {
+        let result = request(&app, "GET", &format!("/radar/map?map=lighthouse&lang=en&game_mode={mode}"), desktop, Value::Null).await.1;
+        let vehicle = result["extracts"].as_array().unwrap().iter().find(|exit| exit["p"] == json!([-99.2, -11.7, -809.5]));
+        assert_eq!(vehicle.and_then(|row| row["en"].as_str()), name);
+    }
+    let season = request(&app, "GET", "/radar/map?map=shoreline&lang=en&game_mode=pvp-season", desktop, Value::Null).await.1;
+    let exits = season["extracts"].as_array().unwrap();
+    assert!(exits.iter().any(|exit| exit["en"] == "Path to Lighthouse" && exit["rule"]["gear"] == "gps"));
+    assert!(exits.iter().any(|exit| exit["en"] == "Climber's Trail" && exit["rule"]["gear"] == "climb"));
+    assert!(exits.iter().any(|exit| exit["en"] == "Railway Bridge" && exit["rule"]["late_min"] == 10));
+    request(&app, "POST", "/quests/manual-started", desktop, json!({"by_mode": {"season": [rerouting]}})).await;
+    let radar = request(&app, "GET", "/radar?map=woods&lang=en&game_mode=pvp-season&full=true", desktop, Value::Null).await.1;
+    assert!(radar["targets"].as_array().unwrap().iter().any(|row| {
+        row["task"] == rerouting && row["x"] == 212.3 && row["z"] == -710.3
+    }), "{radar}");
+    assert!(radar["text_quests"].as_array().unwrap().iter().any(|row| row["task"] == rerouting && row["objective"].as_str().is_some_and(|text| text.contains("Eliminate"))));
+}
+
+#[tokio::test]
 async fn repeatable_tasks_stay_in_their_mode_and_are_removed_after_turn_in() {
     let directory = tempfile::tempdir().unwrap();
     write_doc(directory.path(), "regular/tasks", json!({"tasks": {}}));
