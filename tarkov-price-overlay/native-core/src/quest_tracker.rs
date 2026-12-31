@@ -18,16 +18,11 @@ const FINISHED_SECONDS: i64 = 12 * 3600;
 const RESTART_WINDOW: i64 = 6 * 3600;
 const RESTART_SLACK: i64 = 300;
 const RESTART_MIN: usize = 3;
-const HONEST_REVIEW_ID: &str = "6a764077161e4b45b101566e";
-const LEGACY_HONEST_REVIEW_ID: &str = "honest-review";
-const TEMP_HONEST_REVIEW_ID: &str = "ffffffff0000000000000416";
 
-pub fn canonical_quest_id(id: &str) -> &str {
-    match id {
-        LEGACY_HONEST_REVIEW_ID | TEMP_HONEST_REVIEW_ID => HONEST_REVIEW_ID,
-        _ => id,
-    }
-}
+mod quest_ids;
+pub use quest_ids::canonical_quest_id;
+#[cfg(test)]
+use quest_ids::{HONEST_REVIEW_ID, LEGACY_HONEST_REVIEW_ID, TEMP_HONEST_REVIEW_ID};
 
 static MODE_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)Session mode:\s*([^\s|]+)").unwrap());
 static MODE_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?:\.\d+)?\|[^\r\n]*?Session mode:\s*([^\s|]+)").unwrap());
@@ -242,9 +237,9 @@ impl Tracker {
         let mut saved = Saved::load(&path);
         let mut dirty = false;
         for statuses in saved.status_by_mode.values_mut() {
-            for alias in [LEGACY_HONEST_REVIEW_ID, TEMP_HONEST_REVIEW_ID] {
+            for &(alias, current) in quest_ids::QUEST_ALIASES {
                 if let Some(imported) = statuses.remove(alias) {
-                    statuses.entry(HONEST_REVIEW_ID.to_owned()).or_insert(imported);
+                    statuses.entry(current.to_owned()).or_insert(imported);
                     dirty = true;
                 }
             }
@@ -635,7 +630,10 @@ mod tests {
         game_paths::save_json(&state, &json!({
             "install_path": directory.path(),
             "status_by_mode": {
-                "pvp": { (LEGACY_HONEST_REVIEW_ID): {"status": "started", "ts": 0} },
+                "pvp": {
+                    (LEGACY_HONEST_REVIEW_ID): {"status": "started", "ts": 0},
+                    "ffffffff0000000000000429": {"status": "started", "ts": 0}
+                },
                 "pve": {
                     (LEGACY_HONEST_REVIEW_ID): {"status": "started", "ts": 0},
                     (TEMP_HONEST_REVIEW_ID): {"status": "started", "ts": 0},
@@ -647,6 +645,7 @@ mod tests {
 
         let mut tracker = Tracker::new(directory.path());
         assert_eq!(tracker.quest_status(Mode::Pvp, HONEST_REVIEW_ID), Some("started"));
+        assert_eq!(tracker.quest_status(Mode::Pvp, "6a88255e8636c03a2d09ba37"), Some("started"));
         assert_eq!(tracker.quest_status(Mode::Pve, HONEST_REVIEW_ID), Some("completed"));
         assert_eq!(tracker.quest_status(Mode::Season, HONEST_REVIEW_ID), Some("started"));
         assert_eq!(tracker.import_started(Mode::Pve, [TEMP_HONEST_REVIEW_ID.to_owned()]).unwrap(), 0);

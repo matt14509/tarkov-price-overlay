@@ -29,12 +29,9 @@ fn object(value: Value) -> Map<String, Value> {
     value.as_object().cloned().unwrap_or_default()
 }
 
-fn canonical_quest_id(id: &str) -> &str {
-    match id {
-        "honest-review" | "ffffffff0000000000000416" => "6a764077161e4b45b101566e",
-        _ => id,
-    }
-}
+#[path = "../../native-core/src/quest_tracker/quest_ids.rs"]
+mod quest_ids;
+use quest_ids::canonical_quest_id;
 
 fn normalize_manual_ids(all: &mut Map<String, Value>) -> bool {
     let mut changed = false;

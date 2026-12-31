@@ -2,8 +2,34 @@
   "source": "https://eftlibrary.com/live-map/lighthouse",
   "idSource": "https://www.tarkovraidcompass.com/api/tasks",
   "verificationSources": {
-    "honest-review": ["https://raidsignal.com/tasks/honest-review", "https://tarkov.help/en/quest/honest-review"],
-    "ease-the-move": ["https://tarkovtactical.ru/quests/ease-the-move", "https://tarkov.aquapado.com/guide/en/quest/ease-the-move/"]
+    "to-the-light": [
+      "https://json.tarkov.dev/pve/tasks",
+      "https://json.tarkov.dev/pvp-season/tasks",
+      "https://json.tarkov.dev/regular/maps",
+      "https://tarkov.help/en/quest/to-the-light-clip-the-wings"
+    ],
+    "honest-review": [
+      "https://raidsignal.com/tasks/honest-review",
+      "https://tarkov.help/en/quest/honest-review"
+    ],
+    "ease-the-move": [
+      "https://tarkovtactical.ru/quests/ease-the-move",
+      "https://tarkov.aquapado.com/guide/en/quest/ease-the-move/"
+    ],
+    "the-guiding-hand-failed-retreat": [
+      "https://www.eftarkov.com/task/6afff81825e7cd0e1237ebb5",
+      "https://eftlibrary.com/live-map/reserve",
+      "https://tarkov.help/ru/quest/na-povodu-sorvannyy-othod"
+    ],
+    "no-one-walks-away-from-this-business": [
+      "https://www.eftarkov.com/task/6afff81825e7cd0e1237ed7f",
+      "https://eftlibrary.com/live-map/shoreline",
+      "https://tarkov.help/ru/quest/iz-etogo-biznesa-ne-uhodyat"
+    ],
+    "christmas-dinner": [
+      "https://www.eftarkov.com/task/6b23950e626dbe7e720e00a7",
+      "https://json.tarkov.dev/pvp-season/tasks"
+    ]
   },
   "objectiveLocations2d": {
     "6a764462e432ba0a190a7fe9": {
@@ -25,6 +51,9 @@
           {"x": 179.09, "z": -488.98}
         ]}]
       }
+    },
+    "6afff81825e7cd0e1237ed7f": {
+      "6afff81825e7cd0e1237ed83": {"possibleLocations": [{"map": "5704e554d2720bac5b8b456e", "positions": [{"x": 91, "z": 110.5}]}]}
     }
   },
   "objectiveZones2d": {
@@ -49,9 +78,71 @@
       "6a763f8ad239ab959b01b406": [
         {"map": "5704e4dad2720bb55b8b4567", "position": {"x": 105.08, "z": -949.56}}
       ]
+    },
+    "6a8814d20d25ca7b2908e13e": {
+      "6a882dd21d79b3fd476e84ee": [
+        {"map": "5704e3c2d2720bac5b8b4567", "position": {"x": -150.37, "y": 1.11, "z": 403.41}}
+      ],
+      "6a882f6114e73e55ffe7d539": [
+        {"map": "56f40101d2720b2a4d8b45d6", "position": {"x": 20.94, "y": -0.33, "z": 139.61}}
+      ]
+    },
+    "66ab9da7eb102b9bcd08591c": {
+      "66ab9da7eb102b9bcd08591f": [
+        {"map": "5704e4dad2720bb55b8b4567", "position": {"x": -338.35, "y": 17.54, "z": -165.53}}
+      ]
+    },
+    "6848100b00afffa81f09e365": {
+      "6848100b00afffa81f09e36b": [
+        {"map": "5b0fc42d86f7744a585f9105", "position": {"x": -170.14, "y": 1.18, "z": -420.56}}
+      ]
+    },
+    "68481881f43abfdda2058369": {
+      "68481881f43abfdda205836f": [
+        {"map": "5b0fc42d86f7744a585f9105", "position": {"x": -170.14, "y": 1.18, "z": -420.56}}
+      ],
+      "68483a05801f8d9e40ac05b1": [
+        {"map": "5714dc692459777137212e12", "position": {"x": 290.55, "y": 4.39, "z": 501.98}}
+      ]
     }
   },
   "tasks": {
+    "6afff81825e7cd0e1237ebb5": {
+      "id": "6afff81825e7cd0e1237ebb5",
+      "normalizedName": "the-guiding-hand-failed-retreat",
+      "name": "6afff81825e7cd0e1237ebb5 name",
+      "trader": "5c0647fdd443bc2504c2d371",
+      "map": "5704e5fad2720bc05b8b4567",
+      "experience": 28000,
+      "factionName": "Any",
+      "position2d": true,
+      "objectives": [
+        {
+          "id": "failed-retreat-woods-transit",
+          "description": "failed-retreat-woods-transit",
+          "type": "visit",
+          "count": 1,
+          "maps": ["5704e5fad2720bc05b8b4567"],
+          "zones": [{"map": "5704e5fad2720bc05b8b4567", "position": {"x": 215.99, "z": -202.36}}]
+        },
+        {
+          "id": "failed-retreat-near-barracks",
+          "description": "failed-retreat-near-barracks",
+          "type": "visit",
+          "count": 1,
+          "maps": ["5704e5fad2720bc05b8b4567"],
+          "zones": [{"map": "5704e5fad2720bc05b8b4567", "position": {"x": 190.0, "z": -215.0}}]
+        },
+        {
+          "id": "failed-retreat-far-barracks",
+          "description": "failed-retreat-far-barracks",
+          "type": "visit",
+          "count": 1,
+          "maps": ["5704e5fad2720bc05b8b4567"],
+          "zones": [{"map": "5704e5fad2720bc05b8b4567", "position": {"x": 159.0, "z": -238.0}}]
+        }
+      ]
+    },
     "6a764077161e4b45b101566e": {
       "id": "6a764077161e4b45b101566e",
       "normalizedName": "honest-review",
@@ -101,6 +192,10 @@
   },
   "locales": {
     "en": {
+      "6afff81825e7cd0e1237ebb5 name": "The Guiding Hand - Failed Retreat",
+      "failed-retreat-woods-transit": "Check the area around the Woods transit on Reserve",
+      "failed-retreat-near-barracks": "Check the guard barracks closer to the Woods transit",
+      "failed-retreat-far-barracks": "Check the guard barracks farther from the Woods transit",
       "6a7644d7cd5859d2bae67b94": "Locate and mark the first Rogue stash at the abandoned island village with an MS2000 Marker on Lighthouse",
       "6a7644e7e4bd2d87892d3cfb": "Locate and mark the second Rogue stash at the abandoned island village with an MS2000 Marker on Lighthouse",
       "6a7644f49281c8eb4d773659": "Locate and mark the Rogue stash at the grotto with an MS2000 Marker on Lighthouse",
@@ -117,6 +212,10 @@
       "honest-review-water-treatment": "Scout the parking area at water treatment building 2"
     },
     "ru": {
+      "6afff81825e7cd0e1237ebb5 name": "На поводу. Сорванный отход",
+      "failed-retreat-woods-transit": "Осмотреть зону перехода в Лес на Резерве",
+      "failed-retreat-near-barracks": "Осмотреть казарму охраны ближе к переходу в Лес",
+      "failed-retreat-far-barracks": "Осмотреть казарму охраны дальше от перехода в Лес",
       "6a7644d7cd5859d2bae67b94": "Найти и пометить маркером MS2000 первый схрон отступников в заброшенной деревне на острове",
       "6a7644e7e4bd2d87892d3cfb": "Найти и пометить маркером MS2000 второй схрон отступников в заброшенной деревне на острове",
       "6a7644f49281c8eb4d773659": "Найти и пометить маркером MS2000 схрон отступников в гроте",

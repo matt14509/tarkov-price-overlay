@@ -168,6 +168,51 @@ async fn party_quests_share_active_map_tasks_and_recommend_shared_maps() {
 }
 
 #[tokio::test]
+async fn clip_their_wings_uses_the_game_id_and_shows_only_local_objectives() {
+    let directory = tempfile::tempdir().unwrap();
+    let quest = "6a8814d20d25ca7b2908e13e";
+    let maps = json!({"maps": {
+        "5704e3c2d2720bac5b8b4567": {"normalizedName": "woods"},
+        "56f40101d2720b2a4d8b45d6": {"normalizedName": "customs"},
+        "5704e554d2720bac5b8b456e": {"normalizedName": "shoreline"}
+    }});
+    write_doc(directory.path(), "regular/maps", maps);
+    write_doc(directory.path(), "regular/tasks", json!({"tasks": {}}));
+    write_doc(directory.path(), "regular/items", json!({"items": {}}));
+    for path in ["maps", "tasks", "items"] {
+        for lang in ["ru", "en"] {
+            write_doc(directory.path(), &format!("regular/{path}_{lang}"), json!({}));
+        }
+    }
+    std::fs::write(directory.path().join("quest_state.json"), json!({
+        "status_by_mode": {"pvp": {(quest): {"status": "started", "ts": 1}}}
+    }).to_string()).unwrap();
+    let app = fixture_app(directory.path());
+    let desktop = Some("http://tauri.localhost");
+    let candidates = request(&app, "GET", "/quests/candidates?lang=ru", desktop, Value::Null).await.1;
+    let matching: Vec<_> = candidates["quests"].as_array().unwrap().iter()
+        .filter(|row| row["name"] == "На свет. Подрезать крылья")
+        .collect();
+    assert_eq!(matching.len(), 1);
+    assert_eq!(matching[0]["id"], quest);
+    assert_eq!(matching[0]["started"], true);
+    for (map, expected) in [
+        ("woods", &["6a88159cbdede7eda07cc034", "6a88198560482e63f34d17de", "6a882dd21d79b3fd476e84ee"][..]),
+        ("customs", &["6a882f2172a90c8a1ce5a88c", "6a882f6114e73e55ffe7d539"][..]),
+        ("shoreline", &["6a885119e48c1d77ffbc248d"][..]),
+    ] {
+        let radar = request(&app, "GET", &format!("/radar?map={map}&lang=ru"), desktop, Value::Null).await.1;
+        let targets = radar["targets"].as_array().unwrap();
+        assert_eq!(targets.len(), expected.len());
+        for &objective in expected {
+            let target = targets.iter().find(|row| row["obj"] == objective).unwrap();
+            assert_eq!(target["task"], quest);
+            assert!(target["objective"].as_str().is_some_and(|text| !text.is_empty()));
+        }
+    }
+}
+
+#[tokio::test]
 async fn lighthouse_fallback_quest_has_three_localized_map_targets() {
     let directory = tempfile::tempdir().unwrap();
     let app = fixture_app(directory.path());
