@@ -51,7 +51,32 @@ fn game_key(document: &Value) -> u16 {
     PRINT
 }
 
+fn exit_binding(document: &Value) -> Option<(u16, bool)> {
+    let rows = document["keyBindings"].as_array().or_else(|| document["allKeyBindings"].as_array())?;
+    let row = rows.iter().find(|row| row["keyName"] == "WatchTimerAndExits")?;
+    let double = match row["pressType"].as_str()? {
+        "Press" | "Release" => false,
+        "DoubleClick" => true,
+        _ => return None,
+    };
+    row["variants"].as_array()?.iter().find_map(|variant| {
+        let [code] = variant["keyCode"].as_array()?.as_slice() else { return None };
+        let code = code.as_str()?;
+        key(code.strip_prefix("Alpha").unwrap_or(code)).map(|vk| (vk, double))
+    })
+}
+
+#[derive(Default)]
+struct ExitCapture {
+    binding: Option<(u16, bool)>,
+    start: Option<i64>,
+    opened: Option<i64>,
+    pending: Option<(f64, Option<u16>)>,
+    captured_at: Option<f64>,
+}
+
 pub struct Controller {
+    exits: ExitCapture,
     path: PathBuf,
     at: Instant,
     game_key_at: Option<Instant>,
@@ -77,7 +102,7 @@ impl Controller {
         let path = directory.join("screenshot-keys.json");
         let value = read_json(&path).unwrap_or_default();
         let (toggle, manual) = parse_keys(value["key"].as_str().unwrap_or("Pause"), value["manual_key"].as_str()).unwrap_or((PAUSE, None));
-        Self { path, at: Instant::now(), game_key_at: None, game_key: PRINT, toggle, manual, enabled: false, in_game: false, in_raid: false, deploying: None, deployment_captured: None, next_raid_check: 0.0, previous_down: false, manual_down: false, next_shot: 0.0, suppress_until: 0.0, count: 0, error: None }
+        Self { exits: ExitCapture::default(), path, at: Instant::now(), game_key_at: None, game_key: PRINT, toggle, manual, enabled: false, in_game: false, in_raid: false, deploying: None, deployment_captured: None, next_raid_check: 0.0, previous_down: false, manual_down: false, next_shot: 0.0, suppress_until: 0.0, count: 0, error: None }
     }
 
     fn refresh_game_key(&mut self) {
@@ -88,6 +113,7 @@ impl Controller {
         if let Some(path) = std::env::var_os("APPDATA").map(PathBuf::from).map(|path| path.join("Battlestate Games/Escape from Tarkov/Settings/Control.ini")) {
             if let Ok(value) = read_json(&path) {
                 self.game_key = game_key(&value);
+                self.exits.binding = exit_binding(&value);
             }
         }
     }
@@ -149,7 +175,15 @@ impl Controller {
         if now >= self.next_raid_check || due && self.in_raid {
             self.next_raid_check = now + 0.5;
             let phase = phase();
-            let in_raid = phase == ScreenshotPhase::Raid;
+            let in_raid = matches!(phase, ScreenshotPhase::Raid | ScreenshotPhase::RaidStart(_));
+            let start = match phase {
+                ScreenshotPhase::RaidStart(ts) => Some(ts),
+                _ => None,
+            };
+            if !in_raid || start.is_some() && start != self.exits.start {
+                self.exits.pending = None;
+            }
+            self.exits.start = start;
             let deploying = match phase {
                 ScreenshotPhase::Deploying(id) => Some(id),
                 _ => None,
@@ -161,14 +195,44 @@ impl Controller {
             self.deploying = deploying;
         }
         let deployment = self.deploying.filter(|id| Some(*id) != self.deployment_captured);
-        let game_focused = (self.enabled || manual_pressed || deployment.is_some()) && focused();
+        let open = self.exits.binding.filter(|(vk, _)| self.exits.start.is_some()
+            && self.exits.start != self.exits.opened && *vk != self.game_key
+            && *vk != self.toggle && Some(*vk) != self.manual);
+        let game_focused = (self.enabled || manual_pressed || deployment.is_some() || open.is_some() || self.exits.pending.is_some()) && focused();
         self.in_game = self.enabled && game_focused;
         if !game_focused {
+            self.exits.pending = None;
             return;
+        }
+        let mut exit_due = false;
+        if !manual_pressed {
+            if let Some((vk, double)) = open {
+                if key_state(vk) & 0x8000 == 0 && !MODIFIERS.iter().any(|&key| key_state(key) & 0x8000 != 0) {
+                    self.exits.opened = self.exits.start;
+                    if send(vk) {
+                        self.exits.pending = Some(if double { (now + 0.10, Some(vk)) } else { (now + 1.0, None) });
+                    } else {
+                        self.error = Some("uipi");
+                    }
+                    return;
+                }
+            }
+            if let Some((due, second)) = self.exits.pending {
+                if now < due { return; }
+                self.exits.pending = None;
+                if now - due > 1.0 { return; }
+                if let Some(vk) = second {
+                    if now - due < 0.15 && send(vk) {
+                        self.exits.pending = Some((now + 1.0, None));
+                    }
+                    return;
+                }
+                exit_due = true;
+            }
         }
         let timed = self.enabled && self.in_raid && now >= self.next_shot;
         let deployment_due = deployment.is_some() && now >= self.next_shot;
-        if !timed && !deployment_due && !manual_pressed {
+        if !timed && !deployment_due && !manual_pressed && !exit_due {
             return;
         }
         if self.in_raid || deployment.is_some() {
@@ -181,6 +245,9 @@ impl Controller {
             return;
         }
         let ok = send(self.game_key);
+        if exit_due && ok {
+            self.exits.captured_at = Some(chrono::Utc::now().timestamp_millis() as f64 / 1000.0);
+        }
         if self.game_key == self.toggle {
             self.previous_down = key_state(self.game_key) & 0x8000 != 0;
             self.suppress_until = now + 0.23;
@@ -188,17 +255,21 @@ impl Controller {
         if self.manual == Some(self.game_key) {
             self.manual_down = key_state(self.game_key) & 0x8000 != 0;
         }
-        if self.enabled || deployment.is_some() {
+        if self.enabled || deployment.is_some() || exit_due {
             if ok {
                 if deployment.is_some() {
                     self.deployment_captured = deployment;
                 }
-                self.count += u64::from(timed || deployment.is_some());
+                self.count += u64::from(timed || deployment.is_some() || exit_due);
                 self.error = None;
             } else {
                 self.error = Some("uipi");
             }
         }
+    }
+
+    pub fn exit_shot(&self, ts: f64) -> bool {
+        self.exits.captured_at.is_some_and(|at| (-1.0..=2.0).contains(&(ts - at)))
     }
 
     pub fn tick(&mut self, phase: impl FnOnce() -> ScreenshotPhase) {
@@ -324,6 +395,43 @@ mod tests {
         controller.step(2.1, |key| if key == 0x7a { 0x8000 } else { 0 }, || true, || ScreenshotPhase::Raid, |key| { sent.push(key); true });
         assert_eq!(sent, [0x7a]);
         assert_eq!(controller.count, 1);
+    }
+
+    #[test]
+    fn opens_configured_exits_and_captures_once_per_raid() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut controller = Controller::load(directory.path());
+        for (press, expected) in [("Press", vec![79, PRINT]), ("DoubleClick", vec![79, 79, PRINT])] {
+            controller.exits.binding = exit_binding(&json!({"keyBindings": [{"keyName": "WatchTimerAndExits", "pressType": press, "variants": [{"keyCode": ["O"]}]}]}));
+            let mut sent = Vec::new();
+            let start = if press == "Press" { 100 } else { 200 };
+            for t in [0.0, 0.12, 0.7, 1.15, 1.7, 5.0] {
+                controller.step(start as f64 + t, |_| 0, || true, || ScreenshotPhase::RaidStart(start), |key| { sent.push(key); true });
+                if t < 1.0 { assert!(!sent.contains(&PRINT)); }
+            }
+            assert_eq!(sent, expected);
+            assert!(controller.exit_shot(chrono::Utc::now().timestamp() as f64));
+        }
+        assert!(!controller.enabled);
+    }
+
+    #[test]
+    fn cancels_exit_capture_on_focus_loss_or_raid_end() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut controller = Controller::load(directory.path());
+        controller.exits.binding = Some((79, false));
+        let mut sent = Vec::new();
+        for (time, focus, phase) in [
+            (0.0, true, ScreenshotPhase::RaidStart(100)),
+            (0.2, false, ScreenshotPhase::RaidStart(100)),
+            (1.1, true, ScreenshotPhase::RaidStart(100)),
+            (10.0, true, ScreenshotPhase::RaidStart(200)),
+            (11.1, true, ScreenshotPhase::Idle),
+            (20.0, true, ScreenshotPhase::Raid),
+        ] {
+            controller.step(time, |_| 0, || focus, || phase, |key| { sent.push(key); true });
+        }
+        assert_eq!(sent, [79, 79]);
     }
 
     #[test]

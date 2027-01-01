@@ -377,7 +377,8 @@ fn state(app: &App, query: RadarQuery) -> Value {
         result["raid_side"] = json!(side);
     }
     if let Some((folder, shot, slug)) = folder.as_ref().zip(shot.as_ref()).zip(slug).map(|((folder, shot), slug)| (folder, shot, slug)) {
-        let hinted = query.oat.is_some_and(|oat| (-1.0..=15.0).contains(&(shot.ts - oat)));
+        let hinted = query.oat.is_some_and(|oat| (-1.0..=15.0).contains(&(shot.ts - oat)))
+            || app.auto_shot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).exit_shot(shot.ts);
         queue_exfil(app, Exfil { path: folder.join(&shot.name), slug: slug.to_owned(), raid, lang: language(query.glang.as_deref().unwrap_or(lang)).to_owned(), hinted });
         if let Some(exits) = app.radar.lock().unwrap_or_else(std::sync::PoisonError::into_inner).my_exits(slug, raid) {
             result["my_exits"] = json!(exits);

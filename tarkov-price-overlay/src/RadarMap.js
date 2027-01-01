@@ -13,6 +13,7 @@ import { stat } from "./statBus.js";
 import { loadWebUi, panelStrings, rustUi, WasmPanel } from "./WasmPanel.js";
 import { btrGuesses, btrRange, guessRoute, syncRoutes, mmss } from "./btrModel.js";
 import { battlePassDocumentsForMap } from "./battlePassDocuments.js";
+import { defaultMapZoom } from "./mapZoom.js";
 // 11-22 지도 글자 크기 배율(%) — 피드백 #65-1 '4K 모니터에서 지도 글자가 너무 작다'. 이름표·지역명·파티원 이름에만 곱한다(점·아이콘은 그대로).
 // 본 창·미니맵 창이 같은 값을 쓰도록 localStorage 에 두고, 다른 창은 storage 이벤트, 같은 창은 아래 이벤트로 바로 따라온다.
 export const MAP_TEXT_SCALE_KEY = "tarkov.radar.textScale";
@@ -84,8 +85,6 @@ function autoFloor(layers, x, y, z) {
     }
     return resolver.find(x, y, z) ?? null;
 }
-const SPAN_KEY = "tarkov.radar.mapSpan"; // 짧은 변이 몇 m 인지(확대 배율). 휠로 바꾸면 기억
-const SPAN_DEFAULT = 300;
 const SPAN_MIN = 30;
 const SPAN_MAX = 4000;
 const DIM = 0.45;
@@ -138,7 +137,7 @@ export function prefetchMap(slug, lang, mode = "regular") {
     };
     void rustUi().map_document(ENGINE_API, slug, lang, mode).then(warm).catch(() => {});
 }
-/** 맵 전체(지도 그림 포함)가 보이는 보기 — '전체 보기' 버튼과, 내 위치를 모를 때(레이드 시작 전)의 기본 보기 */
+/** Fit the entire map, including the background when visible. */
 function fitViewOf(doc, showImg, box) {
     if (!doc?.bounds)
         return null;
@@ -194,17 +193,6 @@ export function loadJson(key, fallback) {
         return fallback;
     }
 }
-function loadSpan() {
-    try {
-        const n = Number(localStorage.getItem(SPAN_KEY));
-        if (Number.isFinite(n) && n > 0)
-            return Math.max(SPAN_MIN, Math.min(SPAN_MAX, n));
-    }
-    catch { }
-    return SPAN_DEFAULT;
-}
-// 11-29 통계 세션 넘김(사용자): 배율을 '맵 + 미니맵/큰 지도'마다 따로 기억 — 맵마다 크기가 다르고 미니맵은 작아서 한 값으로는
-// 레이드마다 휠로 다시 맞췄다. 키 = "m:<맵>"(미니맵)·"b:<맵>"(큰 지도). 저장된 값이 없으면 예전 공통 값(SPAN_KEY)
 const SPANS_KEY = "tarkov.radar.mapSpans";
 const spanKeyOf = (slug, mini) => (slug ? `${mini ? "m" : "b"}:${slug}` : "");
 function loadSpans() {
@@ -216,21 +204,16 @@ function loadSpans() {
         return {};
     }
 }
-/** 그 맵·화면(미니/큰)에 기억한 배율 — [배율, 맵별로 기억한 값인가] */
-function loadSpanFor(slug, mini) {
-    const n = Number(loadSpans()[spanKeyOf(slug, mini)]);
-    if (slug && Number.isFinite(n) && n > 0)
-        return [Math.max(SPAN_MIN, Math.min(SPAN_MAX, n)), true];
-    return [loadSpan(), false];
+function loadSpanFor(key) {
+    const span = Number(loadSpans()[key]);
+    return key && Number.isFinite(span) && span > 0 ? Math.max(SPAN_MIN, Math.min(SPAN_MAX, span)) : null;
 }
-function saveSpanFor(slug, mini, sp) {
+function saveSpanFor(key, span) {
+    if (!key)
+        return;
     try {
-        localStorage.setItem(SPAN_KEY, String(sp)); // 예전 공통 값도 갱신 — 처음 여는 맵의 시작 배율
-        const k = spanKeyOf(slug, mini);
-        if (!k)
-            return;
         const all = loadSpans();
-        all[k] = sp;
+        all[key] = span;
         localStorage.setItem(SPANS_KEY, JSON.stringify(all));
     }
     catch { }
@@ -606,9 +589,12 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
     // 기본 회전 = tarkov.dev 지도 그림 방향(coordinateRotation, /radar 의 map.rot) — 사용자가 ↻로 돌린 값이 있으면 그걸로
     const defRot = data.map?.rot ?? 0;
     const [rot, setRot] = viewState(() => loadMapRot(slug, defRot));
-    const [span, setSpan] = viewState(() => loadSpanFor(slug, !!mini)[0]);
-    const spanSlugRef = viewRef(slug); // 휠 처리(한 번만 등록)가 지금 맵·화면을 알게
-    spanSlugRef.current = slug;
+    const spanKey = spanKeyOf(slug, mini);
+    const spanKeyRef = viewRef(spanKey);
+    spanKeyRef.current = spanKey;
+    const [savedSpan, setSavedSpan] = viewState(() => loadSpanFor(spanKey));
+    const { playerSpan, overviewScale } = defaultMapZoom(doc?.slug === slug ? doc : null);
+    const span = savedSpan ?? playerSpan;
     const wrapRef = viewRef(null);
     const [box, setBox] = viewState({ w: 300, h: size });
     // 보기: null = 내 위치 중심(기억한 배율) · 값 = 끌거나 '전체'로 옮긴 중심과 축척(px/m)
@@ -638,11 +624,11 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
         setView(null);
         setSel(null);
         setFloorState((slug && floorMemo[slug]) || "auto");
-        const [sp, saved] = loadSpanFor(slug, !!mini);
-        setSpan(sp);
-        if (saved)
+        const saved = loadSpanFor(spanKey);
+        setSavedSpan(saved);
+        if (saved != null)
             stat("mzr"); // 하루 요약: 그 맵에 기억한 배율로 지도를 시작
-    }, [slug]);
+    }, [spanKey]);
     const me = data.shot;
     const myY = me?.y ?? 0;
     const plan = PLAN_ON ? plans.find((p) => p.id === planId && p.map === slug) ?? null : null;
@@ -737,12 +723,14 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
         read();
         return () => ro.disconnect();
     }, [size]);
-    // 기본 보기: 내 위치 중심, 짧은 변이 span m. 내 위치를 모르면(레이드 로딩 중·첫 스크린샷 전) 맵 전체
+    // Before the player position is known, start near the map centre.
     const baseView = viewMemo(() => {
-        if (!me)
-            return fitViewOf(doc, showImg, box);
+        if (!me) {
+            const overview = fitViewOf(doc, showImg, box);
+            return overview && { ...overview, s: overview.s * overviewScale };
+        }
         return { cx: me.x, cz: me.z, s: Math.min(box.w, box.h) / span };
-    }, [me?.x, me?.z, box.w, box.h, span, doc, showImg]);
+    }, [me?.x, me?.z, box.w, box.h, span, doc, showImg, overviewScale]);
     const v = view ?? baseView;
     viewEffect(() => {
         lastVRef.current = { slug, v };
@@ -808,8 +796,8 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
             const bounds = el.getBoundingClientRect();
             const zoom = navigation.current.map_zoom(viewportRef.current, event.clientX - bounds.left, event.clientY - bounds.top, event.deltaY < 0, SPAN_MIN, SPAN_MAX);
             setView(zoom.view);
-            setSpan(zoom.span);
-            saveSpanFor(spanSlugRef.current, Boolean(mini), zoom.span);
+            setSavedSpan(zoom.span);
+            saveSpanFor(spanKeyRef.current, zoom.span);
         };
         el.addEventListener("wheel", onWheel, { passive: false });
         return () => el.removeEventListener("wheel", onWheel);

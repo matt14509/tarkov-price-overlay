@@ -13,6 +13,7 @@ try {
     await import("./greyTextStyle.test.js");
     await import("./lootFind.test.js");
     await import("./lootIcons.test.js");
+    await import("./mapZoom.test.js");
     await import("./planDone.test.js");
     await import("./pmcSpawns.test.js");
     await import("./pmcThreat.test.js");

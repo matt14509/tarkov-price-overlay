@@ -109,6 +109,7 @@ pub struct RaidState {
 pub enum ScreenshotPhase {
     Idle,
     Deploying(i64),
+    RaidStart(i64),
     Raid,
 }
 
@@ -268,6 +269,9 @@ impl Timeline {
 
     fn screenshot_phase(&self, now: i64) -> ScreenshotPhase {
         if self.active(now) {
+            if let Some(start) = self.raid_started_at(None).filter(|start| (2..=12).contains(&(now - start))) {
+                return ScreenshotPhase::RaidStart(start);
+            }
             return ScreenshotPhase::Raid;
         }
         let Some(load) = self.loads.last() else {
@@ -374,6 +378,8 @@ mod tests {
         assert_eq!(timeline.screenshot_phase(load + 95), ScreenshotPhase::Idle);
         timeline.marks.extend(later.next());
         assert_eq!(timeline.screenshot_phase(load + 76), ScreenshotPhase::Raid);
+        assert_eq!(timeline.screenshot_phase(load + 78), ScreenshotPhase::RaidStart(load + 76));
+        assert_eq!(timeline.screenshot_phase(load + 89), ScreenshotPhase::Raid);
         timeline.marks.extend(later);
         assert_eq!(timeline.screenshot_phase(load + 120), ScreenshotPhase::Idle);
     }
