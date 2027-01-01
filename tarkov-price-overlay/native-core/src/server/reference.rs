@@ -280,7 +280,7 @@ pub async fn entry(State(app): State<App>, Query(query): Query<QueryParams>) -> 
     }
     let result = tokio::task::spawn_blocking(move || {
         let catalog = Catalog::load(&app.documents, &query.lang, &query.game_mode);
-        let progress = app.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).all_status(Mode::request(catalog.mode));
+        let progress = crate::quests::statuses(&app, Mode::request(catalog.mode));
         catalog.entry(&app.documents, &query.kind, &query.id, &progress)
     }).await.map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "reference_failed"))?;
     result.map(Json).ok_or_else(|| error(StatusCode::NOT_FOUND, "unknown_reference"))
@@ -290,7 +290,7 @@ pub async fn raid(State(app): State<App>, Query(query): Query<QueryParams>) -> H
     let result = tokio::task::spawn_blocking(move || {
         let catalog = Catalog::load(&app.documents, &query.lang, &query.game_mode);
         let mode = Mode::request(catalog.mode);
-        let progress = app.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).all_status(mode);
+        let progress = crate::quests::statuses(&app, mode);
         let manual = app.progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner).manual(mode);
         let active = progress.iter().filter(|(_, status)| *status == "started").map(|(id, _)| id.clone()).chain(manual.into_iter().filter(|id| !progress.contains_key(id))).collect();
         catalog.raid(&app, &query.map, &active)

@@ -298,6 +298,42 @@ async fn party_quests_share_active_map_tasks_and_recommend_shared_maps() {
     assert_eq!(result["maps"][0], json!({"id": "customs", "name": "Таможня", "shared": 1, "full": 1, "people": 2, "quests": ["Задание"]}));
 }
 
+#[test]
+fn later_quests_resolve_missing_turn_ins_only_for_strict_earlier_requirements() {
+    let directory = tempfile::tempdir().unwrap();
+    let parent = "6a880f5d9438980c42076efe";
+    let child = "6a88270efbd24b6243010e6d";
+    let entries = json!({
+        (parent): {"status": "started", "ts": 10},
+        (child): {"status": "completed", "ts": 20},
+        "successor": {"status": "started", "ts": 30},
+        "optional": {"status": "started", "ts": 1},
+        "restarted": {"status": "started", "ts": 40},
+        "required": {"status": "started", "ts": 5}
+    });
+    std::fs::write(directory.path().join("quest_state.json"), json!({
+        "status_by_mode": {"pvp": entries, "pve": {(parent): {"status": "started", "ts": 10}}}
+    }).to_string()).unwrap();
+    write_doc(directory.path(), "regular/tasks", json!({"tasks": {
+        "successor": {"taskRequirements": [
+            {"task": "optional", "status": ["complete", "active"]},
+            {"task": "restarted", "status": ["complete"]},
+            {"task": "required", "status": ["complete"]}
+        ]}
+    }}));
+    let tracker = dact_native::quest_tracker::Tracker::new(directory.path());
+    let documents = crate::documents::Documents::new(directory.path());
+    documents.mode("regular", "tasks");
+    let pvp = crate::quests::resolved(&tracker, dact_native::quest_tracker::Mode::Pvp, &documents);
+    assert_eq!(pvp[parent], "completed");
+    assert_eq!(pvp["required"], "completed");
+    assert_eq!(pvp["optional"], "started");
+    assert_eq!(pvp["restarted"], "started");
+    assert_eq!(crate::quests::resolved(&tracker, dact_native::quest_tracker::Mode::Pve, &documents)[parent], "started");
+    let saved = std::fs::read(directory.path().join("quest_state.json")).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&saved).unwrap()["status_by_mode"]["pvp"][parent]["status"], "started");
+}
+
 #[tokio::test]
 async fn clip_their_wings_uses_the_game_id_and_shows_only_local_objectives() {
     let directory = tempfile::tempdir().unwrap();

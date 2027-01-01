@@ -48,7 +48,7 @@ pub async fn status(State(state): State<App>) -> Response {
     match tokio::task::spawn_blocking(move || {
         let (mut status, progress) = {
             let mut tracker = state.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            (tracker.status(), progress_by_mode(&tracker))
+            (tracker.status(), progress_by_mode(&tracker, &state.documents))
         };
         let factions = if progress.values().any(|statuses| !statuses.is_empty()) { quest_factions() } else { Factions::new() };
         status["faction_by_mode"] = factions_by_mode(&progress, &factions);
@@ -73,7 +73,7 @@ pub async fn reset(State(state): State<App>, request: Option<Json<ResetRequest>>
 }
 
 pub fn enrich(response: &mut Value, mode: Mode, app: &App) {
-    let mut progress = progress_by_mode(&app.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    let mut progress = progress_by_mode(&app.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &app.documents);
     let inferred = progress.values().any(|statuses| !statuses.is_empty());
     {
         let settings = app.progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -115,8 +115,26 @@ pub fn quest_factions() -> Factions {
     factions
 }
 
-fn progress_by_mode(tracker: &Tracker) -> BTreeMap<Mode, BTreeMap<String, String>> {
-    MODES.into_iter().map(|mode| (mode, if tracker.enabled() { tracker.all_status(mode) } else { BTreeMap::new() })).collect()
+pub fn statuses(app: &App, mode: Mode) -> BTreeMap<String, String> {
+    let tracker = app.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    resolved(&tracker, mode, &app.documents)
+}
+
+pub fn resolved(tracker: &Tracker, mode: Mode, documents: &crate::documents::Documents) -> BTreeMap<String, String> {
+    let game_mode = crate::documents::mode(mode.key());
+    let catalog = documents.cached(&format!("{game_mode}/tasks"));
+    let base = (mode == Mode::Season).then(|| documents.cached("regular/tasks")).flatten();
+    tracker.resolved_status(mode, |id| {
+        catalog.as_ref().and_then(|doc| doc["tasks"].get(id))
+            .or_else(|| base.as_ref().and_then(|doc| doc["tasks"].get(id)))
+            .or_else(|| crate::documents::MISSING_TASKS["tasks"].get(id))
+            .or_else(|| crate::documents::QUEST_FALLBACKS["tasks"].get(id))
+            .filter(|task| crate::maps::task_available(task, game_mode))
+    })
+}
+
+fn progress_by_mode(tracker: &Tracker, documents: &crate::documents::Documents) -> BTreeMap<Mode, BTreeMap<String, String>> {
+    MODES.into_iter().map(|mode| (mode, if tracker.enabled() { resolved(tracker, mode, documents) } else { BTreeMap::new() })).collect()
 }
 
 fn factions_by_mode(progress: &BTreeMap<Mode, BTreeMap<String, String>>, factions: &Factions) -> Value {

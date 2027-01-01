@@ -52,6 +52,14 @@ impl Documents {
         Some(chrono::DateTime::<chrono::Utc>::from(stamp).format("%Y-%m-%d").to_string())
     }
 
+    // Progress is also read on the item lookup path. Never trigger a network
+    // fetch or wait for a catalog refresh while reading the quest tracker.
+    pub fn cached(&self, path: &str) -> Option<Arc<Value>> {
+        let entry = self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(path)?.clone();
+        let cached = entry.try_lock().ok()?;
+        cached.value.clone()
+    }
+
     pub fn get(&self, path: &str) -> Arc<Value> {
         if !path.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'/')) {
             return Arc::new(Value::Null);

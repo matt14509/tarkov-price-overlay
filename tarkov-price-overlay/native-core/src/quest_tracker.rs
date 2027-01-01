@@ -285,6 +285,30 @@ impl Tracker {
         self.saved.status_by_mode.get(&mode).into_iter().flatten().map(|(id, entry)| (id.clone(), entry.status.clone())).collect()
     }
 
+    /// A later quest can prove a missing turn-in. Keep the original log entries
+    /// intact so that a restart, reset or corrected catalog takes precedence.
+    pub fn resolved_status<'a>(&self, mode: Mode, task: impl Fn(&str) -> Option<&'a Value>) -> BTreeMap<String, String> {
+        let mut result = self.all_status(mode);
+        let Some(entries) = self.saved.status_by_mode.get(&mode) else { return result };
+        for (id, event) in entries {
+            if event.ts <= 0 || !matches!(event.status.as_str(), "started" | "completed") {
+                continue;
+            }
+            let Some(quest) = task(id) else { continue };
+            for requirement in quest["taskRequirements"].as_array().into_iter().flatten() {
+                // Some branches also allow an active or failed prerequisite.
+                if requirement["status"].as_array().is_none_or(|states| states.len() != 1 || states[0] != "complete") {
+                    continue;
+                }
+                let Some(parent) = requirement["task"].as_str().filter(|parent| *parent != id.as_str()) else { continue };
+                if entries.get(parent).is_some_and(|prior| prior.status == "started" && prior.ts < event.ts) {
+                    result.insert(parent.to_owned(), "completed".to_owned());
+                }
+            }
+        }
+        result
+    }
+
     pub fn import_started(&mut self, mode: Mode, ids: impl IntoIterator<Item = String>) -> io::Result<usize> {
         let Some(current) = self.saved.status_by_mode.get(&mode) else {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid quest mode"));

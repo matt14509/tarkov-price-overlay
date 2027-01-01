@@ -140,7 +140,7 @@ pub async fn get(State(app): State<App>, headers: HeaderMap, Query(query): Query
         };
         let (mut statuses, enabled, install) = {
             let mut tracker = app.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            (tracker.all_status(mode), tracker.enabled(), tracker.effective_install())
+            (crate::quests::resolved(&tracker, mode, &app.documents), tracker.enabled(), tracker.effective_install())
         };
         let manual_live: Vec<_> = manual.into_iter().filter(|id| !statuses.contains_key(id)).collect();
         for id in &manual_live {

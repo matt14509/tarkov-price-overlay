@@ -422,7 +422,8 @@ fn state(app: &App, query: RadarQuery) -> Value {
     result["map_source"] = json!(source);
     let (origin, heading) = shot.as_ref().map(|shot| ([shot.pose.x, shot.pose.y, shot.pose.z], shot.pose.heading())).unwrap_or(([0.0; 3], None));
     let active_mode = Mode::request(game_mode);
-    let statuses = app.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).all_status(active_mode);
+    let tasks_doc = app.documents.mode(game_mode, "tasks");
+    let statuses = crate::quests::statuses(app, active_mode);
     let manual = app.progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner).manual(active_mode);
     let resolved: BTreeSet<_> = manual.iter().filter(|id| statuses.get(*id).is_some_and(|status| matches!(status.as_str(), "completed" | "failed"))).cloned().collect();
     let live: BTreeSet<_> = manual.difference(&resolved).cloned().collect();
@@ -434,7 +435,6 @@ fn state(app: &App, query: RadarQuery) -> Value {
         result["manual_started"] = json!(live);
     }
     result["active_quests"] = json!(active.len());
-    let tasks_doc = app.documents.mode(game_mode, "tasks");
     let tasks = maps::tasks(&tasks_doc, game_mode);
     if tasks_doc["tasks"].is_object() {
         result["quest_keys"] = json!(maps::quest_key_ids(&tasks, &active));
@@ -451,7 +451,7 @@ fn state(app: &App, query: RadarQuery) -> Value {
         targets.extend(positioned);
     } else {
         let tracker = app.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let other: BTreeMap<_, _> = [Mode::Pvp, Mode::Pve, Mode::Season].into_iter().filter(|mode| *mode != active_mode).map(|mode| (mode.key(), tracker.all_status(mode).values().filter(|status| *status == "started").count())).filter(|(_, count)| *count != 0).collect();
+        let other: BTreeMap<_, _> = [Mode::Pvp, Mode::Pve, Mode::Season].into_iter().filter(|mode| *mode != active_mode).map(|mode| (mode.key(), crate::quests::resolved(&tracker, mode, &app.documents).values().filter(|status| *status == "started").count())).filter(|(_, count)| *count != 0).collect();
         result["active_quests_other"] = json!(other);
     }
     if let Some(chapter) = query.story.as_deref().filter(|chapter| !chapter.is_empty()) {
@@ -594,7 +594,8 @@ pub async fn key_spawns(State(app): State<App>, Query(query): Query<KeysQuery>) 
 
 fn active_party_quests(app: &App, game_mode: &str) -> BTreeSet<String> {
     let active_mode = Mode::request(game_mode);
-    let status = app.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).all_status(active_mode);
+    let _catalog = app.documents.mode(game_mode, "tasks");
+    let status = crate::quests::statuses(app, active_mode);
     let manual = app.progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner).manual(active_mode);
     status.iter().filter(|(_, status)| *status == "started").map(|(id, _)| id.clone())
         .chain(manual.into_iter().filter(|id| !status.get(id).is_some_and(|status| matches!(status.as_str(), "completed" | "failed"))))
@@ -699,10 +700,10 @@ pub async fn candidates(State(app): State<App>, Query(query): Query<CandidatesQu
     blocking(move || {
         let mode = mode(&query.game_mode);
         let lang = language(&query.lang);
-        let status = app.quests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).all_status(Mode::request(mode));
         let manual = app.progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner).manual(Mode::request(mode));
         let data = MapData::load(&app.documents, lang);
         let tasks = maps::tasks(&app.documents.mode(mode, "tasks"), mode);
+        let status = crate::quests::statuses(&app, Mode::request(mode));
         let active: BTreeSet<String> = tasks.keys().filter(|id| !status.get(*id).is_some_and(|value| matches!(value.as_str(), "completed" | "failed"))).cloned().collect();
         if query.map.is_empty() {
             let locale = app.documents.task_locale(mode, lang);
