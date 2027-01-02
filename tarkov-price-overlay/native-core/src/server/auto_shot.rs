@@ -13,6 +13,7 @@ use crate::{error, App, HttpResult};
 
 const PAUSE: u16 = 0x13;
 const PRINT: u16 = 0x2c;
+const EXIT_LIST_DELAY: f64 = 2.2;
 const MODIFIERS: [u16; 5] = [0x10, 0x11, 0x12, 0x5b, 0x5c];
 
 fn key(name: &str) -> Option<u16> {
@@ -210,7 +211,7 @@ impl Controller {
                 if key_state(vk) & 0x8000 == 0 && !MODIFIERS.iter().any(|&key| key_state(key) & 0x8000 != 0) {
                     self.exits.opened = self.exits.start;
                     if send(vk) {
-                        self.exits.pending = Some(if double { (now + 0.10, Some(vk)) } else { (now + 1.0, None) });
+                        self.exits.pending = Some(if double { (now + 0.10, Some(vk)) } else { (now + EXIT_LIST_DELAY, None) });
                     } else {
                         self.error = Some("uipi");
                     }
@@ -223,7 +224,7 @@ impl Controller {
                 if now - due > 1.0 { return; }
                 if let Some(vk) = second {
                     if now - due < 0.15 && send(vk) {
-                        self.exits.pending = Some((now + 1.0, None));
+                        self.exits.pending = Some((now + EXIT_LIST_DELAY, None));
                     }
                     return;
                 }
@@ -405,9 +406,9 @@ mod tests {
             controller.exits.binding = exit_binding(&json!({"keyBindings": [{"keyName": "WatchTimerAndExits", "pressType": press, "variants": [{"keyCode": ["O"]}]}]}));
             let mut sent = Vec::new();
             let start = if press == "Press" { 100 } else { 200 };
-            for t in [0.0, 0.12, 0.7, 1.15, 1.7, 5.0] {
+            for t in [0.0, 0.12, 0.7, 1.15, 1.7, 2.15, 2.35, 5.0] {
                 controller.step(start as f64 + t, |_| 0, || true, || ScreenshotPhase::RaidStart(start), |key| { sent.push(key); true });
-                if t < 1.0 { assert!(!sent.contains(&PRINT)); }
+                if t < EXIT_LIST_DELAY { assert!(!sent.contains(&PRINT)); }
             }
             assert_eq!(sent, expected);
             assert!(controller.exit_shot(chrono::Utc::now().timestamp() as f64));

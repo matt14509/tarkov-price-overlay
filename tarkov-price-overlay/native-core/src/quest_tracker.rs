@@ -391,7 +391,11 @@ impl Tracker {
         }
         for mode in MODES.into_iter().filter(|candidate| mode.is_none_or(|mode| mode == *candidate)) {
             self.saved.status_by_mode.get_mut(&mode).unwrap().clear();
-            self.saved.ignore_before.insert(mode, if from_now { Utc::now().timestamp() } else { 0 });
+            // Replaying logs must not bring back tasks from the previous character or season.
+            let cutoff = if from_now { Utc::now().timestamp() } else {
+                self.saved.reset_by_mode[&mode].max(self.saved.prestige_by_mode[&mode])
+            };
+            self.saved.ignore_before.insert(mode, cutoff);
             self.restart_hits.get_mut(&mode).unwrap().clear();
         }
         self.offsets.clear();
@@ -773,6 +777,24 @@ mod tests {
         tracker.restart_hits.insert(mode, entries.iter().map(|(id, (ts, _))| (id.to_string(), (ts + 90 * 86400, 0))).collect());
         tracker.apply_restart().unwrap();
         assert_eq!(tracker.saved.ignore_before[&mode], base + 90 * 86400 - RESTART_SLACK);
+    }
+
+    #[test]
+    fn replay_respects_character_reset_and_reads_current_log_entries() {
+        let directory = tempfile::tempdir().unwrap();
+        let now = Utc::now().timestamp();
+        let name = Local.timestamp_opt(now - 60, 0).unwrap().format("log_%Y.%m.%d_%H-%M-%S_1.3.5.1.49322").to_string();
+        let folder = directory.path().join("Logs").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("application_000.log"), format!("{}|Info|application|Session mode: Regular\n", stamp(now - 60))).unwrap();
+        fs::write(folder.join("push-notifications_000.log"), format!("{}\n{}\n", event("old_quest", 12, now - 30), event("new_quest", 12, now))).unwrap();
+        let mut tracker = Tracker::new(&directory.path().join("state"));
+        tracker.set_path(directory.path().to_str().unwrap()).unwrap();
+        assert_eq!(tracker.quest_status(Mode::Pvp, "old_quest"), Some("completed"));
+        tracker.saved.reset_by_mode.insert(Mode::Pvp, now);
+        tracker.reset(Some(Mode::Pvp), false).unwrap();
+        assert_eq!(tracker.quest_status(Mode::Pvp, "old_quest"), None);
+        assert_eq!(tracker.quest_status(Mode::Pvp, "new_quest"), Some("completed"));
     }
 
     #[test]

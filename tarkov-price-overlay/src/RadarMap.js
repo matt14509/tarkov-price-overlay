@@ -89,7 +89,7 @@ const SPAN_MIN = 30;
 const SPAN_MAX = 4000;
 const DIM = 0.45;
 export const SCAV_COLOR = extractFactionTheme("scav").badge;
-export const DEFAULT_LAYERS = { pmc: true, transits: true, quests: true, documents: false, qarrows: true, hazards: true, spawns: false, pmcSpawns: true, pmcThreat: true, cult: false, locks: false, entrances: true, untar: true, trail: true, names: true, btr: false, switches: false };
+export const DEFAULT_LAYERS = { pmc: true, transits: true, quests: true, documents: false, qarrows: true, hazards: true, spawns: false, pmcSpawns: true, pmcThreat: true, cult: false, locks: false, entrances: true, untar: true, untarSpawns: true, trail: true, names: true, btr: false, switches: false };
 // 11-18 루팅 계획은 1.3.3 에서 뺀다(사용자 결정) — 버튼·지도 위 경로·스폰 자동 표시·'계획에 추가'·레이드 준비의 계획 칸을 숨긴다.
 // 코드와 이 PC 에 저장된 계획은 그대로 — 다음 업데이트에서 true 로 바꾸면 돌아온다.
 const PLAN_ON = false;
@@ -221,12 +221,13 @@ function saveSpanFor(key, span) {
 /** 맵 문서(좌표·그림 메타) 받기 — 맵·언어별 캐시 */
 // mode: 보스·광신도는 PVE 자료가 따로 있다(12-05 시내 콜론타이) — pve 면 그 자료로 받은 문서를 따로 캐시
 function useMapDoc(slug, lang, mode = "regular") {
-    const gameMode = mode === "pve" ? "pve" : "regular";
+    const gameMode = mode;
     const [doc, setDoc] = viewState(slug ? rustUi().cached_map_document(slug, lang, gameMode) : null);
     const [err, setErr] = viewState(false);
     viewEffect(() => {
         if (!slug) return;
         let dead = false;
+        setDoc(rustUi().cached_map_document(slug, lang, gameMode));
         setErr(false);
         rustUi().map_document(ENGINE_API, slug, lang, gameMode).then((document) => {
             if (!dead) setDoc(document);
@@ -1238,13 +1239,14 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
         chip(layers.qarrows, "qarrow", t.radarLayerQuestArrows, () => onToggleLayer("qarrows"), showQuestContent),
         chip(layers.locks, "lock", t.radarLayerLocks, () => onToggleLayer("locks")),
         chip(layers.entrances, "entrances", t.radarLayerEntrances, () => onToggleLayer("entrances"), !!doc?.entrances?.length),
-        chip(layers.untar, "untar", t.radarLayerUntar, () => onToggleLayer("untar"), !!doc?.untar?.length),
+        chip(layers.untar, "untar", t.radarLayerUntar, () => onToggleLayer("untar"), !!doc?.untar?.some(mark => mark.kind !== "spawn")),
         chip(myKeysOnly, "mykeys", t.radarMyKeysOnly.replace("{n}", String(myKeys.length)), () => setMyKeysOnly((on) => !on), layers.locks && myKeys.length > 0),
         chip(layers.trail, "trail", t.radarLayerTrail, () => onToggleLayer("trail"), trail.length > 1),
         chip(layers.names, "names", t.radarLayerNames, () => onToggleLayer("names"), (doc?.zones?.length ?? 0) > 0 || (!!slug && (myLabels[slug]?.length ?? 0) > 0)),
         chip(showImg, "img", t.radarLayerImg, toggleImg, !!doc?.img),
     ].filter((entry) => entry.visible);
     const spawnChips = [
+        chip(layers.untarSpawns, "untarSpawns", t.radarLayerUntarSpawns, () => onToggleLayer("untarSpawns"), !!doc?.untar?.some(mark => mark.kind === "spawn")),
         chip(layers.documents, "documents", t.radarDocumentSpawnsBtn, () => {
             if (layers.documents && sel?.document)
                 setSel(null);
@@ -1404,15 +1406,18 @@ export function RadarMap({ data, lang, t, showScav, onToggleScav, layers, onTogg
                             bounds: doc.img.bounds, transform: doc.img.transform, rotation: doc.img.rot, opacity: mapAlpha,
                         } : null,
                         entrances: layers.entrances && !floorNow ? doc.entrances ?? [] : [],
-                        untar: layers.untar ? (doc.untar ?? []).flatMap((mark) => {
+                        untar: (doc.untar ?? []).flatMap((mark) => {
+                            if (!(mark.kind === "spawn" ? layers.untarSpawns : layers.untar)) return [];
                             const point = mark.pts?.[0];
                             if (!point) return [];
                             const y = mark.y?.length === 2 ? (mark.y[0] + mark.y[1]) / 2 : myY;
                             const p = [point[0], y, point[1]];
                             if (floorLayers.length && autoFloor(floorLayers, ...p) !== viewFloor) return [];
-                            const name = mark.name?.[lang] ?? mark.name?.en ?? ({ post: t.radarUntarPost, cache: t.radarUntarCache, sealed: t.radarUntarSealed })[mark.kind] ?? t.radarLayerUntar;
+                            const name = mark.kind === "spawn"
+                                ? ({ untarPatrolman: t.radarUntarPatrol, untarSecurity: t.radarUntarSecurity, untarSniper: t.radarUntarSniper, untarQRF: t.radarUntarQrf })[mark.role] ?? t.radarLayerUntarSpawns
+                                : mark.name?.[lang] ?? mark.name?.en ?? ({ post: t.radarUntarPost, cache: t.radarUntarCache, sealed: t.radarUntarSealed })[mark.kind] ?? t.radarLayerUntar;
                             return [{ target: { p, name }, kind: mark.kind, outline: mark.pts }];
-                        }) : [],
+                        }),
                         hazards: layers.hazards ? doc.hazards.flatMap((hazard, index) => {
                             const p = hazardPt(hazard);
                             return p ? [{ pin: pin({ name: hazard.name, p }, `hz${index}`), kind: hazard.type, outline: hazard.outline, holes: hazard.holes, unmarked: Boolean(hazard.nomark) }] : [];

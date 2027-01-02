@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use flate2::read::GzDecoder;
@@ -11,7 +11,6 @@ use flate2::Compression;
 use serde_json::Value;
 
 const TTL: Duration = Duration::from_secs(6 * 3600);
-const DISK_TTL: Duration = Duration::from_secs(7 * 86400);
 const MAX_SIZE: u64 = 128 * 1024 * 1024;
 const MAX_DOCUMENTS: usize = 32;
 static QUEST_KO: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/quest_ko.json")).expect("quest locale"));
@@ -33,14 +32,22 @@ struct Entry {
 
 type Cache = HashMap<String, Arc<Mutex<Entry>>>;
 
+struct SeasonalDocument {
+    base: Weak<Value>,
+    season: Weak<Value>,
+    merged: Arc<Value>,
+}
+
 pub struct Documents {
     directory: PathBuf,
+    bundled: PathBuf,
     entries: Mutex<Cache>,
+    seasonal: Mutex<HashMap<String, SeasonalDocument>>,
 }
 
 impl Documents {
-    pub fn new(state_directory: &Path) -> Self {
-        Self { directory: state_directory.join("mapdata"), entries: Mutex::default() }
+    pub fn new(state_directory: &Path, assets: &Path) -> Self {
+        Self { directory: state_directory.join("mapdata"), bundled: assets.join("mapdata"), entries: Mutex::default(), seasonal: Mutex::default() }
     }
 
     pub fn disk_path(&self, path: &str) -> PathBuf {
@@ -80,33 +87,33 @@ impl Documents {
             return cached.value.clone().unwrap_or_else(|| Arc::new(Value::Null));
         }
         let disk = self.disk_path(path);
-        let age = disk.metadata().ok().and_then(|metadata| metadata.modified().ok()).and_then(|modified| modified.elapsed().ok());
+        let mut age = disk.metadata().ok().and_then(|metadata| metadata.modified().ok()).and_then(|modified| modified.elapsed().ok());
         if cached.value.is_none() {
-            if let Ok(value) = read_disk(&disk) {
-                if !value.is_null() {
-                    cached.value = Some(Arc::new(with_quest_locale_fallbacks(path, value)));
-                }
+            let value = read_disk(&disk).ok().filter(|value| !value.is_null()).or_else(|| {
+                age = None;
+                read_disk(&self.bundled.join(disk.file_name()?)).ok().filter(|value| !value.is_null())
+            });
+            if let Some(value) = value {
+                cached.value = Some(Arc::new(with_quest_locale_fallbacks(path, value)));
             }
         }
         if let Some(value) = cached.value.clone() {
-            if age.is_some_and(|age| age < DISK_TTL) || cached.refreshing {
-                if age.is_none_or(|age| age >= TTL) && !cached.refreshing {
-                    cached.refreshing = true;
-                    let entry = Arc::clone(&entry);
-                    let path = path.to_owned();
-                    std::thread::spawn(move || {
-                        let fetched = fetch(&path, &disk);
-                        let mut cached = entry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                        if let Ok(value) = fetched {
-                            cached.value = Some(Arc::new(with_quest_locale_fallbacks(&path, value)));
-                        }
-                        cached.loaded = Some(Instant::now());
-                        cached.refreshing = false;
-                    });
-                }
-                cached.loaded = Some(Instant::now());
-                return value;
+            if age.is_none_or(|age| age >= TTL) && !cached.refreshing {
+                cached.refreshing = true;
+                let entry = Arc::clone(&entry);
+                let path = path.to_owned();
+                std::thread::spawn(move || {
+                    let fetched = fetch(&path, &disk);
+                    let mut cached = entry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if let Ok(value) = fetched {
+                        cached.value = Some(Arc::new(with_quest_locale_fallbacks(&path, value)));
+                    }
+                    cached.loaded = Some(Instant::now());
+                    cached.refreshing = false;
+                });
             }
+            cached.loaded = Some(Instant::now());
+            return value;
         }
         if let Ok(value) = fetch(path, &disk) {
             cached.value = Some(Arc::new(with_quest_locale_fallbacks(path, value)));
@@ -123,18 +130,30 @@ impl Documents {
         }
         let base = self.get(&format!("regular/{suffix}"));
         let season = self.get(&format!("pvp-season/{suffix}"));
-        let Some(season) = season.as_object().filter(|value| !value.is_empty()) else {
+        let Some(overrides) = season.as_object().filter(|value| !value.is_empty()) else {
             return base;
         };
+        // Refresh replaces the source Arcs, including when data changes in the background.
+        let base_ref = Arc::downgrade(&base);
+        let season_ref = Arc::downgrade(&season);
+        let mut cache = self.seasonal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(doc) = cache.get(suffix) {
+            if doc.base.ptr_eq(&base_ref) && doc.season.ptr_eq(&season_ref) {
+                return doc.merged.clone();
+            }
+        }
+        cache.retain(|_, doc| doc.base.strong_count() > 0 && doc.season.strong_count() > 0);
         let mut merged = base.as_object().cloned().unwrap_or_default();
-        for (key, value) in season {
+        for (key, value) in overrides {
             if let (Some(base), Some(season)) = (merged.get_mut(key).and_then(Value::as_object_mut), value.as_object()) {
                 base.extend(season.clone());
             } else {
                 merged.insert(key.clone(), value.clone());
             }
         }
-        Arc::new(Value::Object(merged))
+        let merged = Arc::new(Value::Object(merged));
+        cache.insert(suffix.to_owned(), SeasonalDocument { base: base_ref, season: season_ref, merged: merged.clone() });
+        merged
     }
 
     pub fn task_locale(&self, mode: &str, lang: &str) -> Arc<Value> {

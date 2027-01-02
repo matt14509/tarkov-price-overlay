@@ -171,7 +171,7 @@ fn app_state(catalog_dir: PathBuf, assets: PathBuf, state_directory: PathBuf, tr
     let progress = progress::Settings::load(&state_directory);
     let story = story::Story::load(&state_directory);
     let auto_shot = auto_shot::Controller::load(&state_directory);
-    let documents = documents::Documents::new(&state_directory);
+    let documents = documents::Documents::new(&state_directory, &assets);
     let map_share = map_share::Share::load(&state_directory);
     let repeatable = Arc::new(Mutex::new(repeatable::Store::load(&state_directory)));
     App { catalogs: Arc::new(Catalogs::new(catalog_dir)), lookup: Arc::new(Lookup::new(&state_directory)), assets: Arc::new(assets), ammo: Arc::default(), resets: Arc::default(), quests: tracker, radar_settings: Arc::new(Mutex::new(radar_settings)), state_directory: Arc::new(state_directory), backup: Arc::default(), identity: Arc::default(), site_counts: Arc::default(), progress: Arc::new(Mutex::new(progress)), repeatable, story: Arc::new(Mutex::new(story)), auto_shot: Arc::new(Mutex::new(auto_shot)), raid_logs: Arc::default(), documents: Arc::new(documents), map_features: Arc::default(), radar: Arc::default(), map_share: Arc::new(Mutex::new(map_share)) }

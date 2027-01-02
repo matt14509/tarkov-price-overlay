@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use axum::extract::{Query, State};
@@ -26,6 +27,13 @@ pub struct Radar {
     exfil_busy: bool,
     exits: Option<(String, Option<i64>, BTreeSet<String>)>,
     game_alive: GameAlive,
+    tasks: Option<RadarTasks>,
+}
+
+struct RadarTasks {
+    mode: String,
+    source: Weak<Value>,
+    data: Arc<serde_json::Map<String, Value>>,
 }
 
 #[derive(Default)]
@@ -102,6 +110,7 @@ fn game_running() -> Option<bool> {
 
 #[derive(Clone)]
 struct Exfil {
+    mode: &'static str,
     path: PathBuf,
     slug: String,
     raid: Option<i64>,
@@ -141,11 +150,23 @@ impl Radar {
     }
 }
 
+#[test]
+fn customs_exit_numbers_survive_ocr_without_matching_other_bunkers() {
+    let candidates = ["ZB-1011", "ZB-1013", "Smugglers' Bunker (ZB-1012)"].map(|s| (s.to_owned(), s.to_owned()));
+    for line in ["ВЫХОДО2 3Б-1013", "ВЫХОД02 ЗБ 1013", "36-1013", "ZB1013"] {
+        assert_eq!(match_exits(&[line.into()], &candidates), BTreeSet::from(["ZB-1013".into()]));
+    }
+    let lines = ["ВЫХОД02 3Б-1013", "ВЫХОДОЗ 36-1011", "ПЕРЕХОД01 ZB-1012", "ZB-1019"].map(String::from);
+    assert_eq!(match_exits(&lines, &candidates), BTreeSet::from(["ZB-1011".into(), "ZB-1013".into()]));
+}
+
 fn normalized(value: &str) -> String {
     value.to_lowercase().replace('ё', "е").chars().map(|ch| if ch.is_alphanumeric() { ch } else { ' ' }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn match_exits(lines: &[String], candidates: &[(String, String)]) -> BTreeSet<String> {
+    static ZB: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(||
+        regex::Regex::new(r"\b[zз3] *[bбв6] *([0-9oоil]{3,4})\b").unwrap());
     let mut normalized_names = Vec::new();
     let mut bare: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (name, english) in candidates {
@@ -161,7 +182,16 @@ fn match_exits(lines: &[String], candidates: &[(String, String)]) -> BTreeSet<St
     let mut found = BTreeSet::new();
     for line in lines {
         let line = normalized(line);
-        if line.starts_with("transit ") || line.starts_with("переход ") {
+        if line.starts_with("transit") || line.starts_with("переход") {
+            continue;
+        }
+        // Match the bunker number exactly before fuzzy matching drops numeric words.
+        if let Some(code) = ZB.captures(&line) {
+            let number = code[1].replace(['о', 'o'], "0").replace(['i', 'l'], "1");
+            let key = format!("zb{number}");
+            if let Some((_, name)) = candidates.iter().find(|(_, en)| maps::norm(en).ends_with(&key)) {
+                found.insert(name.clone());
+            }
             continue;
         }
         let matches = normalized_names.iter().filter(|(name, _)| name.len() >= 4 && format!(" {line} ").contains(&format!(" {name} "))).max_by_key(|(name, _)| name.len());
@@ -207,10 +237,10 @@ fn exfil_read(app: &App, request: &Exfil) -> Result<BTreeSet<String>, String> {
         }
     }
     let lines: Vec<_> = lines.into_iter().map(|(_, mut line)| { line.sort_by_key(|row| row.0); line.into_iter().map(|(_, text)| text).collect::<Vec<_>>().join(" ") }).collect();
-    let data = MapData::load(&app.documents, &request.lang);
-    let candidates: Vec<_> = map_by_slug(data.maps(), &request.slug).into_iter().flat_map(|(_, map)| rows(&map["extracts"])).flat_map(|row| {
-        let english = loc(&data.english, &Value::Null, &row["name"]).unwrap_or_default();
-        let local = loc(&data.local, &data.english, &row["name"]).unwrap_or(english);
+    let data = MapData::for_mode(&app.documents, &request.lang, request.mode);
+    let candidates: Vec<_> = maps::exits(&data, &request.slug, request.mode, [0.0; 3], None).iter().filter(|row| row["kind"] == "extract").flat_map(|row| {
+        let english = row["en"].as_str().unwrap_or_default();
+        let local = row["name"].as_str().unwrap_or(english);
         [(english.to_owned(), english.to_owned()), (local.to_owned(), english.to_owned())]
     }).collect();
     Ok(match_exits(&lines, &candidates))
@@ -263,6 +293,7 @@ pub struct RadarQuery {
     game_mode: String,
     map: Option<String>,
     full: bool,
+    light: bool,
     story: Option<String>,
     glang: Option<String>,
     oat: Option<f64>,
@@ -376,10 +407,12 @@ fn state(app: &App, query: RadarQuery) -> Value {
     if let Some(side) = timeline.side_at(shot.as_ref().map_or(now, |shot| shot.ts as i64), raid) {
         result["raid_side"] = json!(side);
     }
+    let log_mode = folders.last().and_then(|folder| app.radar.lock().unwrap_or_else(std::sync::PoisonError::into_inner).live_mode(folder));
+    let game_mode = log_mode.map(|mode| match mode { Mode::Pve => "pve", Mode::Season => "pvp-season", _ => "regular" }).unwrap_or_else(|| mode(&query.game_mode));
     if let Some((folder, shot, slug)) = folder.as_ref().zip(shot.as_ref()).zip(slug).map(|((folder, shot), slug)| (folder, shot, slug)) {
         let hinted = query.oat.is_some_and(|oat| (-1.0..=15.0).contains(&(shot.ts - oat)))
             || app.auto_shot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).exit_shot(shot.ts);
-        queue_exfil(app, Exfil { path: folder.join(&shot.name), slug: slug.to_owned(), raid, lang: language(query.glang.as_deref().unwrap_or(lang)).to_owned(), hinted });
+        queue_exfil(app, Exfil { mode: game_mode, path: folder.join(&shot.name), slug: slug.to_owned(), raid, lang: language(query.glang.as_deref().unwrap_or(lang)).to_owned(), hinted });
         if let Some(exits) = app.radar.lock().unwrap_or_else(std::sync::PoisonError::into_inner).my_exits(slug, raid) {
             result["my_exits"] = json!(exits);
             if result["raid_side"].is_null() {
@@ -399,12 +432,14 @@ fn state(app: &App, query: RadarQuery) -> Value {
             }
         }
     }
-    let log_mode = folders.last().and_then(|folder| app.radar.lock().unwrap_or_else(std::sync::PoisonError::into_inner).live_mode(folder));
-    let game_mode = log_mode.map(|mode| match mode { Mode::Pve => "pve", Mode::Season => "pvp-season", _ => "regular" }).unwrap_or_else(|| mode(&query.game_mode));
     result["setting_mode"] = json!(mode(&query.game_mode));
     result["quest_mode"] = json!(game_mode);
     result["quest_mode_source"] = json!(if log_mode.is_some() { "log" } else { "setting" });
-    if !(query.full || query.map.is_some() || shot.as_ref().is_some_and(|shot| now as f64 - shot.ts < 900.0)) {
+    if !query.full && (query.light || (query.map.is_none() && !shot.as_ref().is_some_and(|shot| now as f64 - shot.ts < 900.0))) {
+        if let Some(slug) = slug {
+            result["map"] = json!({"id": slug});
+            result["map_source"] = json!(source);
+        }
         result["light"] = json!(true);
         return result;
     }
@@ -435,7 +470,16 @@ fn state(app: &App, query: RadarQuery) -> Value {
         result["manual_started"] = json!(live);
     }
     result["active_quests"] = json!(active.len());
-    let tasks = maps::tasks(&tasks_doc, game_mode);
+    let source = Arc::downgrade(&tasks_doc);
+    let cached = app.radar.lock().unwrap_or_else(std::sync::PoisonError::into_inner).tasks.as_ref()
+        .filter(|tasks| tasks.mode == game_mode && tasks.source.ptr_eq(&source)).map(|tasks| tasks.data.clone());
+    let tasks = cached.unwrap_or_else(|| {
+        let data = Arc::new(maps::tasks(&tasks_doc, game_mode));
+        app.radar.lock().unwrap_or_else(std::sync::PoisonError::into_inner).tasks = Some(RadarTasks {
+            mode: game_mode.to_owned(), source, data: data.clone(),
+        });
+        data
+    });
     if tasks_doc["tasks"].is_object() {
         result["quest_keys"] = json!(maps::quest_key_ids(&tasks, &active));
     }

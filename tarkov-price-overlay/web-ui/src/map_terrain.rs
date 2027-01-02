@@ -328,6 +328,9 @@ pub fn MapTerrain(props: &Props<Terrain>) -> Html {
                         <title>{ &marker.target.name }</title>
                         if marker.outline.len() >= 3 {
                             <polygon points={projection.polygon(&marker.outline)} />
+                        } else if marker.kind == "spawn" {
+                            { center.hit_area(7.0) }
+                            <polygon transform={format!("translate({} {})", center.x, center.y)} points="0,-5 5,0 0,5 -5,0" />
                         } else {
                             { center.hit_area(9.0) }
                             <circle cx={center.x.to_string()} cy={center.y.to_string()} r="4.5" />

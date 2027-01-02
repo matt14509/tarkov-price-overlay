@@ -2143,6 +2143,14 @@ html, body, #root {
 /* 11-18 나란히 보기를 켜고 끄는 동안(창 크기가 바뀔 때까지) 내용을 감춘다 — 작은 창에서 잘못된 배치가 한 프레임 번쩍이던 것 */
 .overlay.settling { visibility: hidden; }
 .overlay.wide:not(.stack) > .card:not(.wide-pane) { flex-shrink: 0; height: 100vh; }
+.overlay.wide:not(.stack) > .card:has(> .settings) {
+  display: flex;
+  flex-direction: column;
+}
+.overlay.wide:not(.stack) > .card > .settings {
+  flex: 1 1 0;
+  min-height: 0;
+}
 .overlay.wide > .wide-pane { flex: 1 1 auto; min-width: 0; height: 100vh; padding: 0; overflow: hidden; display: flex; flex-direction: column; }
 .wide-pane .radar { flex: 1; min-height: 0; }
 .wide-pane .radar-mapblock { flex: 1; min-height: 0; }
@@ -2471,6 +2479,7 @@ html, body, #root {
 .radar-untar-marker.untar-sealed circle:not([fill="transparent"]), .radar-untar-marker.untar-sealed polygon { fill: #452929; stroke: #ff9475; }
 .radar-untar-marker.untar-cache circle:not([fill="transparent"]), .radar-untar-marker.untar-cache polygon { fill: #514410; stroke: #f3d16a; }
 .radar-untar-marker polygon { fill-opacity: .35; }
+.radar-untar-marker.untar-spawn polygon { fill: #008bdf; fill-opacity: 1; stroke: white; stroke-width: 1.2; }
 
 .maintenance-popup { position: absolute; z-index: 100; inset: 4px 4px auto; color: #f7e9c0; background: #24221d; border: 1px solid #d3ab5c; padding: 11px 32px 12px 12px; border-radius: 6px; line-height: 1.4; white-space: pre-wrap; }
 .maintenance-popup button { position: absolute; right: 5px; top: 4px; color: inherit; background: transparent; border: 0; cursor: pointer; }

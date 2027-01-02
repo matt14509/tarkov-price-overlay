@@ -101,7 +101,8 @@ impl OcrEngine {
     pub fn read_exfil(&mut self, image: &RgbImage) -> Result<Vec<TextRegion>, String> {
         let (width, height) = image.dimensions();
         let (left, top, bottom) = match exfil_list_box(image) {
-            Some((x, y)) => (x, y, height.min(y + (height as f64 * 0.45) as u32)),
+            // Green exit rows can push the detected banner edge below the first exits.
+            Some((x, y)) => (x.min(width * 65 / 100), 0, height.min(y + (height as f64 * 0.45) as u32)),
             None => ((width as f64 * 0.55) as u32, 0, height / 2),
         };
         let crop = imageops::crop_imm(image, left, top, width - left, bottom - top).to_image();

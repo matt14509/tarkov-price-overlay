@@ -38,6 +38,25 @@ fn fixture_app(directory: &Path) -> axum::Router {
 }
 
 #[tokio::test]
+async fn map_loads_from_portable_assets_with_empty_profile() {
+    let state = tempfile::tempdir().unwrap();
+    let assets = tempfile::tempdir().unwrap();
+    for name in ["maps", "maps_en", "items", "items_en", "tasks", "tasks_en"] {
+        let value = if name == "maps" {
+            json!({"maps":{"test":{"normalizedName":"woods","name":"woods_name"}}})
+        } else { json!({"woods_name":"Offline Woods"}) };
+        write_doc(assets.path(), &format!("regular/{name}"), value);
+    }
+    let tracker = std::sync::Arc::new(std::sync::Mutex::new(dact_native::quest_tracker::Tracker::new(state.path())));
+    tracker.lock().unwrap().set_enabled(false).unwrap();
+    tracker.lock().unwrap().set_path(state.path().to_str().unwrap()).unwrap();
+    let app = routes(state.path().into(), assets.path().into(), state.path().into(), tracker);
+    let (status, radar) = request(&app, "GET", "/radar?map=woods&lang=en&full=true", None, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(radar["map"]["name"], "Offline Woods");
+}
+
+#[tokio::test]
 async fn backup_requires_the_correct_origin_and_preserves_pending_data() {
     let directory = tempfile::tempdir().unwrap();
     let app = fixture_app(directory.path());
@@ -95,9 +114,21 @@ async fn season_map_keeps_its_exits_and_fills_only_missing_containers() {
         "lootContainers": [{"lootContainer": "drawer", "position": {"x": -311.1, "y": 0.4, "z": -70.6}}]
     });
     let mut seasonal_map = regular_map.clone();
+    seasonal_map["hazards"] = json!([
+        {"hazardType":"flame","position":{"x":168,"y":-139.6,"z":-35},
+         "outline":[{"x":-389,"y":-139,"z":-453},{"x":726,"y":-139,"z":-453},
+                    {"x":726,"y":-139,"z":383},{"x":-389,"y":-139,"z":383}]},
+        {"hazardType":"flame","position":{"x":168,"y":1,"z":-35}}
+    ]);
     seasonal_map["extracts"].as_array_mut().unwrap().push(json!({
-        "name": "Season exit", "faction": "pmc", "position": {"x": 30, "y": 1, "z": 50}
+        "name": "Season exit", "faction": "pmc", "position": {"x": 30, "y": 1, "z": 50},
+        "transferItem": {"item": "569668774bdc2da2298b4568", "count": 150}
     }));
+    let location = json!({"positions": [{"x": 12, "y": 3, "z": 45}]});
+    seasonal_map["bosses"] = json!([
+        {"mob": "untarQRF", "spawnLocations": [location, location]},
+        {"mob": "bossBully", "spawnLocations": [location]}
+    ]);
     for (path, document) in [
         ("regular/maps", json!({"maps": {"customs": regular_map}, "lootContainers": {"drawer": {"normalizedName": "drawer"}}})),
         ("pvp-season/maps", json!({"maps": {"customs": seasonal_map}})),
@@ -122,7 +153,12 @@ async fn season_map_keeps_its_exits_and_fills_only_missing_containers() {
     assert_eq!(regular["entrances"].as_array().unwrap().len(), 80);
     assert_eq!(season["entrances"], regular["entrances"]);
     assert!(regular["untar"].is_null());
-    assert_eq!(season["untar"].as_array().unwrap().len(), 21);
+    assert_eq!(season["untar"].as_array().unwrap().len(), 22);
+    assert_eq!(season["untar"][21]["role"], "untarQRF");
+    let fires: Vec<_> = season["hazards"].as_array().unwrap().iter().filter(|h| h["type"] == "flame").collect();
+    assert_eq!(fires.len(), 1);
+    assert_eq!(fires[0]["p"][1], 1.0);
+    assert_eq!(season["extracts"][1]["rule"]["pay"], json!({"currency":"€","amount":150}));
     let loot = season["loot"].as_array().unwrap();
     assert_eq!(loot.iter().filter(|row| row[4] == "drawer").count(), 1);
     assert!(loot.iter().any(|row| row[4] == "technical-supply-crate" || row[4] == "toolbox"));
@@ -158,6 +194,7 @@ async fn release_147_map_features_include_supplemental_exits_and_the_rerouting_r
     let vehicle = extracts.iter().find(|exit| exit["en"] == "UN Road to Reserve V-Ex").unwrap();
     assert_eq!(vehicle["p"], json!([-99.2, -11.7, -809.5]));
     assert_eq!(vehicle["rule"]["untar"], true);
+    assert_eq!(vehicle["rule"]["pay"], json!({"currency":"€","amount":250}));
     assert_eq!(extracts.iter().filter(|exit| exit["rule"]["untar"] == true).count(), 2);
     for (mode, name) in [("regular", None), ("pve", Some("Road to Military Base V-Ex"))] {
         let result = request(&app, "GET", &format!("/radar/map?map=lighthouse&lang=en&game_mode={mode}"), desktop, Value::Null).await.1;
@@ -170,6 +207,11 @@ async fn release_147_map_features_include_supplemental_exits_and_the_rerouting_r
     assert!(exits.iter().any(|exit| exit["en"] == "Climber's Trail" && exit["rule"]["gear"] == "climb"));
     assert!(exits.iter().any(|exit| exit["en"] == "Railway Bridge" && exit["rule"]["late_min"] == 10));
     request(&app, "POST", "/quests/manual-started", desktop, json!({"by_mode": {"season": [rerouting]}})).await;
+    let light = request(&app, "GET", "/radar?map=woods&lang=en&game_mode=pvp-season&light=true", desktop, Value::Null).await.1;
+    assert_eq!(light["light"], true);
+    assert_eq!(light["map"]["id"], "woods");
+    assert_eq!(light["targets"], json!([]));
+    assert!(light.get("active_quests").is_none());
     let radar = request(&app, "GET", "/radar?map=woods&lang=en&game_mode=pvp-season&full=true", desktop, Value::Null).await.1;
     assert!(radar["targets"].as_array().unwrap().iter().any(|row| {
         row["task"] == rerouting && row["x"] == 212.3 && row["z"] == -710.3
@@ -322,7 +364,7 @@ fn later_quests_resolve_missing_turn_ins_only_for_strict_earlier_requirements() 
         ]}
     }}));
     let tracker = dact_native::quest_tracker::Tracker::new(directory.path());
-    let documents = crate::documents::Documents::new(directory.path());
+    let documents = crate::documents::Documents::new(directory.path(), directory.path());
     documents.mode("regular", "tasks");
     let pvp = crate::quests::resolved(&tracker, dact_native::quest_tracker::Mode::Pvp, &documents);
     assert_eq!(pvp[parent], "completed");

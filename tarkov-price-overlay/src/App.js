@@ -265,7 +265,7 @@ function resendEngineState() {
         }, ms);
     }
 }
-const RADAR_POLL_MS = 400; // 새 스크린샷(지도·파티 위치) 확인 주기 — 피드백 #56
+const RADAR_POLL_MS = 150;
 // 시세 나이 배지 — 사이드카가 네트워크 대신 디스크 스냅샷을 쓰고 있거나(패치 당일 등) 카탈로그가 3시간 넘게 못 갱신됐을 때만
 function staleNote(result, t) {
     const notice = rustUi().price_freshness_notice(result);
@@ -1337,7 +1337,9 @@ function App() {
     const party = useParty({ onCount: (k) => dailyAdd(k), onHello: () => sendShotRef.current(true) });
     const [myPartyQuests, setMyPartyQuests] = viewState(null);
     const [partyRecommendations, setPartyRecommendations] = viewState([]);
-    const sharedQuestMode = radarData?.quest_mode ?? region.gameMode;
+    const [sessionQuestMode, setSessionQuestMode] = viewState(null);
+    const [radarEnabled, setRadarEnabled] = viewState(() => currentWebUi()?.load_map_preference("radar_enabled") ?? true);
+    const sharedQuestMode = (radarEnabled ? sessionQuestMode : result?.live_game_mode) ?? region.gameMode;
     viewEffect(() => {
         if (!party.code || party.status !== "on") {
             setMyPartyQuests(null);
@@ -1386,7 +1388,6 @@ function App() {
         if (p.sendPos(d.map.id, d.shot.x, d.shot.z, yaw, Date.now() - d.shot.age * 1000))
             partySentRef.current = d.shot.id;
     };
-    const [radarEnabled, setRadarEnabled] = viewState(() => currentWebUi()?.load_map_preference("radar_enabled") ?? true);
     const [keyLocks, setKeyLocks] = viewState(null);
     viewEffect(() => {
         const id = status === "success" ? result?.item_id : null;
@@ -1651,9 +1652,11 @@ function App() {
     const [questPathInput, setQuestPathInput] = viewState("");
     const [questDisplayModeSetting, setQuestDisplayModeSetting] = viewState(loadQuestDisplayMode);
     // 실제로 카드·배지가 쓰는 서버 — follow 면 게임 모드에서 파생
-    const questDisplayMode = questDisplayModeSetting === "follow" ? questModeOfGameMode(region.gameMode) : questDisplayModeSetting;
+    const followedQuestMode = questModeOfGameMode(sharedQuestMode);
+    const questDisplayMode = questDisplayModeSetting === "follow" ? followedQuestMode : questDisplayModeSetting;
     // 와이프 리셋 대상(설정 › 퀘스트). 버튼 4개 나열 대신 선택 + 버튼 하나(11-02 설정 재편)
     const [wipeScope, setWipeScope] = viewState(() => questDisplayMode);
+    viewEffect(() => setWipeScope(questDisplayMode), [questDisplayMode]);
     // In-app feedback form (posts to the DB). Mutually exclusive with the
     // donate panel so the two don't stack.
     const [showFeedback, setShowFeedback] = viewState(false);
@@ -2784,10 +2787,17 @@ function App() {
     // 11-23 손으로 '진행 중' 표시가 바뀌면 엔진에 넘긴 뒤 지도를 다시 받아 바로 보이게.
     // 리스너는 한 번만 거는데 loadRadar 는 그때의 언어·게임 모드를 붙잡으므로 ref 로 최신 것을 부른다(점검: 설정을 바꾼 뒤 표시하면 옛 언어·모드로 덮었다)
     const loadRadarRef = viewRef(async () => { });
+    const radarRequest = viewRef({ busy: false, again: false, retryAt: 0 });
     viewEffect(() => onManualStartedChange(() => {
         void syncManualStarted().then(() => void loadRadarRef.current());
     }), []);
     const loadRadar = async () => {
+        const request = radarRequest.current;
+        if (request.busy) {
+            request.again = true;
+            return;
+        }
+        request.busy = true;
         setRadarLoading(true);
         try {
             let data = await rustUi().load_radar(radarUrl(true));
@@ -2802,14 +2812,22 @@ function App() {
                     data = await rustUi().load_radar(radarUrl(true)).catch(() => data);
                 }
             }
-            if (data)
+            if (data && !request.again) {
+                setSessionQuestMode(data.quest_mode_source === "log" ? data.quest_mode : null);
                 setRadarData(data);
+            }
         }
         catch (e) {
+            request.retryAt = Date.now() + 5000;
             log(`radar: load failed ${e instanceof Error ? e.message : String(e)}`);
         }
         finally {
+            request.busy = false;
             setRadarLoading(false);
+            if (request.again) {
+                request.again = false;
+                void loadRadarRef.current();
+            }
         }
     };
     loadRadarRef.current = loadRadar;
@@ -3418,17 +3436,22 @@ function App() {
         const iv = window.setInterval(async () => {
             let polled = false;
             try {
-                const poll = await rustUi().poll_radar(radarUrl(false), () => radarDataRef.current);
+                const poll = await rustUi().poll_radar(radarUrl(false) + "&light=true", () => radarDataRef.current);
                 if (!poll) return;
                 polled = true;
                 const { data: d, events } = poll;
+                setSessionQuestMode(d.quest_mode_source === "log" ? d.quest_mode : null);
+                const modeChanged = radarDataRef.current && d.quest_mode && d.quest_mode !== radarDataRef.current.quest_mode;
+                const needsInitialMap = wideModeRef.current && !radarDataRef.current;
+                const request = radarRequest.current;
+                if ((needsInitialMap || modeChanged) && !request.busy && Date.now() >= request.retryAt
+                    && !events.newLoading && !events.newShot && !events.newExits)
+                    void loadRadarRef.current();
                 if (d.auto_shot !== undefined && !sameAutoShot(autoShotRef.current, d.auto_shot)) {
                     setAutoShot(d.auto_shot);
                 }
                 takeSiteCounts(d.site);
                 // 지도 나란히 모드로 켜진 채 시작하면 사이드카가 뜨기 전에 첫 loadRadar 가 실패한다 → 응답이 오기 시작하면 한 번 받아 둔다
-                if (wideModeRef.current && !radarDataRef.current && !radarLoading)
-                    void loadRadar();
                 // 11-08 사용자 '맵 로딩할 때 어떤 맵인지 알아서 미리': 게임은 로딩 화면 시작(레이드 1~2분 전)에 맵을 로그에 쓴다.
                 // 마지막 스크린샷 뒤의 새 로딩이 보이면 그 맵 지도를 미리 받아 그려 두고 지도 데이터만 조용히 바꾼다(창은 안 띄움).
                 // 첫 스크린샷 전엔 사이드카가 지난 레이드 스크린샷을 빼고 맵·탈출구·퀘스트 위치만 준다(pre_raid).
@@ -3438,7 +3461,7 @@ function App() {
                     setReferenceMap(null);
                     radarManualFallbackRef.current = null; // 로그로 맵이 잡히는 PC — 되돌릴 수동 맵 없음
                     log(`radar: map loading ${d.loading.map}`);
-                    prefetchMap(d.loading.map, region.lang, region.gameMode);
+                    prefetchMap(d.loading.map, region.lang, d.quest_mode ?? region.gameMode);
                     dailyAdd("lp"); // 11-10 통계: 로딩 화면에서 맵을 미리 알아내 지도를 받아 둠(1.3.1 기능)
                     // 12-04 우리가 내린 창뿐 아니라, 레이드 밖에서 사용자가 내려 둔 창도 새 레이드에 다시(설정 '레이드가 끝나면 숨기기'를 켠 사람만)
                     if (wideModeRef.current && (wideAutoHiddenRef.current || (miniAutoHideRef.current && !loweredInRaidRef.current)))
@@ -3508,7 +3531,7 @@ function App() {
                 if (events.newExits) {
                     log("radar: my exits read");
                     dailyAdd("mxa");
-                    void loadRadar();
+                    if (!events.newShot && !events.newLoading) void loadRadar();
                 }
                 const id = d.shot?.id ?? null;
                 if (events.newShot) {
@@ -4127,6 +4150,7 @@ function App() {
         // otherwise resurrect last season's progress. A plain reset undoes it.
         try {
             setQuestStatus(await rustUi().system_json(ENGINE_API, "quests_reset", { game_mode: gameMode ?? null, from_now: fromNow }));
+            if (radarDataRef.current) void loadRadarRef.current();
             dailyAdd(fromNow ? "qwr" : "qrs");
         }
         catch (e) {
@@ -4519,7 +4543,7 @@ function App() {
             // 설정 패널이 열려 있으면 먼저 화면에 들어가는 높이로 잘라 둔다 — 창을 아래로 옮기거나(한계가 줄어듦)
             // 배너가 생겨 나머지 내용이 커졌을 때도 카드 스크롤(두 번째 막대)이 생기지 않게
             const se = settingsRef.current;
-            if (se && showSettingsRef.current && !resizingRef.current) {
+            if (se && showSettingsRef.current && !resizingRef.current && !se.closest(".overlay.wide:not(.stack)")) {
                 // 목표 = min(저장된 선호 높이, 지금 들어가는 높이). 줄이기만 하면 작은 창에서 잘린 높이가 나란히 모드로
                 // 커진 뒤에도 그대로 남는다(11-02 확인) — 공간이 생기면 선호 높이까지 다시 편다. 끄는 중엔 손잡이가 우선
                 const m = settingsMaxH();
@@ -5153,6 +5177,8 @@ function App() {
             }
             catch { }
             if (inSettings) {
+                if (settingsEl?.closest(".overlay.wide:not(.stack)"))
+                    return;
                 const finalSH = clampSettingsH(startSettingsH + (finalY - startY));
                 if (settingsEl)
                     settingsEl.style.height = `${finalSH}px`;
@@ -5472,7 +5498,7 @@ function App() {
             reference && element(WasmPanel, { name: "reference", key: typeof reference === "string" ? reference : `${reference.kind}:${reference.id}:${reference.mode ?? ""}`, data: {
                     t: panelStrings(t, ["ref", "radarPrep", "radarSide"], ["radarSwitch", "radarKey", "radarFlare", "radarItem", "radarPaid", "radarCoop", "radarNoBag", "radarClimb", "radarTime"]),
                     engine: ENGINE_API, lang: dataLang(region.lang),
-                    mode: (typeof reference === "object" ? reference.mode : undefined) ?? (radarData?.raid?.state === "raid" ? mapMode : region.gameMode),
+                    mode: (typeof reference === "object" ? reference.mode : undefined) ?? sharedQuestMode,
                     initial: typeof reference === "string" ? null : reference,
                     initial_raid: reference === "raid",
                     initial_map: radarData?.map?.id ?? null,
@@ -5936,7 +5962,7 @@ function App() {
                         element("option", { value: "follow" },
                             t.questDisplayModeFollow,
                             " (",
-                            questModeOfGameMode(region.gameMode) === "season" ? t.gameModeSeason : questModeOfGameMode(region.gameMode).toUpperCase(),
+                            followedQuestMode === "season" ? t.gameModeSeason : followedQuestMode.toUpperCase(),
                             ")"),
                         element("option", { value: "pve" }, "PVE"),
                         element("option", { value: "pvp" }, "PVP"),

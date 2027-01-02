@@ -311,7 +311,14 @@ pub async fn read_environment(engine: String) -> Result<JsValue, JsValue> {
 
 #[wasm_bindgen]
 pub async fn load_radar(url: String) -> Result<JsValue, JsValue> {
-    response_json(request(&url, None).await?).await
+    radar_json(&url, 15000).await
+}
+
+async fn radar_json(url: &str, timeout: u32) -> Result<JsValue, JsValue> {
+    let (controller, _timer) = timed_abort(timeout)?;
+    let options = RequestInit::new();
+    options.set_signal(Some(&controller.signal()));
+    response_json(request(url, Some(&options)).await?).await
 }
 
 thread_local! { static TRADER_NOTIFIED: RefCell<HashSet<String>> = RefCell::new(HashSet::new()); }
@@ -1193,7 +1200,7 @@ thread_local! { static MAPS: RefCell<HashMap<String, JsValue>> = RefCell::new(Ha
 fn map_key(slug: &str, language: &str, mode: &str) -> String {
     format!(
         "{slug}|{language}|{}",
-        if mode == "pve" { "pve" } else { "" }
+        match mode { "pve" => "pve", "pvp-season" | "season" => "pvp-season", _ => "" }
     )
 }
 
@@ -1219,9 +1226,9 @@ pub async fn map_document(
         "{engine}/radar/map?map={}&lang={}&game_mode={}",
         encode(&slug),
         encode(&language),
-        if mode == "pve" { "pve" } else { "regular" }
+        match mode.as_str() { "pve" => "pve", "pvp-season" | "season" => "pvp-season", _ => "regular" }
     );
-    let document = response_json(request(&url, None).await?).await?;
+    let document = radar_json(&url, 15000).await?;
     let key = map_key(&slug, &language, &mode);
     MAPS.with(|maps| maps.borrow_mut().insert(key, document.clone()));
     Ok(document)
@@ -1503,7 +1510,7 @@ pub async fn poll_radar(url: String, displayed: Function) -> Result<JsValue, JsV
         return Ok(JsValue::NULL);
     }
     let result = async {
-        let data = response_json(request(&url,None).await?).await?;
+        let data = radar_json(&url, 5000).await?;
         let value: Value = read(data.clone())?;
         let displayed: Value = read(displayed.call0(&JsValue::UNDEFINED)?)?;
         let exits = |value: &Value| value["my_exits"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("|");

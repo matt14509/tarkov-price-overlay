@@ -75,12 +75,15 @@ fn styled_svg(bytes: &[u8], base: Option<&str>, layer: Option<&str>) -> Vec<u8> 
     styled
 }
 
-fn tiles(directory: &Path, slug: &str, data: &Value, layer: Option<&Value>) -> Option<Vec<u8>> {
+fn tiles(directory: &Path, bundled: &Path, slug: &str, data: &Value, layer: Option<&Value>) -> Option<Vec<u8>> {
     let layer = layer.filter(|layer| layer["tiles"].is_string());
     let suffix = layer.and_then(|layer| layer["g"].as_str()).map(|g| format!("-{g}")).unwrap_or_default();
     let path = directory.join(format!("{slug}{suffix}.png"));
     if fresh(&path) {
         return std::fs::read(path).ok();
+    }
+    if let Ok(bytes) = std::fs::read(bundled.join(path.file_name()?)) {
+        return Some(bytes);
     }
     let result = (|| -> Result<Vec<u8>, String> {
         let url = layer.and_then(|layer| layer["tiles"].as_str()).or_else(|| data["tiles"].as_str()).ok_or("tile URL missing")?;
@@ -130,16 +133,20 @@ fn tiles(directory: &Path, slug: &str, data: &Value, layer: Option<&Value>) -> O
     result.ok().or_else(|| std::fs::read(path).ok())
 }
 
-fn image(state: &Path, slug: &str, layer: Option<&str>) -> Option<(Vec<u8>, &'static str)> {
+fn image(state: &Path, assets: &Path, slug: &str, layer: Option<&str>) -> Option<(Vec<u8>, &'static str)> {
     let slug = maps::base(slug);
     let data = METADATA["maps"].get(slug)?;
     let layer = crate::documents::rows(&data["layers"]).find(|row| row["g"].as_str() == layer);
     let directory = state.join("mapimg");
+    let bundled = assets.join("mapimg");
     if data["tiles"].is_string() {
-        return tiles(&directory, slug, data, layer).map(|bytes| (bytes, "image/png"));
+        return tiles(&directory, &bundled, slug, data, layer).map(|bytes| (bytes, "image/png"));
     }
     let path = directory.join(format!("{slug}.svg"));
     if !fresh(&path) {
+        if let Ok(svg) = std::fs::read(bundled.join(path.file_name()?)) {
+            return Some((styled_svg(&svg, data["base"].as_str(), layer.and_then(|row| row["g"].as_str())), "image/svg+xml"));
+        }
         if let Ok(bytes) = download(data["svg"].as_str()?, 64 * 1024 * 1024) {
             if bytes[..bytes.len().min(4000)].windows(4).any(|part| part == b"<svg") {
                 let _ = write(&path, &bytes);
@@ -157,7 +164,7 @@ pub struct ImageQuery {
 }
 
 pub async fn get(State(app): State<App>, Query(query): Query<ImageQuery>) -> Response {
-    match tokio::task::spawn_blocking(move || image(&app.state_directory, &query.map, query.layer.as_deref())).await {
+    match tokio::task::spawn_blocking(move || image(&app.state_directory, &app.assets, &query.map, query.layer.as_deref())).await {
         Ok(Some((bytes, mime))) => ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "public, max-age=86400")], bytes).into_response(),
         _ => error(StatusCode::NOT_FOUND, "no_map_image").into_response(),
     }

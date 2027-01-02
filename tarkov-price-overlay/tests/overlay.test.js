@@ -4,6 +4,30 @@ import { rustUi } from "../src/WasmPanel.js";
 
 const wait = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
+test("side-by-side settings fill the card even with a saved compact height", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    try {
+        const shadow = host.attachShadow({ mode: "open" });
+        shadow.innerHTML = '<div class="overlay wide"><div class="card" style="height: 900px; max-height: none; width: 360px"><div style="height:40px"></div><div class="settings" style="height:304px"><div style="min-height:1800px"></div></div></div></div>';
+        const css = document.createElement("link");
+        css.rel = "stylesheet";
+        css.href = new URL("../src/App.css", import.meta.url).href;
+        await new Promise((resolve, reject) => {
+            css.onload = resolve;
+            css.onerror = () => reject(new Error("Cannot load App.css"));
+            shadow.append(css);
+        });
+        const panel = shadow.querySelector(".settings");
+        assert.ok(panel.offsetHeight > 800);
+        assert.ok(panel.scrollHeight > panel.clientHeight);
+        shadow.querySelector(".overlay").classList.remove("wide");
+        assert.equal(panel.offsetHeight, 304);
+    } finally {
+        host.remove();
+    }
+});
+
 async function until(get, message) {
     for (let i = 0; i < 80; i++) {
         const found = get();
@@ -53,6 +77,7 @@ test("overlay startup, settings, OCR result, history, radar and minimap use Rust
     const fleaGapCalls = [];
     const releaseSwitches = [];
     let followPriceMode = false;
+    let liveQuestMode = "pvp-season";
     window.__TAURI__ = {
         app: { getVersion: async () => "1.4.2" },
         core: { invoke: async (name, args) => {
@@ -81,7 +106,7 @@ test("overlay startup, settings, OCR result, history, radar and minimap use Rust
             "/health": { ok: true }, "/catalog/active": { ok: true }, "/diag/env": { is_admin: true },
             "/diag/setup": {}, "/radar/auto_shot": { enabled: false, in_game: false, count: 0 },
             "/radar/folder": { folder: null, source: "auto", prune_keep: null },
-            "/radar": { map: null, maps: [{ id: "customs", name: "Customs" }], raid: { state: "idle" }, targets: [], folder: null },
+            "/radar": { quest_mode_source: "log", quest_mode: liveQuestMode, map: null, maps: [{ id: "customs", name: "Customs" }], raid: { state: "idle" }, targets: [], folder: null },
             "/radar/keyspawns": { item_id: "test-item", map: { id: "customs", name: "Customs" }, spawns: [{ p: [1, 0, 2], floor: null }], others: [], total: 1, reason: null, short: "Test" },
             "/hideout/stations": [],
             "/quests/repeatable": { tasks: [], candidates: [], maps: [{ id: "customs", name: "Customs" }] },
@@ -110,6 +135,9 @@ test("overlay startup, settings, OCR result, history, radar and minimap use Rust
         const gear = await until(() => root.querySelector(".settings-gear"), "Rust header did not mount");
         gear.click();
         const input = await until(() => root.querySelector("#player-level-input"), "Settings did not open");
+        await until(() => root.querySelector('option[value="follow"]')?.textContent.includes("Season"), "Seasonal session did not select seasonal quests in the menu");
+        liveQuestMode = "regular";
+        await until(() => root.querySelector('option[value="follow"]')?.textContent.includes("PVP"), "Returning to regular PvP did not change quest mode");
         input.value = "34";
         input.dispatchEvent(new Event("input", { bubbles: true }));
         await until(() => localStorage.getItem("tarkov.playerLevel") === "34", "Player level was not saved");

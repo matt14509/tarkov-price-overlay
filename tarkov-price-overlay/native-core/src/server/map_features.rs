@@ -122,6 +122,17 @@ fn apply_user(mut features: Vec<Value>, slug: &str, layer: &str, lang: &str) -> 
     features
 }
 
+// Some maps have a map-wide damage volume far below the playable floors.
+fn underground_fire(kind: &str, position: Option<Point>, outline: &[[f64; 2]]) -> bool {
+    if kind != "flame" || !position.is_some_and(|[_, y, _]| y < -70.0) {
+        return false;
+    }
+    (0..2).all(|axis| {
+        let values = outline.iter().map(|point| point[axis]);
+        values.clone().fold(f64::NEG_INFINITY, f64::max) - values.fold(f64::INFINITY, f64::min) > 100.0
+    })
+}
+
 fn hazards(data: &MapData, map: &Value, slug: &str, lang: &str) -> Vec<Value> {
     let border = BORDER["maps"].get(slug).or_else(|| BORDER["maps"].get(base(slug))).unwrap_or(&Value::Null);
     let mut hazards = Vec::new();
@@ -132,6 +143,9 @@ fn hazards(data: &MapData, map: &Value, slug: &str, lang: &str) -> Vec<Value> {
             continue;
         }
         let kind = row["hazardType"].as_str().unwrap_or_default();
+        if underground_fire(kind, position, &outline) {
+            continue;
+        }
         let mut item = json!({"name": loc(&data.local, &data.english, &row["name"]).unwrap_or(kind), "type": kind, "p": position, "outline": outline});
         if kind == "sniper" {
             if let Some([x, _, z]) = position {
@@ -615,6 +629,20 @@ pub fn build(documents: &Documents, slug: &str, lang: &str, mode: &str) -> Optio
                     }
                 }
             }
+            // Supplemental seasonal exits can lack a transferItem in the map feed.
+            if mode == "pvp-season" && item["rule"]["pay"].is_null()
+                && target["en"].as_str().is_some_and(|name| name.ends_with("V-Ex")) {
+                let euros = match slug {
+                    "ground-zero" => Some(100),
+                    "customs" | "woods" | "interchange" => Some(150),
+                    "shoreline" | "streets-of-tarkov" | "ground-zero-21" => Some(200),
+                    "lighthouse" => Some(250),
+                    _ => None,
+                };
+                if let Some(amount) = euros {
+                    item["rule"]["pay"] = json!({"currency": "€", "amount": amount});
+                }
+            }
             if !steps.is_empty() {
                 item["sw"] = json!(steps);
             }
@@ -713,7 +741,19 @@ pub fn build(documents: &Documents, slug: &str, lang: &str, mode: &str) -> Optio
     let bounds = (!points.is_empty()).then(|| json!({"minx": points.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min), "maxx": points.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max), "minz": points.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min), "maxz": points.iter().map(|p| p[2]).fold(f64::NEG_INFINITY, f64::max)}));
     let tank: Vec<_> = if slug == "reserve" { rows(&RULES["radar"]["_RESERVE_TANK_BATTERY_SPOTS"]).map(|row| json!([row[0], row[1], row[2], row[if lang == "ru" { 4 } else { 3 }]])).collect() } else { Vec::new() };
     let entrances = &MAP_POINTS["doors"][base(slug)];
-    let untar = if mode == "pvp-season" { &MAP_POINTS["untar"][base(slug)] } else { &Value::Null };
+    let untar = if mode == "pvp-season" {
+        let mut marks: Vec<_> = rows(&MAP_POINTS["untar"][base(slug)]).cloned().collect();
+        let mut seen = BTreeSet::new();
+        for boss in rows(&map["bosses"]) {
+            let Some(role) = boss["mob"].as_str().filter(|id| id.starts_with("untar")) else { continue };
+            for [x, y, z] in rows(&boss["spawnLocations"]).flat_map(|loc| rows(&loc["positions"])).filter_map(position) {
+                if seen.insert((role, [x, y, z].map(f64::to_bits))) {
+                    marks.push(json!({"kind": "spawn", "role": role, "pts": [[x, z]], "y": [y, y]}));
+                }
+            }
+        }
+        Value::Array(marks)
+    } else { Value::Null };
     Some(json!({"slug": slug, "name": data.map_name(map), "rot": map["coordinateToCardinalRotation"], "bounds": bounds, "img": image, "extracts": apply_user(extracts, slug, "extracts", lang), "transits": apply_user(transits, slug, "transits", lang), "hazards": hazards, "locks": locks, "containers": containers, "loot": loot, "loot_names": loot_names, "loose": loose, "bp_docs": docs, "tank_battery": tank, "spawn_groups": spawn_groups(map), "raid_min": map["raidDuration"], "spawns": spawns, "weapons": weapons, "switches": switch_details, "btr": btr, "btr_model": BTR_MODEL["maps"][base(slug)], "bosses": bosses, "cultists": cultists, "zones": label_zones(map, lang), "entrances": entrances, "untar": untar}))
 }
 
